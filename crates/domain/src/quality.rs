@@ -11,8 +11,9 @@
 //!
 //! A [`Check`] tests one element on a document ([`Scope::Document`], met or not) or on every
 //! component ([`Scope::Component`], met for some of them). The parsers in [`crate::inventory`]
-//! fill a [`Tally`] while they read an SBOM, so the check costs no second pass over the
-//! document and depends on nothing but the document. The tally is stored with the upload as a
+//! fill a [`Tally`] while they read an SBOM, so the check depends on nothing but the document.
+//! Only SPDX 2 needs a second read, so that a field of the check can never refuse an upload that
+//! nanobom accepted before the check existed. The tally is stored with the upload as a
 //! [`Report`]: only the counts, so that titles, profiles and scores can change with the code
 //! without a migration. [`Report::assess`] turns the counts into an [`Assessment`].
 //!

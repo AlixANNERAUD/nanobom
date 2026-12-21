@@ -15,7 +15,7 @@ nanobom-migration.workspace = true
 nanobom-osv.workspace = true
 sea-orm.workspace = true
 serde.workspace = true
-serde_json.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
 chrono.workspace = true
 thiserror.workspace = true
 tracing.workspace = true

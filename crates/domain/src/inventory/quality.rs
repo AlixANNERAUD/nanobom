@@ -59,6 +59,20 @@ pub(super) fn is_valid_license_expression(license: &str) -> bool {
     spdx::Expression::parse_mode(license, mode).is_ok()
 }
 
+/// Whether a tool name written `name-version` gives a version: a hyphen, an optional `v` and a
+/// digit, as in the specification's example `Tool: LicenseFind-1.0`, in `scanner-v1.2.0` and in
+/// `scanner-1.2.0-rc1`. A name with only a hyphen followed by a letter has none.
+pub(super) fn tool_has_version(name: &str) -> bool {
+    name.match_indices('-').any(|(index, _)| {
+        let version = &name[index + 1..];
+        let version = version.strip_prefix(['v', 'V']).unwrap_or(version);
+        version.starts_with(|character: char| character.is_ascii_digit())
+    })
+}
+
+/// The lowest SPDX version that BSI TR-03183-2 accepts.
+pub(super) const MINIMUM_SPDX_VERSION: (u32, u32, u32) = (3, 0, 1);
+
 fn filled(text: Option<&impl AsRef<str>>) -> bool {
     text.is_some_and(|text| !text.as_ref().trim().is_empty())
 }
