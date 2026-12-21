@@ -11,6 +11,7 @@ pub struct Model {
     #[sea_orm(unique)]
     pub key: String,
     pub created_at: DateTimeWithTimeZone,
+    pub csaf_listed: bool,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
