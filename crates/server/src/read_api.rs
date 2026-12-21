@@ -55,7 +55,9 @@ use nanobom_domain::{
     },
     inventory,
     licenses::{self, Action},
-    notifications, organizations, projects, reporting, tokens, versions,
+    notifications, organizations, projects,
+    quality::{Assessment, Report, Scores},
+    reporting, tokens, versions,
 };
 use nanobom_entity::upload_tokens;
 use nanobom_osv::Severity;
@@ -1151,6 +1153,26 @@ struct VersionBody {
     /// Active, and the end of support is not past.
     supported: bool,
     open: SeverityCountsBody,
+    /// The scores of the quality check of the latest upload; `null` before the first upload,
+    /// and for an upload that was not checked. The checks themselves are on the uploads.
+    quality: Option<QualityScoresBody>,
+}
+
+/// The components and the scores of a quality check, without the list of checks, which a client
+/// of the versions does not need and which grows with the checks nanobom adds.
+#[derive(Serialize)]
+struct QualityScoresBody {
+    components: u64,
+    scores: Scores,
+}
+
+impl From<Assessment> for QualityScoresBody {
+    fn from(assessment: Assessment) -> Self {
+        Self {
+            components: assessment.components,
+            scores: assessment.scores,
+        }
+    }
 }
 
 /// `GET /api/organizations/{organization}/projects/{project}/versions`: the project's versions,
@@ -1163,6 +1185,7 @@ async fn list_versions(
 ) -> Result<Response, ApiError> {
     let reader = reader(&state, &headers, &session).await?;
     let project = project(&state, reader, &organization, &project_slug).await?;
+    let mut quality = versions::latest_qualities(&state.database, reader, project.id).await?;
     let items = versions::list(&state.database, reader, project.id)
         .await?
         .into_iter()
@@ -1174,6 +1197,7 @@ async fn list_versions(
             last_upload_at: version.last_upload_at,
             support_ends_on: version.support_ends_on,
             supported: version.supported,
+            quality: quality.remove(&version.id).map(QualityScoresBody::from),
             open: SeverityCountsBody {
                 critical: version.open.critical,
                 high: version.open.high,
@@ -1212,6 +1236,9 @@ struct UploadBody {
     components_without_purl: i64,
     /// `null` for an upload made before nanobom kept documents.
     document: Option<UploadDocumentBody>,
+    /// The quality check of the upload, with every check; `null` for an upload that was not
+    /// checked.
+    quality: Option<Assessment>,
 }
 
 /// `GET /api/organizations/{organization}/projects/{project}/uploads`: the upload history of the
@@ -1256,6 +1283,7 @@ async fn list_uploads(
             image_tag: upload.image_tag,
             component_count: upload.component_count,
             components_without_purl: upload.components_without_purl,
+            quality: Report::from_stored(upload.quality.as_deref()).map(|report| report.assess()),
             document: documents
                 .remove(&upload.id)
                 .map(|summary| UploadDocumentBody {

@@ -8,7 +8,9 @@ use axum::{
     http::{Request, StatusCode, header},
 };
 use nanobom_domain::{organizations, tokens};
-use sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter};
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder,
+};
 use serde_json::{Value, json};
 
 const LODASH: &str = "pkg:npm/lodash@4.17.20";
@@ -576,4 +578,109 @@ async fn reads_compare_versions_and_leave_inactive_ones_out_of_search() {
     );
     // Its copy in 1.0, an inactive version, is left out of the affected components.
     assert_eq!(detail["affected_components"], json!([]));
+}
+
+#[tokio::test]
+async fn the_read_api_lists_the_scores_of_the_latest_upload_of_each_version() {
+    let (server, token) = setup().await;
+    for (document, query) in [
+        ("cyclonedx-npm.json", "?version=1.0"),
+        ("trivy-npm-spdx.json", "?version=2.0"),
+        ("cyclonedx-npm.json", "?version=2.0"),
+        ("cyclonedx-npm.json", "?version=3.0"),
+    ] {
+        let (status, body) = upload(&server, &token, document, query).await;
+        assert!(status.is_success(), "{query}: {body}");
+    }
+    let path = "/api/organizations/acme/projects/web/versions";
+    let versions = read(&server, path, &token).await;
+    assert_documented(
+        "/api/organizations/{organization}/projects/{project}/versions",
+        &versions,
+    );
+    let items = versions["items"].as_array().unwrap();
+    let find = |name: &str| items.iter().find(|item| item["name"] == name).unwrap();
+    let first = &find("1.0")["quality"];
+    assert!(first["components"].as_u64().unwrap() > 0, "{first}");
+    assert!(first["scores"]["minimum_elements"].is_u64(), "{first}");
+    // The versions carry the scores only: the checks are on the uploads.
+    assert!(first.get("checks").is_none(), "{first}");
+    // The second version was uploaded twice: its latest upload, the CycloneDX one, counts.
+    assert_eq!(find("2.0")["quality"], *first);
+
+    // The latest upload of a version decides, and an upload without a result gives `null`:
+    // an upload made before nanobom checked the SBOM has none.
+    let latest_of = |version: &'static str| {
+        let database = &server.database;
+        async move {
+            let version = nanobom_entity::project_versions::Entity::find()
+                .filter(nanobom_entity::project_versions::Column::Name.eq(version))
+                .one(database)
+                .await
+                .unwrap()
+                .unwrap();
+            nanobom_entity::sbom_uploads::Entity::find()
+                .filter(nanobom_entity::sbom_uploads::Column::VersionId.eq(version.id))
+                .order_by_desc(nanobom_entity::sbom_uploads::Column::UploadedAt)
+                .order_by_desc(nanobom_entity::sbom_uploads::Column::Id)
+                .one(database)
+                .await
+                .unwrap()
+                .unwrap()
+        }
+    };
+    let mut unchecked: nanobom_entity::sbom_uploads::ActiveModel = latest_of("3.0").await.into();
+    unchecked.quality = sea_orm::ActiveValue::Set(None);
+    unchecked.update(&server.database).await.unwrap();
+    // A version without any upload exists too: a project made in the interface starts with one.
+    let project_id = nanobom_entity::project_versions::Entity::find()
+        .one(&server.database)
+        .await
+        .unwrap()
+        .unwrap()
+        .project_id;
+    nanobom_entity::project_versions::ActiveModel {
+        project_id: sea_orm::ActiveValue::Set(project_id),
+        name: sea_orm::ActiveValue::Set("4.0".to_owned()),
+        latest: sea_orm::ActiveValue::Set(false),
+        active: sea_orm::ActiveValue::Set(true),
+        created_at: sea_orm::ActiveValue::Set(chrono::Utc::now().fixed_offset()),
+        last_upload_at: sea_orm::ActiveValue::Set(None),
+        dependencies_partial: sea_orm::ActiveValue::Set(false),
+        ..Default::default()
+    }
+    .insert(&server.database)
+    .await
+    .unwrap();
+    let versions = read(&server, path, &token).await;
+    assert_documented(
+        "/api/organizations/{organization}/projects/{project}/versions",
+        &versions,
+    );
+    let items = versions["items"].as_array().unwrap();
+    let find = |name: &str| items.iter().find(|item| item["name"] == name).unwrap();
+    assert_eq!(find("3.0")["quality"], Value::Null);
+    assert_eq!(find("1.0")["quality"], *first);
+    assert_eq!(find("4.0")["quality"], Value::Null);
+
+    // The uploads list every check, and `null` for the unchecked one.
+    let uploads = read(
+        &server,
+        "/api/organizations/acme/projects/web/uploads",
+        &token,
+    )
+    .await;
+    assert_documented(
+        "/api/organizations/{organization}/projects/{project}/uploads",
+        &uploads,
+    );
+    let items = uploads["items"].as_array().unwrap();
+    let find = |version: &str| {
+        items
+            .iter()
+            .find(|item| item["version"] == version)
+            .unwrap()
+    };
+    assert!(find("1.0")["quality"]["checks"].as_array().unwrap().len() > 20);
+    assert_eq!(find("3.0")["quality"], Value::Null);
 }
