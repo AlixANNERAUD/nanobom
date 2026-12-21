@@ -174,7 +174,7 @@ pub struct Affects {
     pub reference: String,
 }
 
-fn timestamp(value: DateTime<FixedOffset>) -> String {
+pub(crate) fn timestamp(value: DateTime<FixedOffset>) -> String {
     value
         .with_timezone(&Utc)
         .to_rfc3339_opts(SecondsFormat::Secs, true)
@@ -182,7 +182,7 @@ fn timestamp(value: DateTime<FixedOffset>) -> String {
 
 /// The database that publishes an identifier, by its prefix; OSV for the others, since nanobom
 /// learned every identifier from it.
-fn source(id: &str) -> Source {
+pub(crate) fn source(id: &str) -> Source {
     let prefix = id.split('-').next().unwrap_or_default();
     if prefix.eq_ignore_ascii_case("CVE") {
         Source {
@@ -466,11 +466,11 @@ async fn last_event_times(
 }
 
 /// The dates and CVSS vector of vulnerabilities; the OSV record itself is not loaded.
-struct RecordFacts {
-    published: Option<DateTime<FixedOffset>>,
-    modified: DateTime<FixedOffset>,
-    cvss_version: Option<String>,
-    cvss_vector: Option<String>,
+pub(crate) struct RecordFacts {
+    pub(crate) published: Option<DateTime<FixedOffset>>,
+    pub(crate) modified: DateTime<FixedOffset>,
+    pub(crate) cvss_version: Option<String>,
+    pub(crate) cvss_vector: Option<String>,
 }
 
 /// `id`, `published`, `modified`, `cvss_version` and `cvss_vector` of a vulnerability.
@@ -482,7 +482,7 @@ type RecordRow = (
     Option<String>,
 );
 
-async fn vulnerability_records<'a>(
+pub(crate) async fn vulnerability_records<'a>(
     database: &impl ConnectionTrait,
     identifiers: impl Iterator<Item = &'a str>,
 ) -> Result<HashMap<String, RecordFacts>> {

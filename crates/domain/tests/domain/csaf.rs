@@ -1,17 +1,474 @@
-//! CSAF: the document model and the naming rules of documents.
+//! CSAF: exporting a project version's findings as a CSAF 2.0 document with the VEX profile.
 
-use nanobom_domain::csaf;
+use chrono::{DateTime, FixedOffset};
+use nanobom_domain::{
+    Error,
+    access::Actor,
+    csaf::{self, Publisher},
+    findings::{self, Justification},
+    organizations, projects, testing,
+    users::{self, NewUser},
+};
+use nanobom_entity::{
+    finding_events, findings as findings_entity, project_versions, vulnerabilities,
+};
+use sea_orm::{ActiveModelTrait, ActiveValue::Set, DatabaseConnection, EntityTrait};
 use serde_json::{Value, json};
 
 use crate::{csaf_mandatory, json_schema::Validator};
 
 const SCHEMA: &str = include_str!("../fixtures/csaf/csaf_json_schema.json");
 
+/// A reason only members may read.
+const REASON: &str = "internal note: ticket SEC-4242";
+
+struct Fixture {
+    database: DatabaseConnection,
+    owner: Actor,
+    stranger: Actor,
+    project: i64,
+    version: i64,
+}
+
+fn time(value: &str) -> DateTime<FixedOffset> {
+    DateTime::parse_from_rfc3339(value).unwrap()
+}
+
+fn publisher() -> Publisher {
+    Publisher {
+        name: "Example Software".to_owned(),
+        namespace: "https://nanobom.example.com".to_owned(),
+    }
+}
+
+async fn user(database: &DatabaseConnection, username: &str) -> Actor {
+    let user = users::create(
+        database,
+        NewUser {
+            username: username.to_owned(),
+            ..NewUser::default()
+        },
+        false,
+    )
+    .await
+    .unwrap();
+    Actor::from_user(&user)
+}
+
+impl Fixture {
+    /// A project "Web shop" whose unnamed version was created on 10 January 2026.
+    async fn new() -> Self {
+        let database = testing::database().await;
+        let owner = user(&database, "owner").await;
+        let stranger = user(&database, "stranger").await;
+        let organization = organizations::create(&database, &owner, "acme", "Acme")
+            .await
+            .unwrap()
+            .id;
+        organizations::create(&database, &stranger, "globex", "Globex")
+            .await
+            .unwrap();
+        let project = projects::create(&database, &owner, organization, "web", "Web shop")
+            .await
+            .unwrap()
+            .id;
+        let version = testing::latest_version(&database, project).await;
+        let mut model: project_versions::ActiveModel =
+            project_versions::Entity::find_by_id(version)
+                .one(&database)
+                .await
+                .unwrap()
+                .unwrap()
+                .into();
+        model.created_at = Set(time("2026-01-10T08:00:00Z"));
+        model.update(&database).await.unwrap();
+        Self {
+            database,
+            owner,
+            stranger,
+            project,
+            version,
+        }
+    }
+
+    /// Stores a vulnerability with aliases and, if given, a CVSS vector of that version.
+    async fn vulnerability(&self, id: &str, aliases: &[&str], cvss: Option<(&str, &str, f64)>) {
+        if vulnerabilities::Entity::find_by_id(id)
+            .one(&self.database)
+            .await
+            .unwrap()
+            .is_some()
+        {
+            return;
+        }
+        vulnerabilities::ActiveModel {
+            id: Set(id.to_owned()),
+            modified: Set(time("2026-01-05T00:00:00Z")),
+            published: Set(Some(time("2026-01-02T00:00:00Z"))),
+            summary: Set(Some(format!("Summary of {id}"))),
+            aliases: Set(serde_json::to_string(aliases).unwrap()),
+            severity: Set("high".to_owned()),
+            cvss_score: Set(cvss.map(|(_, _, score)| score)),
+            cvss_version: Set(cvss.map(|(version, _, _)| version.to_owned())),
+            cvss_vector: Set(cvss.map(|(_, vector, _)| vector.to_owned())),
+            record: Set("{}".to_owned()),
+            fetched_at: Set(time("2026-01-05T00:00:00Z")),
+            ..Default::default()
+        }
+        .insert(&self.database)
+        .await
+        .unwrap();
+    }
+
+    /// An open finding of `id` on `purl` in `version`, first seen at `seen`, with an `opened`
+    /// event at that time.
+    async fn finding_in(&self, version: i64, purl: &str, id: &str, seen: &str) -> i64 {
+        self.vulnerability(id, &[], None).await;
+        let finding = findings_entity::ActiveModel {
+            project_id: Set(self.project),
+            version_id: Set(Some(version)),
+            purl: Set(purl.to_owned()),
+            ecosystem: Set("npm".to_owned()),
+            vulnerability_id: Set(id.to_owned()),
+            status: Set("open".to_owned()),
+            severity: Set("high".to_owned()),
+            first_seen_at: Set(time(seen)),
+            last_seen_at: Set(time(seen)),
+            ..Default::default()
+        }
+        .insert(&self.database)
+        .await
+        .unwrap()
+        .id;
+        self.event(finding, "opened", seen).await;
+        finding
+    }
+
+    async fn finding(&self, purl: &str, id: &str) -> i64 {
+        self.finding_in(self.version, purl, id, "2026-01-10T08:05:00Z")
+            .await
+    }
+
+    async fn event(&self, finding: i64, kind: &str, at: &str) {
+        finding_events::ActiveModel {
+            finding_id: Set(finding),
+            created_at: Set(time(at)),
+            kind: Set(kind.to_owned()),
+            ..Default::default()
+        }
+        .insert(&self.database)
+        .await
+        .unwrap();
+    }
+
+    async fn fix(&self, finding: i64, at: &str) {
+        let mut model: findings_entity::ActiveModel = findings_entity::Entity::find_by_id(finding)
+            .one(&self.database)
+            .await
+            .unwrap()
+            .unwrap()
+            .into();
+        model.status = Set("fixed".to_owned());
+        model.fixed_at = Set(Some(time(at)));
+        model.update(&self.database).await.unwrap();
+        self.event(finding, "fixed", at).await;
+    }
+
+    async fn ignore(&self, finding: i64, justification: Option<Justification>) {
+        findings::ignore(
+            &self.database,
+            &self.owner,
+            finding,
+            REASON,
+            justification,
+            None,
+        )
+        .await
+        .unwrap();
+    }
+
+    /// The members' export of a version (`None`: the latest), as JSON.
+    async fn export(&self, version: Option<&str>) -> Value {
+        let document = csaf::export(
+            &self.database,
+            &self.owner,
+            "acme",
+            "web",
+            version,
+            &publisher(),
+        )
+        .await
+        .unwrap();
+        serde_json::to_value(document).unwrap()
+    }
+}
+
 /// Fails with every schema error and every failed mandatory test of `document`.
 fn assert_valid(document: &Value) {
     let mut errors = Validator::new(&[SCHEMA]).errors(document);
     errors.extend(csaf_mandatory::errors(document));
     assert!(errors.is_empty(), "{errors:#?}\n{document:#}");
+}
+
+/// The vulnerability item whose `cve`, or first identifier, is `id`.
+fn vulnerability<'a>(document: &'a Value, id: &str) -> &'a Value {
+    document["vulnerabilities"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["cve"] == id || item["ids"][0]["text"] == id)
+        .unwrap_or_else(|| panic!("{id} is exported"))
+}
+
+/// The relationship product of a component in the version.
+fn product(purl: &str) -> String {
+    format!("version:{purl}")
+}
+
+#[tokio::test]
+async fn each_status_maps_to_a_vex_product_status() {
+    let fixture = Fixture::new().await;
+    fixture.finding("pkg:npm/open@1.0.0", "CVE-2026-0001").await;
+    let fixed = fixture
+        .finding("pkg:npm/fixed@1.0.0", "CVE-2026-0002")
+        .await;
+    fixture.fix(fixed, "2026-01-12T09:00:00Z").await;
+    let reachable = fixture
+        .finding("pkg:npm/reach@1.0.0", "CVE-2026-0003")
+        .await;
+    fixture
+        .ignore(reachable, Some(Justification::CodeNotReachable))
+        .await;
+    let wrong = fixture
+        .finding("pkg:npm/wrong@1.0.0", "CVE-2026-0004")
+        .await;
+    fixture
+        .ignore(wrong, Some(Justification::FalsePositive))
+        .await;
+    let accepted = fixture.finding("pkg:npm/risk@1.0.0", "CVE-2026-0005").await;
+    fixture.ignore(accepted, None).await;
+    let configured = fixture
+        .finding("pkg:npm/configured@1.0.0", "GHSA-aaaa-bbbb-cccc")
+        .await;
+    fixture
+        .ignore(configured, Some(Justification::RequiresConfiguration))
+        .await;
+
+    let document = fixture.export(None).await;
+    assert_valid(&document);
+    assert_eq!(document["document"]["category"], "csaf_vex");
+    assert_eq!(document["document"]["csaf_version"], "2.0");
+
+    let status = |id: &str| vulnerability(&document, id)["product_status"].clone();
+    assert_eq!(
+        status("CVE-2026-0001"),
+        json!({ "under_investigation": [product("pkg:npm/open@1.0.0")] })
+    );
+    assert_eq!(
+        status("CVE-2026-0002"),
+        json!({ "fixed": [product("pkg:npm/fixed@1.0.0")] })
+    );
+    // An ignore without a justification is no statement that the product is not affected.
+    assert_eq!(
+        status("CVE-2026-0005"),
+        json!({ "under_investigation": [product("pkg:npm/risk@1.0.0")] })
+    );
+    for (id, purl, flag) in [
+        (
+            "CVE-2026-0003",
+            "pkg:npm/reach@1.0.0",
+            "vulnerable_code_not_in_execute_path",
+        ),
+        (
+            "CVE-2026-0004",
+            "pkg:npm/wrong@1.0.0",
+            "vulnerable_code_not_present",
+        ),
+        (
+            "GHSA-aaaa-bbbb-cccc",
+            "pkg:npm/configured@1.0.0",
+            "vulnerable_code_cannot_be_controlled_by_adversary",
+        ),
+    ] {
+        let item = vulnerability(&document, id);
+        assert_eq!(
+            item["product_status"],
+            json!({ "known_not_affected": [product(purl)] })
+        );
+        assert_eq!(
+            item["flags"],
+            json!([{ "label": flag, "product_ids": [product(purl)] }])
+        );
+        // The impact statement keeps the CycloneDX justification, and members read the reason.
+        let threat = &item["threats"][0];
+        assert_eq!(threat["category"], "impact");
+        assert_eq!(threat["product_ids"], json!([product(purl)]));
+        let details = threat["details"].as_str().unwrap();
+        assert!(details.contains(REASON), "{details}");
+    }
+    let details = vulnerability(&document, "CVE-2026-0003")["threats"][0]["details"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(details.contains("code_not_reachable"), "{details}");
+    // The accepted risk carries its reason too, for members.
+    let accepted = vulnerability(&document, "CVE-2026-0005");
+    assert!(
+        accepted["threats"][0]["details"]
+            .as_str()
+            .unwrap()
+            .contains(REASON)
+    );
+    assert!(accepted.get("flags").is_none());
+
+    // Every vulnerability is identified, described and linked.
+    let item = vulnerability(&document, "GHSA-aaaa-bbbb-cccc");
+    assert!(item.get("cve").is_none());
+    assert_eq!(
+        item["ids"],
+        json!([{ "system_name": "GHSA", "text": "GHSA-aaaa-bbbb-cccc" }])
+    );
+    assert_eq!(
+        item["notes"],
+        json!([{ "category": "summary", "text": "Summary of GHSA-aaaa-bbbb-cccc" }])
+    );
+    assert_eq!(
+        item["references"][0]["url"],
+        "https://github.com/advisories/GHSA-aaaa-bbbb-cccc"
+    );
+    assert_eq!(item["release_date"], "2026-01-02T00:00:00Z");
+}
+
+#[tokio::test]
+async fn the_product_tree_names_the_version_and_its_components() {
+    let fixture = Fixture::new().await;
+    fixture
+        .finding("pkg:npm/lodash@4.17.20", "CVE-2026-0001")
+        .await;
+    fixture.finding("not a package URL", "CVE-2026-0002").await;
+
+    let document = fixture.export(None).await;
+    assert_valid(&document);
+    let tree = &document["product_tree"];
+    assert_eq!(
+        tree["full_product_names"][0],
+        json!({ "name": "Web shop", "product_id": "version" })
+    );
+    assert_eq!(
+        tree["full_product_names"][1],
+        json!({ "name": "not a package URL", "product_id": "not a package URL" })
+    );
+    assert_eq!(
+        tree["full_product_names"][2],
+        json!({
+            "name": "lodash 4.17.20",
+            "product_id": "pkg:npm/lodash@4.17.20",
+            "product_identification_helper": { "purl": "pkg:npm/lodash@4.17.20" },
+        })
+    );
+    assert_eq!(
+        tree["relationships"][1],
+        json!({
+            "category": "default_component_of",
+            "full_product_name": {
+                "name": "lodash 4.17.20 as a component of Web shop",
+                "product_id": "version:pkg:npm/lodash@4.17.20",
+                "product_identification_helper": { "purl": "pkg:npm/lodash@4.17.20" },
+            },
+            "product_reference": "pkg:npm/lodash@4.17.20",
+            "relates_to_product_reference": "version",
+        })
+    );
+}
+
+#[tokio::test]
+async fn findings_of_one_cve_share_one_vulnerability() {
+    let fixture = Fixture::new().await;
+    fixture
+        .vulnerability(
+            "GHSA-1111-2222-3333",
+            &["CVE-2026-0009", "CVE-2026-0007"],
+            None,
+        )
+        .await;
+    fixture.vulnerability("CVE-2026-0007", &[], None).await;
+    // The same CVE, through an advisory on one component and itself on another.
+    fixture
+        .finding("pkg:npm/left@1.0.0", "GHSA-1111-2222-3333")
+        .await;
+    fixture
+        .finding("pkg:npm/right@1.0.0", "CVE-2026-0007")
+        .await;
+    // Two findings about the same component: open wins over not affected.
+    let ignored = fixture.finding("pkg:npm/left@1.0.0", "CVE-2026-0007").await;
+    fixture
+        .ignore(ignored, Some(Justification::CodeNotPresent))
+        .await;
+
+    let document = fixture.export(None).await;
+    assert_valid(&document);
+    let items = document["vulnerabilities"].as_array().unwrap();
+    assert_eq!(items.len(), 1, "{document:#}");
+    let item = &items[0];
+    // The smallest CVE identifies the item; the other identifiers are listed.
+    assert_eq!(item["cve"], "CVE-2026-0007");
+    assert_eq!(
+        item["ids"],
+        json!([
+            { "system_name": "CVE", "text": "CVE-2026-0009" },
+            { "system_name": "GHSA", "text": "GHSA-1111-2222-3333" },
+        ])
+    );
+    assert_eq!(
+        item["product_status"],
+        json!({
+            "under_investigation": [product("pkg:npm/left@1.0.0"), product("pkg:npm/right@1.0.0")],
+        })
+    );
+    assert!(item.get("flags").is_none());
+}
+
+#[tokio::test]
+async fn a_version_without_findings_is_a_base_document() {
+    let fixture = Fixture::new().await;
+
+    let document = fixture.export(None).await;
+    assert_valid(&document);
+    assert_eq!(document["document"]["category"], "csaf_base");
+    assert!(document.get("vulnerabilities").is_none());
+    assert_eq!(
+        document["document"]["tracking"]["revision_history"],
+        json!([{
+            "date": "2026-01-10T08:00:00Z",
+            "number": "1",
+            "summary": "Initial release.",
+        }])
+    );
+}
+
+#[tokio::test]
+async fn others_cannot_export() {
+    let fixture = Fixture::new().await;
+    let result = csaf::export(
+        &fixture.database,
+        &fixture.stranger,
+        "acme",
+        "web",
+        None,
+        &publisher(),
+    )
+    .await;
+    assert!(matches!(result, Err(Error::NotFound)), "{result:?}");
+    let result = csaf::export(
+        &fixture.database,
+        &fixture.owner,
+        "acme",
+        "web",
+        Some("unknown"),
+        &publisher(),
+    )
+    .await;
+    assert!(matches!(result, Err(Error::NotFound)), "{result:?}");
 }
 
 /// A small VEX document built field by field: one version, one component that is not affected.
