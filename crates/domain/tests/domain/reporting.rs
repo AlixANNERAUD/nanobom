@@ -5,8 +5,9 @@ use chrono::Utc;
 use nanobom_domain::{
     Error,
     access::{Actor, Reader, Role},
+    exploitation::{Evidence, ExploitationSource},
     memberships, organizations, projects,
-    reporting::{self, canonical_identifier},
+    reporting::{self, candidate_identifier},
     testing, tokens,
     users::{self, NewUser},
 };
@@ -168,10 +169,16 @@ async fn fixture() -> Fixture {
 }
 
 #[test]
-fn a_vulnerability_is_named_by_its_smallest_cve() {
-    let aliases = ["CVE-2026-0002".to_owned(), "cve-2026-0001".to_owned()];
-    assert_eq!(canonical_identifier("GHSA-x", &aliases), CVE);
-    assert_eq!(canonical_identifier("GHSA-x", &[]), "GHSA-x");
+fn a_candidate_is_named_by_the_smallest_exploited_identifier() {
+    let evidence = |identifier: &str| Evidence {
+        source: ExploitationSource::Kev,
+        identifier: identifier.to_owned(),
+        since: None,
+        ransomware: false,
+    };
+    let listed = [evidence("CVE-2026-0002"), evidence("cve-2026-0001")];
+    assert_eq!(candidate_identifier(&listed).as_deref(), Some(CVE));
+    assert_eq!(candidate_identifier(&[]), None);
 }
 
 #[tokio::test]
@@ -256,6 +263,43 @@ async fn aliases_of_one_vulnerability_make_one_candidate() {
         .await
         .unwrap();
     assert_eq!(created.len(), 1);
+    assert_eq!(candidates(database, fixture.web.project).await, [CVE]);
+}
+
+#[tokio::test]
+async fn a_candidate_is_named_by_the_exploited_cve_not_by_the_first_alias() {
+    let fixture = fixture().await;
+    let database = &fixture.database;
+    // Only the larger CVE is exploited; an advisory names both, another record only it.
+    let exploited = "CVE-2026-0009";
+    vulnerability(database, "GHSA-1", &[CVE, exploited]).await;
+    vulnerability(database, "GHSA-2", &[exploited]).await;
+    known_exploited(database, exploited).await;
+    finding(database, fixture.web, "GHSA-1", OPEN, None).await;
+    finding(database, fixture.web, "GHSA-2", OPEN, Some("lodash-es")).await;
+    let created = reporting::set_enabled(database, &fixture.owner, fixture.acme, true)
+        .await
+        .unwrap();
+    assert_eq!(created.len(), 1);
+    assert_eq!(candidates(database, fixture.web.project).await, [exploited]);
+}
+
+#[tokio::test]
+async fn a_candidate_stays_when_its_version_stops_being_active() {
+    let fixture = fixture().await;
+    let database = &fixture.database;
+    vulnerability(database, "GHSA-1", &[CVE]).await;
+    known_exploited(database, CVE).await;
+    finding(database, fixture.web, "GHSA-1", OPEN, None).await;
+    reporting::set_enabled(database, &fixture.owner, fixture.acme, true)
+        .await
+        .unwrap();
+    project_versions::Entity::update_many()
+        .col_expr(project_versions::Column::Active, false.into())
+        .exec(database)
+        .await
+        .unwrap();
+    assert!(reporting::detect(database, None).await.unwrap().is_empty());
     assert_eq!(candidates(database, fixture.web.project).await, [CVE]);
 }
 
