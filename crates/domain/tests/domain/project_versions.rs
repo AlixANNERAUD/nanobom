@@ -2152,7 +2152,7 @@ async fn a_version_near_its_end_of_support_is_announced_once_per_step() {
         .project_id;
     fixture.upload(Some("2.0"), None, &[EXPRESS]).await;
     end_support(&fixture, project, "1.0", Some(&in_days(20))).await;
-    // Far away, past and undeclared: not announced.
+    // Far away: not announced. Past and undeclared ends are covered by other tests.
     end_support(&fixture, project, "2.0", Some(&in_days(200))).await;
 
     let deliveries = announcements(&fixture, &[30, 7], false).await;
