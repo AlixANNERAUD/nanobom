@@ -179,6 +179,7 @@ pub async fn run(
         database.clone(),
         notifier.clone(),
         deliveries::RETRY_INTERVAL,
+        settings.public_url.clone(),
     );
     document_retention::start(database.clone(), options.document_retention_days);
     let mailer = notifier.mailer().cloned();

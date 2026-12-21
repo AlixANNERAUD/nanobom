@@ -8,7 +8,7 @@ use nanobom_domain::{
     email::Language,
     exploitation::ExploitationSource,
     findings::Status,
-    memberships, organizations, projects,
+    memberships, notifications, organizations, projects,
     reporting::{self, EventKind, State, Step},
     testing, tokens,
     users::{self, NewUser},
@@ -17,6 +17,7 @@ use nanobom_entity::{
     exploitation, findings, project_versions, reporting_candidates, reporting_events,
     vulnerabilities,
 };
+use nanobom_osv::Severity;
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter,
     QueryOrder,
@@ -886,4 +887,149 @@ async fn drafts_fill_what_nanobom_knows_in_the_language_asked() {
     assert_eq!(drafts[2].fields[4].value, None);
     assert!(drafts[2].fields[4].hint.is_some());
     assert_eq!(reporting::to_complete(Language::French), "à compléter");
+}
+
+async fn webhook(
+    database: &DatabaseConnection,
+    actor: &Actor,
+    organization: i64,
+    format: notifications::Format,
+) {
+    notifications::set(
+        database,
+        actor,
+        organization,
+        &notifications::Webhook {
+            url: "http://127.0.0.1:9/hook".into(),
+            minimum_severity: Severity::Critical,
+            enabled: true,
+            exploited_only: false,
+            format,
+        },
+    )
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn new_candidates_and_near_deadlines_are_announced_once() {
+    let fixture = fixture().await;
+    let database = &fixture.database;
+    let url = nanobom_domain::Url::parse("https://nanobom.example.org/").unwrap();
+    let json = notifications::Format::Json;
+    webhook(database, &fixture.owner, fixture.acme, json).await;
+    webhook(database, &fixture.stranger, fixture.globex, json).await;
+    vulnerability(database, "GHSA-1", &[CVE]).await;
+    known_exploited(database, CVE).await;
+    finding(database, fixture.web, "GHSA-1", OPEN, None).await;
+    let due = |detect: bool, now| {
+        notifications::reports_due_deliveries(database, detect, now, &url, false)
+    };
+    // Reporting is off: nothing.
+    assert!(due(true, Utc::now()).await.unwrap().is_empty());
+    // Turned on without detecting at once: the detection after the next run announces it.
+    let mut enabled: nanobom_entity::organizations::ActiveModel =
+        nanobom_entity::organizations::Entity::find_by_id(fixture.acme)
+            .one(database)
+            .await
+            .unwrap()
+            .unwrap()
+            .into();
+    enabled.reporting_enabled = Set(true);
+    enabled.update(database).await.unwrap();
+    let deliveries = due(true, Utc::now()).await.unwrap();
+    // The organization's webhook only, whatever its minimum severity.
+    assert_eq!(deliveries.len(), 1);
+    assert_eq!(deliveries[0].organization_id, Some(fixture.acme));
+    let payload = &deliveries[0].payload;
+    assert_eq!(payload.event, "reports.due");
+    assert_eq!(payload.organization.slug, "acme");
+    assert_eq!(payload.candidates.len(), 1);
+    let candidate = &payload.candidates[0];
+    assert_eq!(candidate.reason, "candidate");
+    assert_eq!(candidate.vulnerability_id, CVE);
+    assert_eq!(candidate.project, "web");
+    assert_eq!(candidate.due_at, None);
+    assert!(
+        candidate
+            .url
+            .starts_with("https://nanobom.example.org/organizations/acme/reporting/")
+    );
+    assert!(due(true, Utc::now()).await.unwrap().is_empty());
+
+    // 19 hours later the early warning is due in 5 hours: reminded once, as provisional.
+    let later = Utc::now() + TimeDelta::hours(19);
+    let deliveries = due(false, later).await.unwrap();
+    assert_eq!(deliveries.len(), 1);
+    let reminded = &deliveries[0].payload.candidates;
+    assert_eq!(reminded.len(), 1);
+    assert_eq!(reminded[0].reason, "early_warning");
+    assert!(reminded[0].provisional);
+    assert!(reminded[0].due_at.is_some());
+    assert!(due(false, later).await.unwrap().is_empty());
+    // Three days later the notification is overdue; the final report has no deadline yet.
+    let deliveries = due(false, later + TimeDelta::days(3)).await.unwrap();
+    let reasons: Vec<&str> = deliveries[0]
+        .payload
+        .candidates
+        .iter()
+        .map(|candidate| candidate.reason.as_str())
+        .collect();
+    assert_eq!(reasons, ["notification"]);
+    assert!(
+        due(false, later + TimeDelta::days(30))
+            .await
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn sent_reports_and_dismissed_candidates_are_not_reminded() {
+    let (fixture, id) = with_candidate().await;
+    let database = &fixture.database;
+    let member = &fixture.member;
+    let url = nanobom_domain::Url::parse("https://nanobom.example.org/").unwrap();
+    let slack = notifications::Format::Slack;
+    webhook(database, &fixture.owner, fixture.acme, slack).await;
+    reporting::confirm(database, member, id, None, None)
+        .await
+        .unwrap();
+    let sent = Utc::now().fixed_offset();
+    reporting::record_report(database, member, id, Step::EarlyWarning, sent, None)
+        .await
+        .unwrap();
+    let available = Utc::now().fixed_offset();
+    reporting::record_measure(database, member, id, available, None)
+        .await
+        .unwrap();
+    let later = Utc::now() + TimeDelta::days(13);
+    let deliveries = notifications::reports_due_deliveries(database, false, later, &url, false)
+        .await
+        .unwrap();
+    let reasons: Vec<&str> = deliveries[0]
+        .payload
+        .candidates
+        .iter()
+        .map(|candidate| candidate.reason.as_str())
+        .collect();
+    assert_eq!(reasons, ["notification", "final_report"]);
+    assert!(!deliveries[0].payload.candidates[0].provisional);
+    // Rendered for Slack when queued.
+    let body = notifications::Payload::render(&deliveries[0].payload, notifications::Format::Slack);
+    assert!(body.contains("vulnerability notification due"), "{body}");
+
+    let (fixture, id) = with_candidate().await;
+    let database = &fixture.database;
+    webhook(database, &fixture.owner, fixture.acme, slack).await;
+    reporting::dismiss(database, &fixture.member, id, "Not exploitable here")
+        .await
+        .unwrap();
+    let later = Utc::now() + TimeDelta::days(30);
+    assert!(
+        notifications::reports_due_deliveries(database, false, later, &url, false)
+            .await
+            .unwrap()
+            .is_empty()
+    );
 }

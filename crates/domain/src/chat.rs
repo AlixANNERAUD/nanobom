@@ -1,5 +1,5 @@
-//! Slack and Microsoft Teams renderings of the `findings.new`, `projects.stale` and
-//! `versions.support_ending` documents.
+//! Slack and Microsoft Teams renderings of the `findings.new`, `projects.stale`,
+//! `versions.support_ending` and `reports.due` documents.
 //!
 //! A webhook whose [`Format`](crate::notifications::Format) is `slack` or `teams` receives a
 //! message instead of the generic JSON document. The message is rendered once, when the
@@ -19,8 +19,8 @@
 use serde_json::{Value, json};
 
 use crate::notifications::{
-    NewFindingsPayload, PayloadFinding, PayloadStaleProject, PayloadSupportEnding,
-    StaleProjectsPayload, SupportEndingPayload,
+    NewFindingsPayload, PayloadFinding, PayloadReportingCandidate, PayloadStaleProject,
+    PayloadSupportEnding, ReportsDuePayload, StaleProjectsPayload, SupportEndingPayload,
 };
 
 /// How many findings or projects a message lists. A channel is for noticing, not for reading
@@ -598,5 +598,97 @@ pub fn teams_support_ending(payload: &SupportEndingPayload) -> String {
         ),
         &items,
         payload.versions.len(),
+    )
+}
+
+fn reports_due_headline(payload: &ReportsDuePayload) -> String {
+    format!(
+        "{}: {} {} attention under the Cyber Resilience Act",
+        payload.organization.name,
+        plural(
+            payload.candidates.len(),
+            "reporting candidate",
+            "reporting candidates"
+        ),
+        if payload.candidates.len() == 1 {
+            "needs"
+        } else {
+            "need"
+        },
+    )
+}
+
+/// Why a candidate is in the message, in words.
+fn reporting_reason(candidate: &PayloadReportingCandidate) -> String {
+    let report = match candidate.reason.as_str() {
+        "early_warning" => "early warning",
+        "notification" => "vulnerability notification",
+        "final_report" => "final report",
+        _ => return "new reporting candidate".to_owned(),
+    };
+    let due = candidate
+        .due_at
+        .map_or_else(String::new, |due_at| format!(" {}", utc(due_at)));
+    let provisional = if candidate.provisional {
+        " (provisional, counted from detection)"
+    } else {
+        ""
+    };
+    format!("{report} due{due}{provisional}")
+}
+
+/// The Slack message of a `reports.due` document.
+pub fn slack_reports_due(payload: &ReportsDuePayload) -> String {
+    let blocks = payload
+        .candidates
+        .iter()
+        .take(MAX_ITEMS)
+        .map(|candidate| {
+            let text = format!(
+                "*{}* in {} - {}",
+                slack_link(&candidate.url, &candidate.vulnerability_id, NAME_LIMIT),
+                slack(&candidate.project, NAME_LIMIT),
+                reporting_reason(candidate),
+            );
+            json!({"type": "section", "text": {"type": "mrkdwn", "text": text}})
+        })
+        .collect();
+    let hidden = payload.candidates.len().saturating_sub(MAX_ITEMS);
+    let mut footer: Vec<String> = hidden_line(hidden, "candidates").into_iter().collect();
+    footer.push(slack_link(
+        &payload.organization.url,
+        &format!("Open {} in nanobom", payload.organization.name),
+        NAME_LIMIT,
+    ));
+    slack_message(&reports_due_headline(payload), blocks, footer)
+}
+
+/// The Teams message of a `reports.due` document.
+pub fn teams_reports_due(payload: &ReportsDuePayload) -> String {
+    let items: Vec<Value> = payload
+        .candidates
+        .iter()
+        .take(MAX_ITEMS)
+        .map(|candidate| {
+            json!({"type": "Container", "separator": true, "items": [text_block(
+                format!(
+                    "**{}** in {} - {}",
+                    markdown_link(&candidate.url, &candidate.vulnerability_id, NAME_LIMIT),
+                    markdown(&candidate.project, NAME_LIMIT),
+                    reporting_reason(candidate),
+                ),
+                json!({}),
+            )]})
+        })
+        .collect();
+    teams_message(
+        &reports_due_headline(payload),
+        "candidates",
+        (
+            &payload.organization.url,
+            &format!("Open {} in nanobom", payload.organization.name),
+        ),
+        &items,
+        payload.candidates.len(),
     )
 }

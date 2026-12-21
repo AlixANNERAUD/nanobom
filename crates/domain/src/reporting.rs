@@ -1074,6 +1074,148 @@ pub async fn record_report(
     Ok(())
 }
 
+/// Why a candidate is in a `reports.due` document.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reason {
+    /// Detection created it.
+    Candidate,
+    /// The deadline of this report is near or passed, and the report is not recorded as sent.
+    Due(Step),
+}
+
+impl Reason {
+    /// The name used in documents: `candidate`, or the step's name.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Reason::Candidate => "candidate",
+            Reason::Due(step) => step.as_str(),
+        }
+    }
+}
+
+/// How long before a deadline its reminder is sent: 6 hours for the early warning, 24 hours for
+/// the notification and three days for the final report.
+pub fn reminder_lead(step: Step) -> TimeDelta {
+    match step {
+        Step::EarlyWarning => TimeDelta::hours(6),
+        Step::Notification => TimeDelta::hours(24),
+        Step::FinalReport => TimeDelta::days(3),
+    }
+}
+
+/// A candidate to announce or remind, with the organization it belongs to.
+#[derive(Debug, Clone)]
+pub(crate) struct Reminder {
+    pub organization_id: i64,
+    pub candidate: Candidate,
+    pub reason: Reason,
+}
+
+/// The candidates of organizations that track reporting, among `candidate_ids` (all when
+/// `None`), with their project.
+async fn tracked(
+    database: &impl ConnectionTrait,
+    candidate_ids: Option<&[i64]>,
+) -> Result<Vec<(reporting_candidates::Model, projects::Model)>> {
+    let mut query = reporting_candidates::Entity::find()
+        .find_also_related(projects::Entity)
+        .filter(
+            projects::Column::OrganizationId.in_subquery(
+                sea_orm::sea_query::Query::select()
+                    .column(organizations::Column::Id)
+                    .from(organizations::Entity)
+                    .and_where(organizations::Column::ReportingEnabled.eq(true))
+                    .to_owned(),
+            ),
+        )
+        .order_by_asc(reporting_candidates::Column::Id);
+    if let Some(candidate_ids) = candidate_ids {
+        query = query.filter(reporting_candidates::Column::Id.is_in(candidate_ids.iter().copied()));
+    }
+    Ok(query
+        .all(database)
+        .await?
+        .into_iter()
+        .filter_map(|(candidate, project)| Some((candidate, project?)))
+        .collect())
+}
+
+/// The new candidates `created` to announce, as reminders of reason [`Reason::Candidate`].
+pub(crate) async fn announcements(
+    database: &impl ConnectionTrait,
+    created: &[i64],
+) -> Result<Vec<Reminder>> {
+    if created.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut reminders = Vec::new();
+    for chunk in created.chunks(QUERY_CHUNK) {
+        for (model, project) in tracked(database, Some(chunk)).await? {
+            reminders.push(Reminder {
+                organization_id: project.organization_id,
+                candidate: Candidate::new(model, &project),
+                reason: Reason::Candidate,
+            });
+        }
+    }
+    Ok(reminders)
+}
+
+/// The reports whose deadline is less than [`reminder_lead`] away, or passed, at `now`, in the
+/// organizations that track reporting, and marks them reminded: each report of a candidate is
+/// reminded once. A report recorded as sent, a dismissed candidate and an unknown final report
+/// deadline are not reminded. Call it in the transaction that queues the reminders.
+pub(crate) async fn due_reminders(
+    database: &impl ConnectionTrait,
+    now: DateTime<Utc>,
+) -> Result<Vec<Reminder>> {
+    let mut reminders = Vec::new();
+    for (model, project) in tracked(database, None).await? {
+        if State::parse(&model.state) == State::Dismissed {
+            continue;
+        }
+        let reminded = [
+            model.early_warning_reminded_at,
+            model.notification_reminded_at,
+            model.final_report_reminded_at,
+        ];
+        let due: Vec<Step> = deadlines(&model)
+            .into_iter()
+            .zip(reminded)
+            .filter(|(deadline, reminded)| {
+                reminded.is_none()
+                    && deadline.sent_at.is_none()
+                    && deadline
+                        .due_at
+                        .is_some_and(|due_at| due_at - reminder_lead(deadline.step) <= now)
+            })
+            .map(|(deadline, _)| deadline.step)
+            .collect();
+        if due.is_empty() {
+            continue;
+        }
+        let mut active: reporting_candidates::ActiveModel = model.clone().into();
+        for step in &due {
+            let now = Some(now.fixed_offset());
+            match step {
+                Step::EarlyWarning => active.early_warning_reminded_at = Set(now),
+                Step::Notification => active.notification_reminded_at = Set(now),
+                Step::FinalReport => active.final_report_reminded_at = Set(now),
+            }
+        }
+        active.update(database).await?;
+        let candidate = Candidate::new(model, &project);
+        for step in due {
+            reminders.push(Reminder {
+                organization_id: project.organization_id,
+                candidate: candidate.clone(),
+                reason: Reason::Due(step),
+            });
+        }
+    }
+    Ok(reminders)
+}
+
 /// One field of a pre-filled report.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DraftField {
