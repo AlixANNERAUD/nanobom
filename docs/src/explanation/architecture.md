@@ -51,7 +51,7 @@ run request (upload, schedule, manual)
               4. per project version, in one transaction: identifiers are grouped by alias,
                  severity is computed, findings are opened, reopened or fixed, events recorded
               5. the run is recorded as succeeded or failed (a failure changes no finding)
-        └─► if it succeeded: exploitation data (KEV, EPSS) refreshed for the scope (≤ 60 s)
+        └─► if it succeeded: exploitation data (KEV, EUVD, EPSS) refreshed for the scope (≤ 60 s)
         └─► uploads waiting for this run are answered
         └─► gauges updated; webhook documents and emails queued and sent (findings.new;
             projects.stale after scheduled runs), or run.failed to the failure webhook

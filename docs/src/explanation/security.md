@@ -150,8 +150,8 @@ published.
 nanobom makes requests to:
 
 - OSV (`NANOBOM_OSV_URL`), during runs;
-- CISA and FIRST (`NANOBOM_KEV_URL`, `NANOBOM_EPSS_URL`), after runs, unless exploitation data is
-  off;
+- CISA, ENISA and FIRST (`NANOBOM_KEV_URL`, `NANOBOM_EUVD_URL`, `NANOBOM_EPSS_URL`), after runs,
+  unless exploitation data is off (`NANOBOM_EUVD_DATA=false` stops the ENISA requests alone);
 - the OpenID Connect provider, at sign-in;
 - webhooks: organization webhooks set by organization admins, and the failure webhook;
 - the SMTP server (`NANOBOM_SMTP_URL`), for emails to the recipients organization admins set.

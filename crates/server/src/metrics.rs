@@ -52,7 +52,11 @@ fn describe() {
     );
     describe_gauge!(
         "nanobom_open_findings_known_exploited",
-        "Open findings with a CVE in CISA's Known Exploited Vulnerabilities catalog"
+        "Open findings with a CVE in CISA's Known Exploited Vulnerabilities catalog or in the EUVD list of exploited vulnerabilities"
+    );
+    describe_gauge!(
+        "nanobom_open_findings_euvd_exploited",
+        "Open findings with a CVE in the EUVD list of exploited vulnerabilities"
     );
     describe_gauge!(
         "nanobom_stale_projects",
@@ -60,7 +64,7 @@ fn describe() {
     );
     describe_counter!(
         "nanobom_exploitation_refresh_failures_total",
-        "Refreshes of exploitation data (CISA KEV, FIRST EPSS) that failed"
+        "Refreshes of exploitation data (CISA KEV, ENISA EUVD, FIRST EPSS) that failed"
     );
     describe_gauge!(
         "nanobom_last_successful_run_timestamp_seconds",
@@ -127,13 +131,19 @@ pub fn record_exploitation_refresh_failure() {
     counter!("nanobom_exploitation_refresh_failures_total").increment(1);
 }
 
-/// Updates the gauge of open findings with a known exploited CVE.
+/// Updates the gauges of open findings with an exploited CVE: according to any source, and
+/// according to the EUVD.
 pub async fn refresh_known_exploited(database: &DatabaseConnection) {
     handle();
     match exploitation::open_known_exploited_count(database).await {
         #[allow(clippy::cast_precision_loss)]
         Ok(count) => gauge!("nanobom_open_findings_known_exploited").set(count as f64),
         Err(error) => tracing::warn!(%error, "counting known exploited findings failed"),
+    }
+    match exploitation::open_euvd_exploited_count(database).await {
+        #[allow(clippy::cast_precision_loss)]
+        Ok(count) => gauge!("nanobom_open_findings_euvd_exploited").set(count as f64),
+        Err(error) => tracing::warn!(%error, "counting EUVD exploited findings failed"),
     }
 }
 

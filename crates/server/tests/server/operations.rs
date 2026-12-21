@@ -259,6 +259,109 @@ async fn an_epss_outage_still_stores_kev_and_counts_as_one_failure() {
 }
 
 #[tokio::test]
+async fn runs_refresh_the_euvd_list_and_the_gauges_count_it() {
+    let feeds = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/kev.json"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"vulnerabilities": []})))
+        .mount(&feeds)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/epss"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data": []})))
+        .mount(&feeds)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/kev/dump"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+            {"cveId": "CVE-2021-23337", "euvdId": "EUVD-2021-9696", "dateAdded": "2022-03-05",
+             "sources": ["eukev_kev"]}
+        ])))
+        .expect(1)
+        .mount(&feeds)
+        .await;
+    let kev_url = format!("{}/kev.json", feeds.uri());
+    let epss_url = format!("{}/epss", feeds.uri());
+    let euvd_url = format!("{}/kev/dump", feeds.uri());
+    let server = server_with_exploitation(&[
+        "--kev-url",
+        &kev_url,
+        "--epss-url",
+        &epss_url,
+        "--euvd-url",
+        &euvd_url,
+    ])
+    .await;
+    let failures = metric(&server, REFRESH_FAILURES).await;
+    upload_lodash(&server).await;
+
+    let row = exploitation::Entity::find_by_id("CVE-2021-23337")
+        .one(&server.database)
+        .await
+        .unwrap()
+        .expect("exploitation data is stored");
+    assert!(row.euvd_exploited && !row.known_exploited);
+    assert_eq!(row.euvd_id.as_deref(), Some("EUVD-2021-9696"));
+    assert_eq!(row.euvd_date_added.as_deref(), Some("2022-03-05"));
+    assert_eq!(
+        metric(&server, "nanobom_open_findings_known_exploited").await,
+        1.0
+    );
+    assert_eq!(
+        metric(&server, "nanobom_open_findings_euvd_exploited").await,
+        1.0
+    );
+    assert_eq!(metric(&server, REFRESH_FAILURES).await, failures);
+}
+
+#[tokio::test]
+async fn an_euvd_outage_still_stores_kev_and_counts_as_one_failure() {
+    let feeds = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/kev.json"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({"vulnerabilities": [
+                {"cveID": "CVE-2021-23337", "dateAdded": "2022-03-01"}
+            ]})),
+        )
+        .mount(&feeds)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/epss"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data": []})))
+        .mount(&feeds)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/kev/dump"))
+        .respond_with(ResponseTemplate::new(503))
+        .mount(&feeds)
+        .await;
+    let kev_url = format!("{}/kev.json", feeds.uri());
+    let epss_url = format!("{}/epss", feeds.uri());
+    let euvd_url = format!("{}/kev/dump", feeds.uri());
+    let server = server_with_exploitation(&[
+        "--kev-url",
+        &kev_url,
+        "--epss-url",
+        &epss_url,
+        "--euvd-url",
+        &euvd_url,
+    ])
+    .await;
+    let failures = metric(&server, REFRESH_FAILURES).await;
+    upload_lodash(&server).await;
+
+    let row = exploitation::Entity::find_by_id("CVE-2021-23337")
+        .one(&server.database)
+        .await
+        .unwrap()
+        .expect("the KEV data is stored");
+    assert!(row.known_exploited);
+    assert_eq!(row.euvd_checked_at, None, "the EUVD was not checked");
+    assert_eq!(metric(&server, REFRESH_FAILURES).await, failures + 1.0);
+}
+
+#[tokio::test]
 async fn gauges_count_known_exploited_findings_and_stale_projects() {
     let feeds = MockServer::start().await;
     Mock::given(method("GET"))
