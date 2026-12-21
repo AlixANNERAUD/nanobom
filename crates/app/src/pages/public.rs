@@ -170,8 +170,11 @@ fn open_row(finding: PublicOpenFinding) -> impl IntoView {
     let exploited = if finding.exploitation.known_exploited {
         view! {
             <Badge variant=BadgeVariant::Destructive>{t!("report.yes")}</Badge>
-            <span class="text-muted-foreground block pt-1 text-xs">
-                {finding.exploitation.source_names()}
+            <span
+                class="text-muted-foreground block pt-1 text-xs"
+                title=finding.exploitation.source_names()
+            >
+                {finding.exploitation.source_tag()}
             </span>
         }
         .into_any()

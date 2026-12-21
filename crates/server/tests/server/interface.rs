@@ -1312,8 +1312,7 @@ async fn exploitation_signals_are_shown_and_filtered() {
     let html = alice.page(&format!("/findings/{sibling_finding}")).await;
     assert!(html.contains("Added to the ENISA list"));
     assert!(html.contains("2024-08-27"));
-    // The identifier is shown with the details and among the aliases, linked to the EUVD.
-    assert!(html.contains("EUVD identifier"));
+    // The identifier is among the aliases, linked to the EUVD.
     assert!(html.contains("href=\"https://euvd.enisa.europa.eu/vulnerability/EUVD-2021-1234\""));
     assert!(html.contains("https://euvd.enisa.europa.eu\""));
     // Nothing of KEV is shown for a vulnerability that only the EUVD lists.

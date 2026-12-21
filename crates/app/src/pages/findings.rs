@@ -1561,22 +1561,9 @@ pub fn FindingPage() -> impl IntoView {
                             }
                         });
                         let euvd = exploitation.euvd_listed.then(|| {
-                            let identifier = exploitation.euvd_id.clone().map(|id| {
-                                match exploitation.euvd_address() {
-                                    Some(address) => view! {
-                                        <a class="text-primary underline underline-offset-4" href=address rel="noreferrer">
-                                            {id}
-                                        </a>
-                                    }
-                                        .into_any(),
-                                    None => id.into_any(),
-                                }
-                            });
                             view! {
                                 <dt class="text-muted-foreground">{t!("finding.euvd_added")}</dt>
                                 <dd>{exploitation.euvd_date_added.map(|date| date.to_string())}</dd>
-                                <dt class="text-muted-foreground">{t!("finding.euvd_identifier")}</dt>
-                                <dd>{identifier}</dd>
                             }
                         });
                         let epss = exploitation.epss_score.map(|score| {
