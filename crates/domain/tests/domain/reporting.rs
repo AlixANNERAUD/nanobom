@@ -1,7 +1,7 @@
 //! Reporting candidates under the Cyber Resilience Act: detection, states, deadlines,
 //! isolation between organizations and roles.
 
-use chrono::{TimeDelta, Utc};
+use chrono::{DateTime, FixedOffset, SubsecRound, TimeDelta, Utc};
 use nanobom_domain::{
     Error, Problem,
     access::{Actor, Reader, Role},
@@ -22,6 +22,12 @@ use sea_orm::{
 };
 
 const CVE: &str = "CVE-2026-0001";
+
+/// A time `delta` before now, in whole seconds: PostgreSQL keeps microseconds, so a time with
+/// nanoseconds would not read back equal.
+fn ago(delta: TimeDelta) -> DateTime<FixedOffset> {
+    (Utc::now() - delta).trunc_subsecs(0).fixed_offset()
+}
 
 async fn user(database: &DatabaseConnection, username: &str) -> Actor {
     let user = users::create(
@@ -550,7 +556,7 @@ async fn a_confirmed_candidate_counts_from_awareness_and_records_reports() {
     let (fixture, id) = with_candidate().await;
     let database = &fixture.database;
     let member = &fixture.member;
-    let aware_at = (Utc::now() - TimeDelta::hours(30)).fixed_offset();
+    let aware_at = ago(TimeDelta::hours(30));
     reporting::confirm(database, member, id, Some(aware_at), Some("  "))
         .await
         .unwrap();
@@ -572,16 +578,16 @@ async fn a_confirmed_candidate_counts_from_awareness_and_records_reports() {
     );
     assert!(candidate.deadlines[0].is_overdue(Utc::now()));
 
-    let sent_at = (Utc::now() - TimeDelta::hours(1)).fixed_offset();
+    let sent_at = ago(TimeDelta::hours(1));
     let early = Step::EarlyWarning;
     reporting::record_report(database, member, id, early, sent_at, Some("EW-1"))
         .await
         .unwrap();
-    let available_at = (Utc::now() - TimeDelta::minutes(5)).fixed_offset();
+    let available_at = ago(TimeDelta::minutes(5));
     reporting::record_measure(database, member, id, available_at, None)
         .await
         .unwrap();
-    let earlier = (Utc::now() - TimeDelta::hours(40)).fixed_offset();
+    let earlier = ago(TimeDelta::hours(40));
     reporting::change_awareness(database, member, id, earlier, "Found in an older ticket")
         .await
         .unwrap();
@@ -633,7 +639,7 @@ async fn changes_respect_the_state_and_check_their_input() {
     let (fixture, id) = with_candidate().await;
     let database = &fixture.database;
     let member = &fixture.member;
-    let past = (Utc::now() - TimeDelta::hours(1)).fixed_offset();
+    let past = ago(TimeDelta::hours(1));
     let future = (Utc::now() + TimeDelta::hours(1)).fixed_offset();
     let conflict = |result: Result<(), Error>, expected: Problem| match result {
         Err(Error::Conflict(problem)) => assert_eq!(problem, expected),
