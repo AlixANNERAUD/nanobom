@@ -299,11 +299,16 @@ impl<S: VulnerabilitySource + 'static> Worker<S> {
                 tracing::info!(
                     cves = summary.cves,
                     known_exploited = summary.known_exploited,
+                    euvd_exploited = summary.euvd_exploited,
                     "exploitation data refreshed"
                 );
                 // One feed was stored, but the other is not current: still a failure, counted
                 // once per refresh.
-                let errors = [("KEV", summary.kev_error), ("EPSS", summary.epss_error)];
+                let errors = [
+                    ("KEV", summary.kev_error),
+                    ("EUVD", summary.euvd_error),
+                    ("EPSS", summary.epss_error),
+                ];
                 let mut failed = false;
                 for (feed, error) in errors {
                     if let Some(error) = error {
