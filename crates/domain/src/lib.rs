@@ -79,6 +79,7 @@ embedded_i18n::i18n!(
 );
 
 pub mod access;
+pub mod audit_archive;
 pub mod badges;
 pub mod chat;
 pub mod database;
