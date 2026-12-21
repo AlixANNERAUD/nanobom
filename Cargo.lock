@@ -3157,6 +3157,7 @@ dependencies = [
  "chrono",
  "clap",
  "croner",
+ "futures-core",
  "leptos",
  "leptos_axum",
  "metrics",
