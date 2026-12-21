@@ -188,6 +188,7 @@ pub(crate) async fn setup() -> Setup {
         epss_date: Set(Some("2024-01-01".to_owned())),
         kev_checked_at: Set(None),
         epss_checked_at: Set(None),
+        ..Default::default()
     }
     .insert(&server.database)
     .await

@@ -143,6 +143,7 @@ pub async fn run(
         Some(Arc::new(Feeds::new(FeedSettings {
             kev_url: options.kev_url.clone(),
             epss_url: options.epss_url.clone(),
+            euvd_url: options.euvd_data.then(|| options.euvd_url.clone()),
         })?))
     } else {
         tracing::info!("exploitation data is off");

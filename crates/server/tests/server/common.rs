@@ -52,7 +52,8 @@ pub async fn server(arguments: &[&str]) -> TestServer {
     build(arguments, false, runner::EXPLOITATION_REFRESH_TIMEOUT).await
 }
 
-/// Like `server`, downloading exploitation data from the `--kev-url` and `--epss-url` given.
+/// Like `server`, downloading exploitation data from the `--kev-url` and `--epss-url` given,
+/// and from the `--euvd-url` if one is given.
 pub async fn server_with_exploitation(arguments: &[&str]) -> TestServer {
     build(arguments, true, runner::EXPLOITATION_REFRESH_TIMEOUT).await
 }
@@ -75,6 +76,11 @@ async fn build(
             Feeds::new(FeedSettings {
                 kev_url: options.kev_url.clone(),
                 epss_url: options.epss_url.clone(),
+                // The EUVD is queried only when a test gives `--euvd-url`, so that no test
+                // reaches the real service.
+                euvd_url: arguments
+                    .contains(&"--euvd-url")
+                    .then(|| options.euvd_url.clone()),
             })
             .expect("an HTTP client")
             .with_retry_delay(Duration::ZERO),

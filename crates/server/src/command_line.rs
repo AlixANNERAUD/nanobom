@@ -245,9 +245,15 @@ pub struct ServeOptions {
     #[arg(long, env = "NANOBOM_OSV_URL", default_value = "https://api.osv.dev/")]
     pub osv_url: reqwest::Url,
 
-    /// Download exploitation data (CISA KEV, FIRST EPSS) after each run.
+    /// Download exploitation data (CISA KEV, ENISA EUVD, FIRST EPSS) after each run.
     #[arg(long, env = "NANOBOM_EXPLOITATION_DATA", default_value_t = true, action = ArgAction::Set)]
     pub exploitation_data: bool,
+
+    /// Download the list of exploited vulnerabilities of ENISA's European Vulnerability
+    /// Database (EUVD) with the other exploitation data. Has no effect when exploitation data
+    /// is off.
+    #[arg(long, env = "NANOBOM_EUVD_DATA", default_value_t = true, action = ArgAction::Set)]
+    pub euvd_data: bool,
 
     /// Days without an SBOM after which a project is flagged stale and its organization's
     /// webhook notified (0 disables the feature).
@@ -261,6 +267,15 @@ pub struct ServeOptions {
         default_value = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
     )]
     pub kev_url: reqwest::Url,
+
+    /// Address of ENISA's list of exploited vulnerabilities (JSON), the `/api/kev/dump` of the
+    /// EUVD.
+    #[arg(
+        long,
+        env = "NANOBOM_EUVD_URL",
+        default_value = "https://euvdservices.enisa.europa.eu/api/kev/dump"
+    )]
+    pub euvd_url: reqwest::Url,
 
     /// Address of the FIRST EPSS API.
     #[arg(
