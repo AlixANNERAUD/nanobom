@@ -1,8 +1,10 @@
 # CSAF documents
 
 nanobom gives the findings of a project version as a CSAF 2.0 document with the VEX profile
-([OASIS CSAF 2.0](https://docs.oasis-open.org/csaf/csaf/v2.0/os/csaf-v2.0-os.html), section 4.5).
-Why and how the statuses are chosen is explained in [VEX](../explanation/vex.md#csaf).
+([OASIS CSAF 2.0](https://docs.oasis-open.org/csaf/csaf/v2.0/os/csaf-v2.0-os.html), section 4.5),
+and serves the documents of the projects that ask for it as a CSAF provider. Why and how the
+statuses are chosen is explained in [VEX](../explanation/vex.md#csaf); the steps to publish are
+in [Publish CSAF advisories](../how-to/csaf.md).
 
 ## Endpoints
 
@@ -10,8 +12,9 @@ Why and how the statuses are chosen is explained in [VEX](../explanation/vex.md#
 | --- | --- | --- |
 | `GET /api/organizations/{organization}/projects/{project}/csaf` | As the [VEX export](vex-api.md#endpoints): a token of either scope, or the session of a member | The members' document of a project version |
 | `GET /public/{key}/csaf.json` | The key of the project's [public page](public-pages.md) | The public document of a project version |
+| `GET /.well-known/csaf/…` | None | The [provider structure](#provider-structure), for the projects listed in it |
 
-Both take `version`, the name of a [project version](versions.md) (`?version=2.4`;
+The first two take `version`, the name of a [project version](versions.md) (`?version=2.4`;
 an empty `version=` names the unnamed version). Without it, they give the latest version.
 
 The members' export is `Content-Type: application/json` with
@@ -95,9 +98,78 @@ same:
 - a change to the publisher options;
 - in members' documents, an upgrade of nanobom.
 
+## Provider structure
+
+The provider serves the public documents of the **active versions** of the projects whose
+public page is on and **listed in the CSAF provider** ([Publish CSAF
+advisories](../how-to/csaf.md)). While no project is listed, every path below is a `404`. A
+version that turns inactive leaves the provider: its document is no longer listed or served.
+
+| Path (after `NANOBOM_PUBLIC_URL`) | Content |
+| --- | --- |
+| `.well-known/csaf/provider-metadata.json` | The provider metadata |
+| `.well-known/csaf/` | Directory listing (HTML) |
+| `.well-known/csaf/white/` | Directory listing: `index.txt`, `changes.csv` and the year folders |
+| `.well-known/csaf/white/index.txt` | The path of each document, `{year}/{file name}`, one per line, sorted |
+| `.well-known/csaf/white/changes.csv` | `"{year}/{file name}","{current_release_date}"` per document, latest first, without a heading |
+| `.well-known/csaf/white/{year}/` | Directory listing of the documents whose initial release is in that year, and of their hashes |
+| `.well-known/csaf/white/{year}/nanobom-{project id}-{version id}.json` | The public document |
+| `.well-known/csaf/white/{year}/nanobom-{project id}-{version id}.json.sha256` | Its SHA-256: the hexadecimal hash, two spaces, the file name |
+
+The provider metadata:
+
+| Field | Value |
+| --- | --- |
+| `canonical_url` | `{NANOBOM_PUBLIC_URL}.well-known/csaf/provider-metadata.json` |
+| `distributions` | One `directory_url`: `{NANOBOM_PUBLIC_URL}.well-known/csaf/white/` |
+| `last_updated` | The latest `current_release_date` of the documents; `1970-01-01T00:00:00Z` when the listed projects have no active version |
+| `list_on_CSAF_aggregators`, `mirror_on_CSAF_aggregators` | `false`, unless `NANOBOM_CSAF_LIST_ON_AGGREGATORS` or `NANOBOM_CSAF_MIRROR_ON_AGGREGATORS` is `true` ([Configuration](configuration.md#csaf)) |
+| `metadata_version` | `2.0` |
+| `publisher` | As in the documents |
+| `role` | `csaf_provider` |
+
+Responses are `Cache-Control: public, max-age=300` and `X-Content-Type-Options: nosniff`.
+`.json` files are `application/json`, `index.txt` and the hashes `text/plain; charset=utf-8`,
+`changes.csv` `text/csv; charset=utf-8`, listings `text/html; charset=utf-8`. Anything else
+under `/.well-known/csaf/` is an empty `404` with `Cache-Control: no-store`; a method other than
+`GET` or `HEAD` is a `405`.
+
+The listings, `index.txt`, `changes.csv` and `last_updated` come from the revision histories of
+the documents, read at most once a minute: a newly listed version can take a minute to appear,
+and a version that left can stay in them as long. A document is built only for a path that the
+lists contain, at most two at once. nanobom keeps it for a minute, with a limit of 32 MiB for
+all kept documents, and computes its hash from the kept bytes; a document larger than the limit
+is built for each request. With the HTTP cache of five minutes, a document, its hash and the
+lists may disagree for up to six minutes. A project or a version that leaves the provider is a
+`404` at once, except in the caches between nanobom and the reader. A request that waits more
+than five seconds for the lists or for a build gets a `503` with `Retry-After: 10`.
+
+### Roles of the specification
+
+The provider meets the requirements of a **CSAF provider** (section 7.2.2) that nanobom can
+meet itself: valid documents and file names (requirements 1, 2), TLP:WHITE documents freely
+accessible (4), no TLP:AMBER or TLP:RED documents (5), no redirects (6), the provider metadata
+(7) at the well-known URL (9), one folder per year (11), `index.txt` (12), `changes.csv` (13),
+and directory listings (14). It also gives SHA-256 hashes (18), one of the three requirements
+that a **CSAF trusted provider** (section 7.2.3) adds.
+
+The deployment provides the rest:
+
+- **TLS (3)**: `NANOBOM_PUBLIC_URL` must be `https://` ([reverse proxy](../how-to/reverse-proxy.md)).
+  nanobom logs a warning at startup otherwise, when a project is listed.
+- **Well-known URL (9)**: it must be at the root of the domain. When nanobom is served under a
+  path, such as `https://example.com/nanobom/`, publish the provider metadata URL in the
+  `security.txt` of the domain instead (requirement 8):
+  `CSAF: https://example.com/nanobom/.well-known/csaf/provider-metadata.json`.
+
+Documents are not signed: there are no OpenPGP signatures (`.asc`, requirements 19 and 20), the
+other two requirements of a trusted provider, so the instance is not one. There is no ROLIE feed (15 to 17), which the
+directory distribution makes optional.
+
 ## Configuration
 
-The publisher of every document comes from
+The publisher of every document and of the provider metadata comes from
 `NANOBOM_CSAF_PUBLISHER_NAME` and `NANOBOM_CSAF_PUBLISHER_NAMESPACE`
 ([Configuration](configuration.md#csaf)): by default, the host and the origin of
-`NANOBOM_PUBLIC_URL`. Its category is always `vendor`.
+`NANOBOM_PUBLIC_URL`. Its category is always `vendor`. An instance has **one publisher for all
+its organizations**: every listed project is published under that name.
