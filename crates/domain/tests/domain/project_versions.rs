@@ -1737,45 +1737,79 @@ async fn only_project_managers_set_the_end_of_support() {
         .upload(Some("1.0"), None, &[EXPRESS])
         .await
         .project_id;
-    for (actor, refusal) in [
-        (
-            user(&fixture, "viewer", Some(Role::Viewer)).await,
-            "forbidden",
-        ),
-        (
-            user(&fixture, "member", Some(Role::Member)).await,
-            "forbidden",
-        ),
-        (user(&fixture, "stranger", None).await, "not found"),
-    ] {
-        let outcome = versions::set_support_end(
-            &fixture.database,
-            &actor,
-            project,
-            "1.0",
-            Some(date("2027-06-30")),
-        )
-        .await;
-        let expected = match refusal {
-            "forbidden" => matches!(outcome, Err(Error::Forbidden)),
-            _ => matches!(outcome, Err(Error::NotFound)),
-        };
-        assert!(expected, "{refusal}: {outcome:?}");
+    let set = |actor: Actor| {
+        let database = fixture.database.clone();
+        async move {
+            versions::set_support_end(&database, &actor, project, "1.0", Some(date("2027-06-30")))
+                .await
+        }
+    };
+    for (username, role) in [("viewer", Role::Viewer), ("member", Role::Member)] {
+        let outcome = set(user(&fixture, username, Some(role)).await).await;
+        assert!(
+            matches!(outcome, Err(Error::Forbidden)),
+            "{role}: {outcome:?}"
+        );
     }
+    let outcome = set(user(&fixture, "stranger", None).await).await;
+    assert!(matches!(outcome, Err(Error::NotFound)), "{outcome:?}");
     assert_eq!(fixture.versions().await[0].support_ends_on, None);
+
     for (username, role) in [("admin", Role::Admin), ("second-owner", Role::Owner)] {
-        let actor = user(&fixture, username, Some(role)).await;
-        let version = versions::set_support_end(
-            &fixture.database,
-            &actor,
-            project,
-            "1.0",
-            Some(date("2027-06-30")),
-        )
-        .await
-        .unwrap();
+        let version = set(user(&fixture, username, Some(role)).await)
+            .await
+            .unwrap();
         assert_eq!(version.support_ends_on, Some(date("2027-06-30")), "{role}");
     }
+}
+
+#[tokio::test]
+async fn the_cap_makes_versions_out_of_support_inactive_first() {
+    let fixture = Fixture::new().await;
+    // The unnamed version is the latest, so it stays.
+    let outcome = fixture.upload(None, None, &[EXPRESS]).await;
+    let start = Utc::now().fixed_offset() - Duration::days(400);
+    // 1.1 is the oldest upload and its support goes on; 1.2 and 1.30 are out of support.
+    let ends_on = |number: u64| match number {
+        1 => Some(date("2999-12-31")),
+        2 | 30 => Some(date("2000-01-01")),
+        _ => None,
+    };
+    for number in 1..versions::MAXIMUM_ACTIVE {
+        let created_at = start + Duration::days(i64::try_from(number).unwrap());
+        project_versions::ActiveModel {
+            project_id: Set(outcome.project_id),
+            name: Set(format!("1.{number}")),
+            latest: Set(false),
+            active: Set(true),
+            created_at: Set(created_at),
+            last_upload_at: Set(Some(created_at)),
+            dependencies_partial: Set(false),
+            support_ends_on: Set(ends_on(number)),
+            ..Default::default()
+        }
+        .insert(&fixture.database)
+        .await
+        .unwrap();
+    }
+    let inactive = || async {
+        fixture
+            .versions()
+            .await
+            .into_iter()
+            .filter(|version| !version.active)
+            .map(|version| version.name)
+            .collect::<Vec<_>>()
+    };
+
+    // The oldest upload is 1.1, but it is supported: 1.2 is out of support and goes instead.
+    fixture.upload(Some("2.0"), Some(false), &[EXPRESS]).await;
+    assert_eq!(inactive().await, ["1.2"]);
+    fixture.upload(Some("2.1"), Some(false), &[EXPRESS]).await;
+    assert_eq!(inactive().await, ["1.2", "1.30"]);
+    // Nothing is out of support any more: the oldest upload goes, supported or not.
+    fixture.upload(Some("2.2"), Some(false), &[EXPRESS]).await;
+    assert_eq!(inactive().await, ["1.1", "1.2", "1.30"]);
 }
 
 /// Records the advance notice sent for the first version, as a scheduled run does.

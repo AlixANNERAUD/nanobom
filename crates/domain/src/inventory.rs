@@ -833,10 +833,20 @@ async fn store(
     }
     let version_created = project_created || prepared.created;
     let version = match source.support_ends_on {
-        Some(date) => {
-            crate::versions::apply_support_end(&transaction, prepared.version, Some(date)).await?
+        Some(date) if prepared.version.support_ends_on != Some(date) => {
+            let version =
+                crate::versions::apply_support_end(&transaction, prepared.version, Some(date))
+                    .await?;
+            tracing::info!(
+                project_id = project.id,
+                version = %version.name,
+                support_ends_on = ?version.support_ends_on,
+                upload_token = token.id,
+                "end of support of a version changed by an upload"
+            );
+            version
         }
-        None => prepared.version,
+        _ => prepared.version,
     };
     // Before the components, which the edges reference.
     component_dependencies::Entity::delete_many()

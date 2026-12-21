@@ -43,7 +43,7 @@ A version is **supported** when both rules are true:
 The end of support day is the last supported day: on that day the version is still supported, and
 the next day it is not. A past end of support does not make the version inactive. The two states
 are independent: the version stays active, and runs keep evaluating it, until a user makes it
-inactive.
+inactive, or until [the cap](#the-cap) makes room for a new version.
 
 Any date is accepted, a past date included, to record a version that is already out of support.
 Two ways set the date:
@@ -98,11 +98,17 @@ A project has at most **50 active versions**. When an upload would create a vers
 inactive one active again, while the project already has 50, nanobom first makes one other
 version inactive, in the upload's transaction, and the upload proceeds:
 
-- the active version whose last upload is the oldest goes, a version never uploaded to counting
-  from its creation;
+- versions whose [end of support](#support-period) is past go first, so that the cap does not end
+  the support of a version that is still inside its support period;
+- among versions of the same kind, the active version whose last upload is the oldest goes, a
+  version never uploaded to counting from its creation;
+- when every other active version is still supported, the one whose last upload is the oldest
+  goes all the same, and it is no longer supported: the cap has no other way to make room. Make
+  versions that you no longer ship inactive yourself, or set their end of support, to keep the
+  cap away from the versions that you support;
 - never the latest version, nor the version uploaded to;
 - the server logs it (`version made inactive: the project reached its maximum of active
-  versions`, with the project and the version).
+  versions`, with the project, the version, its end of support and whether it was supported).
 
 Inactive versions are never deleted automatically: a project that receives a new version name
 with every build keeps every build, the last 50 of them active.

@@ -234,9 +234,15 @@ pub(crate) async fn prepare_upload(
 }
 
 /// Makes active versions of a project inactive until there is room for one more under
-/// [`MAXIMUM_ACTIVE`], in the caller's transaction: those whose last upload (their creation
-/// when they never had one) is the oldest go first, never the latest. The version about to be
+/// [`MAXIMUM_ACTIVE`], in the caller's transaction, never the latest. The version about to be
 /// created or reactivated is not active yet, so it is never among them.
+///
+/// The versions whose end of support is past go first, so that the cap does not end the
+/// support of a version inside its support period, which readers rely on to notify and report
+/// ([`is_supported`]). Among the versions of a kind, those whose last upload (their creation
+/// when they never had one) is the oldest go first. When every candidate is still supported,
+/// the cap cannot spare them all: the one uploaded to the longest ago goes, and the log line
+/// says that it was supported.
 ///
 /// Inactive versions keep everything (components, findings, triage) and become active again
 /// with their next upload; nothing is deleted.
@@ -254,9 +260,12 @@ async fn make_room(database: &impl ConnectionTrait, project_id: i64) -> Result<(
     }
     candidates.retain(|version| !version.latest);
     // Sorted in Rust rather than with `COALESCE` in SQL: there are at most a few dozen, and
-    // the identifier breaks ties between versions created in the same instant.
+    // the identifier breaks ties between versions created in the same instant. `false` sorts
+    // before `true`: versions out of support first.
+    let today = Utc::now().date_naive();
     candidates.sort_by_key(|version| {
         (
+            is_supported(version, today),
             version.last_upload_at.unwrap_or(version.created_at),
             version.id,
         )
@@ -269,6 +278,8 @@ async fn make_room(database: &impl ConnectionTrait, project_id: i64) -> Result<(
             project_id,
             version = %version.name,
             last_upload_at = ?version.last_upload_at,
+            support_ends_on = ?version.support_ends_on,
+            supported = is_supported(&version, today),
             maximum = MAXIMUM_ACTIVE,
             "version made inactive: the project reached its maximum of active versions"
         );
