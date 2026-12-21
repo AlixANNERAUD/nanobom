@@ -1830,7 +1830,7 @@ async fn the_project_page_shows_one_version_at_a_time() {
 
     // A project that never named a version has no selector.
     let html = alice.page("/organizations/acme/projects/api").await;
-    assert!(!html.contains("name=\"version\""));
+    assert!(!html.contains("id=\"version\""));
 
     // Its filters keep a version named in the address, which they could not choose otherwise.
     let html = alice
@@ -1930,6 +1930,98 @@ async fn the_project_page_shows_one_version_at_a_time() {
     let html = alice.page(&format!("/findings/{}", inherited[0].id)).await;
     assert!(html.contains("href=\"/organizations/acme/projects/web?version=2.0\""));
     assert!(html.contains("Inherited from the unnamed version"));
+}
+
+#[tokio::test]
+async fn the_end_of_support_is_set_from_the_project_page() {
+    use nanobom_domain::{access::Role, memberships, versions};
+    let server = server(&[]).await;
+    let owner = local_user(&server.database, "alice", PASSWORD).await;
+    local_user(&server.database, "bob", PASSWORD).await;
+    let organization = organizations::create(&server.database, &owner, "acme", "Acme")
+        .await
+        .unwrap();
+    memberships::add(
+        &server.database,
+        &owner,
+        organization.id,
+        "bob",
+        Role::Viewer,
+    )
+    .await
+    .unwrap();
+    let project = projects::create(&server.database, &owner, organization.id, "web", "Web")
+        .await
+        .unwrap();
+    let alice = Browser::sign_in(&server, "alice").await;
+    let bob = Browser::sign_in(&server, "bob").await;
+    let page = "/organizations/acme/projects/web";
+    let support_end = || async {
+        versions::list(&server.database, &owner, project.id)
+            .await
+            .unwrap()
+            .remove(0)
+            .support_ends_on
+            .map(|date| date.to_string())
+    };
+
+    // Without a date, owners get the form and viewers only the statement.
+    let html = alice.page(page).await;
+    assert!(html.contains("Support period"), "{html}");
+    assert!(html.contains("No end of support declared."));
+    assert!(html.contains("action=\"/api/set_support_end\""));
+    let html = bob.page(page).await;
+    assert!(html.contains("No end of support declared."));
+    assert!(!html.contains("action=\"/api/set_support_end\""));
+
+    let form = "organization=acme&project=web&version=&support_ends_on=2999-12-31";
+    let response = bob.submit(page, "set_support_end", form).await;
+    assert_eq!(response.status(), StatusCode::FOUND);
+    assert!(location(&response).contains("error="));
+    assert_eq!(support_end().await, None);
+
+    let response = alice.submit(page, "set_support_end", form).await;
+    assert_eq!(response.status(), StatusCode::FOUND);
+    assert!(location(&response).contains("notice="));
+    assert_eq!(support_end().await.as_deref(), Some("2999-12-31"));
+    let html = alice.page(page).await;
+    assert!(html.contains("Supported until 2999-12-31."), "{html}");
+    assert!(html.contains("value=\"2999-12-31\""));
+    // The date is shown to viewers too.
+    assert!(bob.page(page).await.contains("Supported until 2999-12-31."));
+
+    // A past date is accepted and shown as ended.
+    alice
+        .submit(
+            page,
+            "set_support_end",
+            "organization=acme&project=web&version=&support_ends_on=2000-01-01",
+        )
+        .await;
+    let html = alice.page(page).await;
+    assert!(html.contains("Support ended on 2000-01-01."), "{html}");
+
+    // An invalid date changes nothing.
+    let response = alice
+        .submit(
+            page,
+            "set_support_end",
+            "organization=acme&project=web&version=&support_ends_on=soon",
+        )
+        .await;
+    assert!(location(&response).contains("error="));
+    assert_eq!(support_end().await.as_deref(), Some("2000-01-01"));
+
+    // An empty field clears it.
+    let response = alice
+        .submit(
+            page,
+            "set_support_end",
+            "organization=acme&project=web&version=&support_ends_on=",
+        )
+        .await;
+    assert!(location(&response).contains("notice="));
+    assert_eq!(support_end().await, None);
 }
 
 #[tokio::test]

@@ -46,9 +46,21 @@ are independent: the version stays active, and runs keep evaluating it, until a 
 inactive.
 
 Any date is accepted, a past date included, to record a version that is already out of support.
-An [upload](upload-api.md#query-parameters) sets the date with its `support_ends_on` parameter. The
-date of the version uploaded to changes only when the upload gives the parameter.
-Changing the date of a version that already has one is allowed.
+Two ways set the date:
+
+- an [upload](upload-api.md#query-parameters) with the `support_ends_on` parameter changes the date
+  of the version uploaded to, and only when it gives the parameter;
+- the **Support period** card of the project page shows the version selected in the **Version**
+  filter. Admins and owners ([roles](accounts.md)) type a date in **End of support** and select
+  **Save**, or select **Clear** to remove it. Other roles see the date only.
+
+An upload cannot clear the date. The **Versions** table of the project page has a **Support**
+column: `Until` and the date, `Ended` and the date once the day is past, or `-` when there is no
+date. The [read API](read-api.md#versions) and the [MCP server](mcp.md) give `support_ends_on`
+and `supported` for each version.
+
+The error message of an invalid date in the form is `The end of support must be a date
+(YYYY-MM-DD).`
 
 ## Changes
 

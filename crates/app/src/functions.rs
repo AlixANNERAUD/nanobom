@@ -466,6 +466,11 @@ fn version_option(summary: &nanobom_domain::versions::VersionSummary) -> Version
         latest: summary.latest,
         active: summary.active,
         last_upload_at: summary.last_upload_at,
+        support_ends_on: summary.support_ends_on,
+        supported: summary.supported,
+        support_ended: summary
+            .support_ends_on
+            .is_some_and(|date| date < chrono::Utc::now().date_naive()),
         open: crate::server::counts(summary.open),
     }
 }
@@ -1501,6 +1506,55 @@ pub async fn set_version_active(
     }
     .await;
     finish(result, &version_page(&organization, &project));
+    Ok(())
+}
+
+/// Sets the last supported day of a version, or clears it when the field is empty. Returns to
+/// the page of that version.
+#[server(endpoint = "set_support_end")]
+pub async fn set_support_end(
+    organization: String,
+    project: String,
+    version: String,
+    support_ends_on: Option<String>,
+) -> Result<(), ServerFnError> {
+    use chrono::NaiveDate;
+    let actor = actor().await?;
+    let database = &context()?.database;
+    let page = format!(
+        "{}?{}",
+        version_page(&organization, &project),
+        crate::pages::findings::version_query(&version)
+    );
+    let date = match support_ends_on
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        Some(value) => match NaiveDate::parse_from_str(value, "%Y-%m-%d") {
+            Ok(date) => Some(date),
+            Err(_) => {
+                back(
+                    Err(crate::t!("notices.invalid_support_end").to_owned()),
+                    &page,
+                );
+                return Ok(());
+            }
+        },
+        None => None,
+    };
+    let result = async {
+        let id = project_id(database, &actor, &organization, &project).await?;
+        nanobom_domain::versions::set_support_end(database, &actor, id, &version, date).await?;
+        Ok(if date.is_some() {
+            crate::t!("notices.support_end_saved")
+        } else {
+            crate::t!("notices.support_end_cleared")
+        }
+        .to_owned())
+    }
+    .await;
+    finish(result, &page);
     Ok(())
 }
 
