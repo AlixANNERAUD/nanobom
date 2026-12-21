@@ -177,6 +177,40 @@ document. A project version that is deleted, or a project that is deleted, takes
 with it. How much space the documents use is explained in
 [Architecture](../explanation/architecture.md#resources).
 
+### Download a stored document
+
+```text
+GET /api/organizations/{organization}/projects/{project}/sbom
+GET /api/organizations/{organization}/projects/{project}/uploads/{upload}/sbom
+```
+
+| Route | Returns |
+| --- | --- |
+| `.../sbom` | The document of the latest upload of a [project version](../explanation/concepts.md#versions). It takes `version` like an upload: without it, the latest version. An unknown version is a `404` |
+| `.../uploads/{upload}/sbom` | The document of one upload. `{upload}` is the number of the upload. An upload of another project is a `404` |
+
+Both routes accept the callers of the [read API](read-api.md#authentication): a
+[token](#tokens) of either scope, in `Authorization: Bearer nanobom_…` or `X-Api-Key`, or the
+session of a signed-in member of any role. The route `.../sbom` answers `PUT` for uploads and
+`GET` for downloads.
+
+The response is `200` with the document exactly as received:
+
+| Header | Content |
+| --- | --- |
+| `Content-Type` | The media type kept with the document |
+| `Content-Length` | The size of the document as received |
+| `Content-Disposition` | `attachment; filename="{organization}-{project}-{version}-{upload}.cdx.json"`, or `.spdx.json` for SPDX. The organization and the project are their slugs as stored. The version is absent for the unnamed version. Characters other than letters, digits, `.`, `_` and `-` are replaced by `-` |
+| `Repr-Digest` | `sha-256=:` and the SHA-256 digest of the document in base64, then `:` ([RFC 9530](https://www.rfc-editor.org/rfc/rfc9530)) |
+| `ETag` | The SHA-256 digest in lower-case hexadecimal, in quotes. The tag is strong, so nanobom does not compress the response, even when the client sends `Accept-Encoding`: `Content-Length` and `Repr-Digest` describe the bytes sent |
+| `Cache-Control` | `private, no-cache`, as for every [read API](read-api.md#caching) response |
+
+nanobom inflates the document while it sends it. If the stored content is damaged, the
+connection is aborted, so that a client does not take a truncated document for a complete one.
+
+A document that does not exist is a `404`, like a document of another organization: an upload
+made before nanobom kept documents, or a latest upload without a document.
+
 ## Query parameters
 
 | Parameter | Value | Effect |
