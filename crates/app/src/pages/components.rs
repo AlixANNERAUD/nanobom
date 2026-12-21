@@ -11,7 +11,10 @@ use leptos_router::hooks::{use_params_map, use_query_map};
 use crate::{
     components::{Empty, Heading, Loaded, Page, PageTitle, SeverityBadge, ui::*},
     functions::load_components,
-    model::{ComponentRow, ComponentsData, ComponentsQuery, ComponentsShown, DependencyKind},
+    model::{
+        ComponentRow, ComponentsData, ComponentsQuery, ComponentsShown, DependencyKind,
+        QualityCheck, QualityData,
+    },
     pages::findings::{
         encode_query_value, names_versions, split_namespace, version_options, version_query,
     },
@@ -227,6 +230,127 @@ fn component_rows(components: Vec<ComponentRow>, project_href: &str) -> impl Int
         .collect_view()
 }
 
+/// The label of a quality check. The identifiers are those of the API.
+fn quality_label(id: &str) -> String {
+    match id {
+        "sbom_author" => t!("quality.check_sbom_author"),
+        "sbom_author_contact" => t!("quality.check_sbom_author_contact"),
+        "sbom_timestamp" => t!("quality.check_sbom_timestamp"),
+        "sbom_tool_name" => t!("quality.check_sbom_tool_name"),
+        "sbom_tool_version" => t!("quality.check_sbom_tool_version"),
+        "sbom_generation_context" => t!("quality.check_sbom_generation_context"),
+        "sbom_version" => t!("quality.check_sbom_version"),
+        "sbom_format_version" => t!("quality.check_sbom_format_version"),
+        "sbom_dependency_completeness" => t!("quality.check_sbom_dependency_completeness"),
+        "sbom_signature" => t!("quality.check_sbom_signature"),
+        "component_version" => t!("quality.check_component_version"),
+        "component_producer" => t!("quality.check_component_producer"),
+        "component_creator_contact" => t!("quality.check_component_creator_contact"),
+        "component_identifier" => t!("quality.check_component_identifier"),
+        "component_hash" => t!("quality.check_component_hash"),
+        "component_hash_sha512" => t!("quality.check_component_hash_sha512"),
+        "component_license" => t!("quality.check_component_license"),
+        "component_license_valid" => t!("quality.check_component_license_valid"),
+        "component_dependencies" => t!("quality.check_component_dependencies"),
+        "component_dependency_entry" => t!("quality.check_component_dependency_entry"),
+        "component_filename" => t!("quality.check_component_filename"),
+        "component_bsi_properties" => t!("quality.check_component_bsi_properties"),
+        other => other,
+    }
+    .to_owned()
+}
+
+/// Which profiles require a check, as text; the checks that no profile requires only inform.
+fn quality_required_by(check: &QualityCheck) -> String {
+    let mut profiles = Vec::new();
+    if check.minimum_elements {
+        profiles.push(t!("quality.minimum_elements"));
+    }
+    if check.tr_03183 {
+        profiles.push(t!("quality.tr_03183"));
+    }
+    if profiles.is_empty() {
+        t!("quality.informational").to_owned()
+    } else {
+        profiles.join(", ")
+    }
+}
+
+/// The result of a check. A check of zero components has nothing to judge: it is not "met".
+fn quality_result(check: &QualityCheck) -> String {
+    if check.total == 0 {
+        t!("quality.no_data").to_owned()
+    } else if check.met >= check.total {
+        t!("quality.met").to_owned()
+    } else if check.total == 1 {
+        // A document check: "0 of 1" would read as a count.
+        t!("quality.not_met").to_owned()
+    } else {
+        tf!("quality.partial", met = check.met, total = check.total)
+    }
+}
+
+/// The scores of the latest SBOM of the version, and its checks behind a disclosure that works
+/// without JavaScript. Says so when the SBOM was not checked.
+fn quality_panel(quality: Option<QualityData>) -> impl IntoView + use<> {
+    let body = match quality {
+        None => view! { <p class="text-muted-foreground text-sm">{t!("quality.not_checked")}</p> }
+            .into_any(),
+        Some(quality) => {
+            let rows = quality
+                .checks
+                .iter()
+                .map(|check| {
+                    view! {
+                        <tr class=TABLE_ROW>
+                            <th scope="row" class=format!("{TABLE_CELL} text-left font-medium")>
+                                {quality_label(&check.id)}
+                            </th>
+                            <td class=TABLE_CELL>{quality_required_by(check)}</td>
+                            <td class=TABLE_CELL>{quality_result(check)}</td>
+                        </tr>
+                    }
+                })
+                .collect_view();
+            view! {
+                <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
+                    <dt class="text-muted-foreground">{t!("quality.minimum_elements")}</dt>
+                    <dd class="font-medium">
+                        {tf!("quality.score", score = quality.scores.minimum_elements)}
+                    </dd>
+                    <dt class="text-muted-foreground">{t!("quality.tr_03183")}</dt>
+                    <dd class="font-medium">{tf!("quality.score", score = quality.scores.tr_03183)}</dd>
+                </dl>
+                <details class="mt-3">
+                    <summary class=button_class(ButtonVariant::Outline, ButtonSize::Small)>
+                        {t!("quality.show_checks")}
+                    </summary>
+                    <Table caption=t!("quality.caption") class="mt-2 min-w-[32rem]">
+                        <thead>
+                            <tr class=TABLE_HEAD_ROW>
+                                <th scope="col" class=TABLE_HEAD>{t!("quality.check")}</th>
+                                <th scope="col" class=TABLE_HEAD>{t!("quality.required_by")}</th>
+                                <th scope="col" class=TABLE_HEAD>{t!("quality.result")}</th>
+                            </tr>
+                        </thead>
+                        <tbody>{rows}</tbody>
+                    </Table>
+                </details>
+            }
+            .into_any()
+        }
+    };
+    view! {
+        <Card>
+            <CardHeader>
+                <CardTitle>{t!("quality.title")}</CardTitle>
+                <p class="text-muted-foreground text-sm">{t!("quality.text")}</p>
+            </CardHeader>
+            <CardContent>{body}</CardContent>
+        </Card>
+    }
+}
+
 #[component]
 pub fn ComponentsPage() -> impl IntoView {
     let params = use_params_map();
@@ -346,6 +470,10 @@ pub fn ComponentsPage() -> impl IntoView {
                         ProjectView::Components,
                     );
                     let filters = filters(&data, &query);
+                    // An upload without component still has document checks to show.
+                    let quality = data
+                        .uploaded
+                        .then(|| quality_panel(data.quality.clone()));
                     view! {
                         <PageTitle text=format!("{} · {}", t!("components.title"), data.name) />
                         <nav aria-label=t!("common.breadcrumb") class="text-muted-foreground text-sm wrap-anywhere">
@@ -361,6 +489,7 @@ pub fn ComponentsPage() -> impl IntoView {
                         </nav>
                         <Heading title=data.name.clone() subtitle=facts.join(" · ") />
                         {views}
+                        {quality}
                         {filters}
                         {table}
                         {pagination}
@@ -398,5 +527,30 @@ mod tests {
     #[test]
     fn non_ascii_names_are_encoded_by_byte() {
         assert_eq!(encode_query_value("é/x"), "%C3%A9%2Fx");
+    }
+
+    fn check(met: u64, total: u64) -> QualityCheck {
+        QualityCheck {
+            id: "component_hash".to_owned(),
+            minimum_elements: true,
+            tr_03183: false,
+            met,
+            total,
+        }
+    }
+
+    #[test]
+    fn a_check_without_data_is_not_met() {
+        // Zero components: nothing was judged, which is not the same as met.
+        assert_eq!(quality_result(&check(0, 0)), t!("quality.no_data"));
+        assert_ne!(quality_result(&check(0, 0)), t!("quality.met"));
+        // A document check says met or not met, not "0 of 1".
+        assert_eq!(quality_result(&check(0, 1)), t!("quality.not_met"));
+        assert_eq!(quality_result(&check(1, 1)), t!("quality.met"));
+        assert_eq!(quality_result(&check(4, 4)), t!("quality.met"));
+        assert_eq!(
+            quality_result(&check(3, 4)),
+            tf!("quality.partial", met = 3, total = 4)
+        );
     }
 }

@@ -21,7 +21,12 @@ use sea_orm::{
 use serde::{Deserialize, Serialize};
 
 use super::contains_text;
-use crate::{access::Reader, error::Result, findings::Status};
+use crate::{
+    access::Reader,
+    error::Result,
+    findings::Status,
+    quality::{Assessment, Report},
+};
 
 /// How many components the interface shows per page.
 pub const COMPONENTS_PER_PAGE: u64 = 100;
@@ -102,6 +107,11 @@ pub struct ComponentPage {
     /// Components of the version's latest upload that had no usable package URL, and were
     /// therefore not stored: the SBOM held them, the list cannot.
     pub without_purl: u64,
+    /// Whether the version has an upload.
+    pub uploaded: bool,
+    /// The quality check of the version's latest upload ([`crate::quality`]); `None` without
+    /// an upload, or when it was not checked.
+    pub quality: Option<Assessment>,
     /// The page listed, from 1.
     pub page: u64,
     pub per_page: u64,
@@ -159,15 +169,19 @@ pub async fn list_components(
         .offset((page - 1).saturating_mul(per_page))
         .all(database)
         .await?;
-    let without_purl = sbom_uploads::Entity::find()
+    let latest_upload = sbom_uploads::Entity::find()
         .filter(sbom_uploads::Column::VersionId.eq(version.id))
         .order_by_desc(sbom_uploads::Column::UploadedAt)
         .order_by_desc(sbom_uploads::Column::Id)
         .one(database)
-        .await?
-        .map_or(0, |upload| {
-            u64::try_from(upload.components_without_purl).unwrap_or_default()
-        });
+        .await?;
+    let without_purl = latest_upload.as_ref().map_or(0, |upload| {
+        u64::try_from(upload.components_without_purl).unwrap_or_default()
+    });
+    let uploaded = latest_upload.is_some();
+    let quality = latest_upload
+        .and_then(|upload| Report::from_stored(upload.quality.as_deref()))
+        .map(|report| report.assess());
     let components = describe(database, version.id, models).await?;
     Ok(ComponentPage {
         version,
@@ -175,6 +189,8 @@ pub async fn list_components(
         matching,
         total,
         without_purl,
+        uploaded,
+        quality,
         page,
         per_page,
     })

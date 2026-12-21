@@ -369,6 +369,31 @@ pub fn exploitation(value: nanobom_domain::exploitation::Exploitation) -> model:
     }
 }
 
+pub fn quality_scores(assessment: &nanobom_domain::quality::Assessment) -> model::QualityScores {
+    model::QualityScores {
+        minimum_elements: assessment.scores.minimum_elements,
+        tr_03183: assessment.scores.tr_03183,
+    }
+}
+
+pub fn quality_data(assessment: &nanobom_domain::quality::Assessment) -> model::QualityData {
+    use nanobom_domain::quality::Profile;
+    model::QualityData {
+        scores: quality_scores(assessment),
+        checks: assessment
+            .checks
+            .iter()
+            .map(|result| model::QualityCheck {
+                id: result.check.id().to_owned(),
+                minimum_elements: result.profiles.contains(&Profile::MinimumElements),
+                tr_03183: result.profiles.contains(&Profile::Tr03183),
+                met: result.met,
+                total: result.total,
+            })
+            .collect(),
+    }
+}
+
 pub fn listed_component(value: nanobom_domain::inventory::ListedComponent) -> model::ComponentRow {
     use nanobom_domain::inventory::DependencyKind;
     model::ComponentRow {
@@ -455,6 +480,8 @@ pub fn report(
             image_tag: upload.image_tag,
             component_count: upload.component_count,
             components_without_purl: upload.components_without_purl,
+            // The report does not show the quality of the SBOM.
+            quality: None,
         }),
         organization_slug: value.organization_slug,
         organization_name: value.organization_name,

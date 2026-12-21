@@ -819,6 +819,14 @@ pub fn ProjectPage() -> impl IntoView {
                                         {sbom_format(&upload.specification_version)}
                                         {upload.source_commit.map(|commit| format!(" · {}", tf!("project.commit", commit = commit)))}
                                         {upload.image_tag.map(|tag| format!(" · {}", tf!("project.image", tag = tag)))}
+                                        {upload.quality.map(|quality| format!(
+                                            " · {}",
+                                            tf!(
+                                                "quality.upload",
+                                                minimum_elements = quality.minimum_elements,
+                                                tr_03183 = quality.tr_03183
+                                            )
+                                        ))}
                                         {versioned
                                             .then(|| {
                                                 let version = if upload.version.is_empty() {

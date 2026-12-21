@@ -3984,3 +3984,122 @@ async fn reporting_candidates_are_decided_from_the_interface() {
         );
     }
 }
+
+#[tokio::test]
+async fn the_quality_of_the_latest_sbom_is_shown_in_both_languages() {
+    let server = server(&[]).await;
+    let owner = local_user(&server.database, "alice", PASSWORD).await;
+    let organization = organizations::create(&server.database, &owner, "acme", "Acme")
+        .await
+        .unwrap();
+    let secret = tokens::create(&server.database, &owner, organization.id, None, "CI")
+        .await
+        .unwrap()
+        .secret;
+    let response = server
+        .send(
+            Request::put("/api/organizations/acme/projects/web/sbom")
+                .header(header::AUTHORIZATION, format!("Bearer {secret}"))
+                .body(Body::from(sbom_document("cyclonedx-npm.json")))
+                .unwrap(),
+        )
+        .await;
+    assert!(response.status().is_success(), "{}", response.status());
+    let alice = Browser::sign_in(&server, "alice").await;
+
+    let html = alice
+        .page("/organizations/acme/projects/web/components")
+        .await;
+    assert!(html.contains("SBOM quality"), "{html}");
+    assert!(html.contains("2026 Minimum Elements"));
+    assert!(html.contains("BSI TR-03183-2"));
+    assert!(html.contains("/ 100"));
+    // The checks are in the page, behind a disclosure that needs no JavaScript.
+    assert!(html.contains("<details"));
+    assert!(html.contains("Component hash"));
+    assert!(html.contains("SBOM author"));
+    assert!(html.contains("Required by"));
+
+    let html = alice.page("/organizations/acme/projects/web").await;
+    assert!(html.contains("/ 100 (minimum elements)"), "{html}");
+
+    let french = |path: &'static str| {
+        let request = Request::get(path)
+            .header(header::COOKIE, &alice.cookie)
+            .header(header::ACCEPT, "text/html")
+            .header(header::ACCEPT_LANGUAGE, "fr-FR,fr;q=0.9")
+            .body(Body::empty())
+            .unwrap();
+        let server = &server;
+        async move { body_text(server.send(request).await).await }
+    };
+    let html = french("/organizations/acme/projects/web/components").await;
+    assert!(html.contains("Qualité du SBOM"), "{html}");
+    assert!(html.contains("Éléments minimaux 2026"));
+    assert!(html.contains("Empreinte du composant"));
+    assert!(html.contains("Afficher les contrôles"));
+}
+
+/// An upload without component still has document checks, and an upload without a result says
+/// so, in both languages, instead of showing a score or "Met".
+#[tokio::test]
+async fn the_quality_card_covers_empty_and_unchecked_uploads() {
+    let server = server(&[]).await;
+    let owner = local_user(&server.database, "alice", PASSWORD).await;
+    let organization = organizations::create(&server.database, &owner, "acme", "Acme")
+        .await
+        .unwrap();
+    let secret = tokens::create(&server.database, &owner, organization.id, None, "CI")
+        .await
+        .unwrap()
+        .secret;
+    let empty =
+        r#"{"bomFormat": "CycloneDX", "specVersion": "1.6", "version": 1, "components": []}"#;
+    let response = server
+        .send(
+            Request::put("/api/organizations/acme/projects/web/sbom")
+                .header(header::AUTHORIZATION, format!("Bearer {secret}"))
+                .body(Body::from(empty))
+                .unwrap(),
+        )
+        .await;
+    assert!(response.status().is_success(), "{}", response.status());
+    let alice = Browser::sign_in(&server, "alice").await;
+    let components = "/organizations/acme/projects/web/components";
+    let french = |path: &'static str| {
+        let request = Request::get(path)
+            .header(header::COOKIE, &alice.cookie)
+            .header(header::ACCEPT, "text/html")
+            .header(header::ACCEPT_LANGUAGE, "fr-FR,fr;q=0.9")
+            .body(Body::empty())
+            .unwrap();
+        let server = &server;
+        async move { body_text(server.send(request).await).await }
+    };
+
+    // No component: the card is there, and the component checks have no data.
+    let html = alice.page(components).await;
+    assert!(html.contains("SBOM quality"), "{html}");
+    assert!(html.contains("No data"), "{html}");
+    let html = french(components).await;
+    assert!(html.contains("Aucune donnée"), "{html}");
+
+    // No result: the card and the history say so.
+    let upload = nanobom_entity::sbom_uploads::Entity::find()
+        .one(&server.database)
+        .await
+        .unwrap()
+        .expect("the upload");
+    let mut upload: nanobom_entity::sbom_uploads::ActiveModel = upload.into();
+    upload.quality = Set(None);
+    upload.update(&server.database).await.unwrap();
+    let html = alice.page(components).await;
+    assert!(html.contains("has no quality result"), "{html}");
+    assert!(!html.contains("/ 100"), "{html}");
+    let html = french(components).await;
+    assert!(html.contains("n’a pas de résultat de qualité"), "{html}");
+    let html = alice.page("/organizations/acme/projects/web").await;
+    assert!(!html.contains("(minimum elements)"), "{html}");
+    let html = french("/organizations/acme/projects/web").await;
+    assert!(!html.contains("(éléments minimaux)"), "{html}");
+}

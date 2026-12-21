@@ -38,6 +38,16 @@ how many components match the filters when there are any.
 | Open findings | The severity of the worst open finding and their number, linking to the finding when there is one, to the version's findings otherwise; **None** without open findings |
 | Dependency | **Direct** when the SBOM lists it among the project's own dependencies, **Transitive** otherwise, **Not known** when the SBOM does not say which components the project depends on directly (see [Dependency paths](../explanation/dependency-paths.md)) |
 
+Above the filters, the **SBOM quality** card shows the two scores of the version's latest upload,
+out of 100: the 2026 Minimum Elements and BSI TR-03183-2. **Show the checks** opens the table of
+every check, with the profiles that require it and its result: **Met** when the document or every
+component meets it, **Not met** when the document or the only component does not, the number of
+components that meet it in the other cases (`12 of 40`), or **No data** for a component check on
+an SBOM without components. The card shows as soon as the version has an upload. It says so when the
+upload has no quality result, as an upload received before the checks existed. The checks and the
+score are described in [SBOM quality checks](sbom-quality.md). The upload history of the project
+page also shows the two scores of each upload; an upload without result shows none.
+
 Components with open findings come first, the most severe first, then every component by name
 and version. A page holds 100 components; asking for a page past the last shows the last.
 

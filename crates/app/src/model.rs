@@ -435,6 +435,35 @@ pub struct Upload {
     pub image_tag: Option<String>,
     pub component_count: i64,
     pub components_without_purl: i64,
+    /// The score of the upload on each quality profile; `None` when it was not checked.
+    pub quality: Option<QualityScores>,
+}
+
+/// The score of each quality profile, from 0 to 100.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QualityScores {
+    pub minimum_elements: u8,
+    pub tr_03183: u8,
+}
+
+/// The result of one quality check of an upload.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QualityCheck {
+    /// The identifier that names the check in the API; `quality.check_*` messages describe it.
+    pub id: String,
+    /// Required by the 2026 Minimum Elements.
+    pub minimum_elements: bool,
+    /// Required by BSI TR-03183-2.
+    pub tr_03183: bool,
+    pub met: u64,
+    pub total: u64,
+}
+
+/// The quality check of an upload, with every check.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QualityData {
+    pub scores: QualityScores,
+    pub checks: Vec<QualityCheck>,
 }
 
 /// An entry of the upload history of a project page.
@@ -611,6 +640,10 @@ pub struct ComponentsData {
     pub total: u64,
     /// Components of the version's latest upload without a usable package URL, not stored.
     pub without_purl: u64,
+    /// Whether the version has an upload.
+    pub uploaded: bool,
+    /// The quality check of the version's latest upload; `None` when it was not checked.
+    pub quality: Option<QualityData>,
     /// The page shown, from 1.
     pub page: u64,
     pub per_page: u64,

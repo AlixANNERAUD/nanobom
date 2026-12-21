@@ -126,5 +126,9 @@ package URL and were left out.
   SBOM entry gives none.
 - **Which components are vulnerable?** Choose **With open findings**: they come first anyway,
   the most severe first.
+- **Does it carry the data that public guidance expects?** Read the **SBOM quality** card above
+  the table. **Show the checks** lists what the generator left out (suppliers, hashes, licenses,
+  the tool version). Most generators have settings for them; see
+  [SBOM quality checks](../reference/sbom-quality.md) for what each check reads.
 
 The columns and filters are described in [Components of a version](../reference/components.md).

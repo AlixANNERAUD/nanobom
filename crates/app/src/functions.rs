@@ -247,6 +247,8 @@ pub async fn load_project(
                 image_tag: upload.image_tag,
                 component_count: upload.component_count,
                 components_without_purl: upload.components_without_purl,
+                quality: nanobom_domain::quality::Report::from_stored(upload.quality.as_deref())
+                    .map(|report| crate::server::quality_scores(&report.assess())),
             },
         })
         .collect();
@@ -421,6 +423,8 @@ pub async fn load_components(
         matching: listed.matching,
         total: listed.total,
         without_purl: listed.without_purl,
+        uploaded: listed.uploaded,
+        quality: listed.quality.as_ref().map(crate::server::quality_data),
         page: listed.page,
         per_page: listed.per_page,
         components: listed
