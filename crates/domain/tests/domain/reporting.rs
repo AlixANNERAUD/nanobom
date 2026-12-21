@@ -5,10 +5,7 @@ use chrono::Utc;
 use nanobom_domain::{
     Error,
     access::{Actor, Reader, Role},
-    exploitation::{Evidence, ExploitationSource},
-    memberships, organizations, projects,
-    reporting::{self, candidate_identifier},
-    testing, tokens,
+    memberships, organizations, projects, reporting, testing, tokens,
     users::{self, NewUser},
 };
 use nanobom_entity::{
@@ -168,19 +165,6 @@ async fn fixture() -> Fixture {
     }
 }
 
-#[test]
-fn a_candidate_is_named_by_the_smallest_exploited_identifier() {
-    let evidence = |identifier: &str| Evidence {
-        source: ExploitationSource::Kev,
-        identifier: identifier.to_owned(),
-        since: None,
-        ransomware: false,
-    };
-    let listed = [evidence("CVE-2026-0002"), evidence("cve-2026-0001")];
-    assert_eq!(candidate_identifier(&listed).as_deref(), Some(CVE));
-    assert_eq!(candidate_identifier(&[]), None);
-}
-
 #[tokio::test]
 async fn only_exploited_vulnerabilities_affecting_a_reportable_version_make_candidates() {
     let fixture = fixture().await;
@@ -246,8 +230,10 @@ async fn only_exploited_vulnerabilities_affecting_a_reportable_version_make_cand
             .all(|event| event.kind == "detected" && event.actor_user_id.is_none())
     );
 
-    // Detection is idempotent.
+    // Detection is idempotent, and writes no event for a candidate it did not create.
     assert!(reporting::detect(database, None).await.unwrap().is_empty());
+    let events = reporting_events::Entity::find().all(database).await;
+    assert_eq!(events.unwrap().len(), 2);
 }
 
 #[tokio::test]
@@ -267,7 +253,7 @@ async fn aliases_of_one_vulnerability_make_one_candidate() {
 }
 
 #[tokio::test]
-async fn a_candidate_is_named_by_the_exploited_cve_not_by_the_first_alias() {
+async fn each_exploited_cve_of_an_advisory_is_a_candidate_of_its_own() {
     let fixture = fixture().await;
     let database = &fixture.database;
     // Only the larger CVE is exploited; an advisory names both, another record only it.
@@ -282,6 +268,26 @@ async fn a_candidate_is_named_by_the_exploited_cve_not_by_the_first_alias() {
         .unwrap();
     assert_eq!(created.len(), 1);
     assert_eq!(candidates(database, fixture.web.project).await, [exploited]);
+    let first = reporting_candidates::Entity::find().one(database).await;
+    let first = first.unwrap().unwrap();
+
+    // The smaller CVE of the advisory is listed later: a candidate of its own, and the first
+    // keeps its identifier and its detection time.
+    known_exploited(database, CVE).await;
+    assert_eq!(reporting::detect(database, None).await.unwrap().len(), 1);
+    assert_eq!(
+        candidates(database, fixture.web.project).await,
+        [CVE, exploited]
+    );
+    let kept = reporting_candidates::Entity::find_by_id(first.id)
+        .one(database)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (kept.vulnerability_id, kept.detected_at),
+        (first.vulnerability_id, first.detected_at)
+    );
 }
 
 #[tokio::test]

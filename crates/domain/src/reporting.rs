@@ -1,29 +1,31 @@
 //! Reporting of actively exploited vulnerabilities under the EU Cyber Resilience Act
 //! (Regulation (EU) 2024/2847, Article 14).
 //!
-//! A manufacturer must notify each actively exploited vulnerability in its product through
-//! ENISA's single reporting platform: an early warning within 24 hours of becoming aware of it,
-//! a vulnerability notification within 72 hours, and a final report within 14 days after a
-//! corrective or mitigating measure is available. nanobom finds the vulnerabilities that may
+//! A manufacturer must notify each actively exploited vulnerability in its product to the CSIRT
+//! designated as coordinator and to ENISA, through the single reporting platform: an early
+//! warning within 24 hours of becoming aware of it, a vulnerability notification within 72
+//! hours, and a final report within 14 days after a corrective or mitigating measure is
+//! available. nanobom finds the vulnerabilities that may
 //! call for a report, keeps the time of awareness, shows the deadlines and records the reports
 //! that a person sent. It never submits anything.
 //!
 //! # Candidates
 //!
 //! An organization turns reporting on ([`set_enabled`]); it is off by default. [`detect`] then
-//! creates a **candidate** for each project and vulnerability where both hold:
+//! creates a **candidate** for each project and exploited CVE where both hold:
 //!
-//! - the vulnerability is actively exploited, per [`exploitation::actively_exploited`], the one
-//!   function that decides it;
-//! - a finding of it affects the product: the finding is open, or ignored without a
-//!   justification (an accepted risk, not a statement that the product is not affected), in a
-//!   version that `reportable_versions` returns: today the active versions.
+//! - a source of exploitation data lists the CVE as exploited, per
+//!   [`exploitation::actively_exploited`], the one function that decides it. Only CVEs count: a
+//!   vulnerability without a CVE among its identifier and aliases never makes a candidate;
+//! - a finding of a vulnerability with that CVE affects the product: the finding is open, or
+//!   ignored without a justification (an accepted risk, not a statement that the product is not
+//!   affected), in a version that `reportable_versions` returns: the active versions.
 //!
-//! A project is the product. A candidate is named by the identifier that a source of
-//! exploitation data lists ([`candidate_identifier`]), so a GHSA and a CVE record of the same
-//! exploited CVE, in several components and versions of a project, make one candidate. A
-//! candidate is never deleted while its project exists, even when its findings stop affecting
-//! the product.
+//! A project is the product. A candidate is one exploited CVE, so a GHSA and a CVE record of
+//! the same CVE, in several components and versions of a project, make one candidate. An
+//! advisory that aliases two exploited CVEs makes two candidates, one report each, and a CVE
+//! that a source lists later adds a candidate without renaming the others. A candidate is never
+//! deleted while its project exists, even when its findings stop affecting the product.
 
 use std::collections::BTreeSet;
 
@@ -41,7 +43,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     access::{Actor, Permission, Reader},
     error::{Error, Result},
-    exploitation::{self, Evidence, QUERY_CHUNK, vulnerability_facts},
+    exploitation::{self, QUERY_CHUNK, vulnerability_facts},
     findings::{Justification, Status},
 };
 
@@ -78,22 +80,11 @@ impl EventKind {
     }
 }
 
-/// The identifier a candidate is named by: the smallest identifier that a source lists as
-/// exploited, so that every record of an exploited CVE (GHSA, RUSTSEC, OSV's CVE record) names
-/// the same candidate. `None` without evidence.
-///
-/// An advisory that aliases two exploited CVEs is named by the smaller one, while a record that
-/// aliases only the larger one makes a second candidate: two CVEs, two reports.
-pub fn candidate_identifier(evidence: &[Evidence]) -> Option<String> {
-    evidence
-        .iter()
-        .map(|evidence| evidence.identifier.to_ascii_uppercase())
-        .min()
-}
-
 /// The versions whose findings can make a candidate, as a subquery of version identifiers. This
-/// is the only place that decides it: the active versions. A version out of its support period
-/// still counts: Article 14 does not end with support.
+/// is the only place that decides it: the active versions, the only ones whose findings
+/// nanobom keeps up to date. A version made inactive, by a person or by the limit of active
+/// versions, makes no candidate. The support period is not checked: an active version out of
+/// its support period still counts.
 pub(crate) fn reportable_versions() -> SelectStatement {
     crate::versions::active_ids()
 }
@@ -179,9 +170,9 @@ async fn affecting(database: &impl ConnectionTrait, project_ids: &[i64]) -> Resu
 /// (`organization_id`: only that one), and returns the new candidates' identifiers. Each new
 /// candidate gets a `detected` event in the same transaction (a savepoint inside the caller's).
 ///
-/// Background work with no actor: called after each successful run, once the exploitation data
-/// is fresh, and by [`set_enabled`]. It authorizes nothing, so no request handler may call it
-/// with an organization that the caller names.
+/// Background work with no actor, for [`set_enabled`] and for the run worker after each
+/// successful run, once the exploitation data is fresh. It authorizes nothing, so no request
+/// handler may call it with an organization that the caller names.
 ///
 /// Two detections at once may both find a candidate missing. The insert ignores a row that the
 /// unique index already holds, and only the detection that inserted the row records its event,
@@ -220,11 +211,14 @@ pub async fn detect(
         .map(|row| (row.finding_id, row.identifiers.clone()))
         .collect();
     let exploited = exploitation::actively_exploited(&transaction, &keyed).await?;
+    // One candidate for each project and exploited CVE, whatever records name it.
     let wanted: BTreeSet<(i64, String)> = rows
         .iter()
-        .filter_map(|row| {
-            let identifier = candidate_identifier(exploited.get(&row.finding_id)?)?;
-            Some((row.project_id, identifier))
+        .filter_map(|row| Some((row.project_id, exploited.get(&row.finding_id)?)))
+        .flat_map(|(project_id, evidence)| {
+            evidence
+                .iter()
+                .map(move |evidence| (project_id, evidence.identifier.clone()))
         })
         .collect();
     let now = Utc::now().fixed_offset();
