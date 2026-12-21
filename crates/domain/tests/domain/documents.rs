@@ -14,7 +14,10 @@ use nanobom_domain::{
     versions,
 };
 use nanobom_entity::{sbom_documents, upload_tokens};
-use sea_orm::{DatabaseConnection, EntityTrait, PaginatorTrait};
+use sea_orm::{
+    ActiveModelTrait, ActiveValue::Set, DatabaseConnection, EntityTrait, IntoActiveModel,
+    PaginatorTrait,
+};
 use sha2::{Digest, Sha256};
 
 fn sbom(name: &str) -> Vec<u8> {
@@ -385,6 +388,151 @@ async fn tokens_read_documents_within_their_reach() {
             None
         )
         .await,
+        Err(Error::NotFound)
+    ));
+}
+
+#[tokio::test]
+async fn summaries_list_the_documents_of_one_project_without_content() {
+    let fixture = fixture_with_project().await;
+    let document = sbom("syft.json");
+    let first = fixture.upload(&document, Some("1.0")).await;
+    let second = fixture.upload(&sbom("cyclonedx-py.json"), None).await;
+    let other = projects::create(
+        &fixture.database,
+        &fixture.owner,
+        fixture.organization,
+        "api",
+        "API",
+    )
+    .await
+    .unwrap();
+    let other_upload = inventory::ingest(
+        &fixture.database,
+        &fixture.token,
+        "acme",
+        "api",
+        inventory::parse(&sbom("syft.json")).unwrap(),
+        UploadSource::default(),
+    )
+    .await
+    .unwrap()
+    .upload_id;
+
+    // The upload of the other project is not in the result, whatever the ids asked for.
+    let summaries = documents::summaries(
+        &fixture.database,
+        &fixture.owner,
+        fixture.web,
+        &[first, second, other_upload],
+    )
+    .await
+    .unwrap();
+    assert_eq!(summaries.len(), 2);
+    let summary = &summaries[&first];
+    assert_eq!(summary.media_type, CYCLONEDX_MEDIA_TYPE);
+    assert_eq!(summary.size, document.len() as u64);
+    assert_eq!(summary.digest, hexadecimal(&document));
+    assert!(summary.available());
+    assert!(summary.stored_size.is_some_and(|size| size > 0));
+    assert!(summaries.contains_key(&second));
+    // Only the uploads asked for are read.
+    assert_eq!(
+        documents::summaries(&fixture.database, &fixture.owner, fixture.web, &[first])
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        documents::summaries(
+            &fixture.database,
+            &fixture.owner,
+            other.id,
+            &[first, other_upload]
+        )
+        .await
+        .unwrap()
+        .len(),
+        1
+    );
+
+    // A user outside the organization sees nothing: not found, never forbidden.
+    let outsider = user(&fixture.database, "outsider").await;
+    assert!(matches!(
+        documents::summaries(&fixture.database, &outsider, fixture.web, &[first]).await,
+        Err(Error::NotFound)
+    ));
+}
+
+#[tokio::test]
+async fn a_removed_document_is_unavailable_in_the_summary_and_to_the_download() {
+    let fixture = fixture_with_project().await;
+    let upload = fixture.upload(&sbom("syft.json"), None).await;
+    let row = sbom_documents::Entity::find()
+        .one(&fixture.database)
+        .await
+        .unwrap()
+        .unwrap();
+    let mut removed = row.into_active_model();
+    removed.content = Set(None);
+    removed.removed_at = Set(Some(chrono::Utc::now().fixed_offset()));
+    removed.update(&fixture.database).await.unwrap();
+
+    let summaries = documents::summaries(&fixture.database, &fixture.owner, fixture.web, &[upload])
+        .await
+        .unwrap();
+    let summary = &summaries[&upload];
+    assert!(!summary.available());
+    assert!(summary.stored_size.is_none());
+    assert!(summary.removed_at.is_some());
+    // The size and the digest remain.
+    assert_eq!(summary.digest, hexadecimal(&sbom("syft.json")));
+    assert!(matches!(
+        documents::of_upload(&fixture.database, &fixture.owner, "acme", "web", upload).await,
+        Err(Error::NotFound)
+    ));
+}
+
+#[tokio::test]
+async fn the_upload_history_is_paged_by_the_database() {
+    let fixture = fixture_with_project().await;
+    let first = fixture.upload(&sbom("syft.json"), Some("1.0")).await;
+    let second = fixture
+        .upload(&sbom("cyclonedx-py.json"), Some("1.0"))
+        .await;
+    let third = fixture
+        .upload(&sbom("cyclonedx-npm.json"), Some("2.0"))
+        .await;
+
+    let page = inventory::uploads_page(&fixture.database, &fixture.owner, fixture.web, 2, 0)
+        .await
+        .unwrap();
+    assert_eq!(page.total, 3);
+    let ids: Vec<i64> = page.uploads.iter().map(|upload| upload.id).collect();
+    assert_eq!(ids, [third, second]);
+    let mut names: Vec<&str> = page.version_names.values().map(String::as_str).collect();
+    names.sort_unstable();
+    assert_eq!(names, ["1.0", "2.0"]);
+
+    let page = inventory::uploads_page(&fixture.database, &fixture.owner, fixture.web, 2, 2)
+        .await
+        .unwrap();
+    assert_eq!(page.total, 3);
+    let ids: Vec<i64> = page.uploads.iter().map(|upload| upload.id).collect();
+    assert_eq!(ids, [first]);
+
+    // The latest upload of a version, wherever it is in the history.
+    let version = page.uploads[0].version_id.expect("a named version");
+    let latest = inventory::latest_upload(&fixture.database, &fixture.owner, fixture.web, version)
+        .await
+        .unwrap()
+        .expect("an upload");
+    assert_eq!(latest.id, second);
+
+    let outsider = user(&fixture.database, "outsider").await;
+    assert!(matches!(
+        inventory::uploads_page(&fixture.database, &outsider, fixture.web, 2, 0).await,
         Err(Error::NotFound)
     ));
 }

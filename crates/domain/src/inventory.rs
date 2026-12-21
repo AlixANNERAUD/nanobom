@@ -48,8 +48,8 @@ use packageurl::PackageUrl;
 use sea_orm::{
     ActiveModelTrait,
     ActiveValue::Set,
-    ColumnTrait, ConnectionTrait, EntityTrait, ExprTrait, QueryFilter, QueryOrder, QuerySelect,
-    TransactionSession, TransactionTrait,
+    ColumnTrait, ConnectionTrait, EntityTrait, ExprTrait, PaginatorTrait, QueryFilter, QueryOrder,
+    QuerySelect, TransactionSession, TransactionTrait,
     sea_query::{Expr, Func, LikeExpr},
 };
 use serde::{Deserialize, Serialize};
@@ -1001,6 +1001,87 @@ pub async fn uploads(
         .order_by_desc(sbom_uploads::Column::UploadedAt)
         .order_by_desc(sbom_uploads::Column::Id)
         .all(database)
+        .await?)
+}
+
+/// One page of the upload history of a project.
+#[derive(Debug, Clone)]
+pub struct UploadPage {
+    /// The number of uploads of the project, every page included.
+    pub total: u64,
+    /// The uploads of the page, newest first.
+    pub uploads: Vec<sbom_uploads::Model>,
+    /// The name of the version of each upload of the page, by version id.
+    pub version_names: HashMap<i64, String>,
+}
+
+/// `limit` uploads of a project from the `offset`th, newest first, with the total. The database
+/// does the paging: the history of a project that uploads at every build grows without bound.
+/// Requires [`Permission::View`].
+pub async fn uploads_page(
+    database: &impl ConnectionTrait,
+    reader: impl Into<Reader>,
+    project_id: i64,
+    limit: u64,
+    offset: u64,
+) -> Result<UploadPage> {
+    crate::projects::authorize(database, reader, project_id, Permission::View).await?;
+    let query = sbom_uploads::Entity::find().filter(sbom_uploads::Column::ProjectId.eq(project_id));
+    let total = query.clone().count(database).await?;
+    let uploads = query
+        .order_by_desc(sbom_uploads::Column::UploadedAt)
+        .order_by_desc(sbom_uploads::Column::Id)
+        .limit(limit)
+        .offset(offset)
+        .all(database)
+        .await?;
+    let identifiers: BTreeSet<i64> = uploads
+        .iter()
+        .filter_map(|upload| upload.version_id)
+        .collect();
+    let version_names: HashMap<i64, String> = if identifiers.is_empty() {
+        HashMap::new()
+    } else {
+        let rows: Vec<(i64, String)> = project_versions::Entity::find()
+            .select_only()
+            .column(project_versions::Column::Id)
+            .column(project_versions::Column::Name)
+            .filter(project_versions::Column::ProjectId.eq(project_id))
+            .filter(project_versions::Column::Id.is_in(identifiers))
+            .into_tuple()
+            .all(database)
+            .await?;
+        rows.into_iter().collect()
+    };
+    Ok(UploadPage {
+        total,
+        uploads,
+        version_names,
+    })
+}
+
+/// The latest upload of the project version `version_id`, `None` when it has none. Requires
+/// [`Permission::View`].
+pub async fn latest_upload(
+    database: &impl ConnectionTrait,
+    reader: impl Into<Reader>,
+    project_id: i64,
+    version_id: i64,
+) -> Result<Option<sbom_uploads::Model>> {
+    crate::projects::authorize(database, reader, project_id, Permission::View).await?;
+    latest_upload_of_version(database, version_id).await
+}
+
+/// The latest upload of a version, once the caller is authorized.
+pub(crate) async fn latest_upload_of_version(
+    database: &impl ConnectionTrait,
+    version_id: i64,
+) -> Result<Option<sbom_uploads::Model>> {
+    Ok(sbom_uploads::Entity::find()
+        .filter(sbom_uploads::Column::VersionId.eq(version_id))
+        .order_by_desc(sbom_uploads::Column::UploadedAt)
+        .order_by_desc(sbom_uploads::Column::Id)
+        .one(database)
         .await?)
 }
 

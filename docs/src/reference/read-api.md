@@ -17,6 +17,7 @@ Every endpoint is a `GET`.
 | `/api/organizations` | The organizations the caller sees, by name | |
 | `/api/organizations/{organization}/projects` | The organization's projects, by slug, with their open findings by severity | |
 | `/api/organizations/{organization}/projects/{project}/versions` | The project's [versions](#versions), newest first | |
+| `/api/organizations/{organization}/projects/{project}/uploads` | The project's [uploads](#uploads), every version included, newest first | ✓ |
 | `/api/organizations/{organization}/projects/{project}/findings` | The findings of a project version, filtered, in the project page's order | ✓ |
 | `/api/organizations/{organization}/projects/{project}/components` | The components of a project version from its latest SBOM, by package URL | ✓ |
 | `/api/organizations/{organization}/runs` | The latest runs that covered the organization, newest first | |
@@ -80,6 +81,47 @@ GET /api/organizations/{organization}/projects/{project}/findings?version=2.4
 | `supported` | Whether the version is supported on the day of the request: it is active, and its end of support is not in the past |
 | `open` | The version's open findings by severity |
 
+## Uploads
+
+`/uploads` lists the uploads of a project, every version included, newest first, with what
+nanobom keeps of each [stored document](upload-api.md#stored-document):
+
+```json
+{
+  "items": [
+    {
+      "id": 41,
+      "version": "2.4",
+      "uploaded_at": "2026-11-09T08:12:40Z",
+      "specification_version": "1.6",
+      "serial_number": "urn:uuid:3e671687-395b-41f5-a30f-a58921a69b79",
+      "source_commit": "9f2c1ab",
+      "image_tag": null,
+      "component_count": 212,
+      "components_without_purl": 0,
+      "document": {
+        "media_type": "application/vnd.cyclonedx+json",
+        "size": 524288,
+        "digest": "4b8a…",
+        "available": true,
+        "removed_at": null
+      }
+    }
+  ],
+  "total": 1,
+  "limit": 100,
+  "offset": 0
+}
+```
+
+| Field | |
+| --- | --- |
+| `id` | The number of the upload, which names its document in [`.../uploads/{id}/sbom`](upload-api.md#download-a-stored-document) |
+| `version` | The version uploaded to; `""` for the unnamed version |
+| `document` | `null` for an upload made before nanobom kept documents |
+| `document.digest` | The SHA-256 digest of the document as received, in lower-case hexadecimal |
+| `document.available` | `false` once a retention removed the content; `size`, `digest` and `removed_at` remain. A document that is not available answers `404` in the download route |
+
 ## Authentication
 
 | Caller | Sends | Reads |
@@ -101,7 +143,7 @@ Anything out of the caller's reach answers `404`, exactly like something that do
 
 ## Pagination
 
-Findings, components and license violations are paginated with `limit` and `offset`:
+Findings, components, license violations and uploads are paginated with `limit` and `offset`:
 
 | Parameter | Default | |
 | --- | --- | --- |
