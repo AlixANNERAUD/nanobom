@@ -18,6 +18,7 @@ pub mod project_tokens;
 pub mod project_versions;
 pub mod projects;
 pub mod runs;
+pub mod sbom_documents;
 pub mod sbom_uploads;
 pub mod sessions;
 pub mod upload_tokens;
