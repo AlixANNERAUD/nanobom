@@ -1918,3 +1918,144 @@ async fn the_version_list_says_which_versions_are_supported() {
         ]
     );
 }
+
+/// Sets the end of support of a version of the project the fixture uploads to.
+async fn end_support(fixture: &Fixture, project: i64, version: &str, ends_on: Option<&str>) {
+    versions::set_support_end(
+        &fixture.database,
+        &fixture.owner,
+        project,
+        version,
+        ends_on.map(date),
+    )
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn findings_of_versions_out_of_support_are_not_announced() {
+    let fixture = Fixture::new().await;
+    webhook(&fixture).await;
+    let project = fixture.upload(None, None, &[EXPRESS]).await.project_id;
+    fixture.upload(Some("2.0"), None, &[EXPRESS]).await;
+    fixture.upload(Some("1.0"), Some(false), &[EXPRESS]).await;
+    fixture.run().await;
+    // 1.0 is out of support, 2.0 is supported until a far date, the unnamed version declares
+    // none.
+    end_support(&fixture, project, "1.0", Some("2000-01-01")).await;
+    end_support(&fixture, project, "2.0", Some("2999-12-31")).await;
+
+    fixture.source.publish(
+        json!({
+            "id": "GHSA-rv95-896h-c2vc",
+            "modified": "2024-03-01T00:00:00Z",
+            "summary": "Open redirect in express",
+            "database_specific": {"severity": "MODERATE"}
+        }),
+        &[EXPRESS],
+    );
+    let run = fixture.run().await;
+    assert_eq!(
+        run.new_findings.len(),
+        3,
+        "the run opens one finding per version"
+    );
+    let deliveries = run_deliveries(&fixture, &run).await;
+    assert_eq!(deliveries.len(), 1);
+    assert_eq!(deliveries[0].payload.findings.len(), 1);
+    // The entry names the supported versions only.
+    assert_eq!(deliveries[0].payload.findings[0].versions, ["", "2.0"]);
+
+    // The findings of 1.0 are still stored and open: only the announcement is left out.
+    let open = fixture.findings(project, "1.0").await;
+    assert_eq!(open.len(), 1);
+    assert_eq!(open[0].status, Status::Open);
+}
+
+#[tokio::test]
+async fn nothing_is_announced_when_only_versions_out_of_support_are_affected() {
+    let fixture = Fixture::new().await;
+    webhook(&fixture).await;
+    let project = fixture
+        .upload(Some("1.0"), None, &[LODASH])
+        .await
+        .project_id;
+    fixture.upload(Some("2.0"), None, &[EXPRESS]).await;
+    fixture.run().await;
+    end_support(&fixture, project, "1.0", Some("2000-01-01")).await;
+    fixture.source.publish(
+        json!({
+            "id": "GHSA-p6mc-m468-83gw",
+            "modified": "2024-03-01T00:00:00Z",
+            "database_specific": {"severity": "HIGH"}
+        }),
+        &[LODASH],
+    );
+    let run = fixture.run().await;
+    assert_eq!(run.new_findings.len(), 1);
+    assert_eq!(run_deliveries(&fixture, &run).await.len(), 0);
+
+    // The end of the support day is still supported: nothing is dropped on that day.
+    end_support(
+        &fixture,
+        project,
+        "1.0",
+        Some(&Utc::now().date_naive().to_string()),
+    )
+    .await;
+    fixture.source.publish(
+        json!({
+            "id": "GHSA-29mw-wpgm-hmr9",
+            "modified": "2024-04-01T00:00:00Z",
+            "database_specific": {"severity": "HIGH"}
+        }),
+        &[LODASH],
+    );
+    let run = fixture.run().await;
+    assert_eq!(run.new_findings.len(), 1);
+    assert_eq!(run_deliveries(&fixture, &run).await.len(), 1);
+}
+
+#[tokio::test]
+async fn known_exploited_findings_of_unsupported_versions_are_still_announced() {
+    let fixture = Fixture::new().await;
+    webhook(&fixture).await;
+    let project = fixture
+        .upload(Some("1.0"), None, &[LODASH])
+        .await
+        .project_id;
+    fixture.upload(Some("2.0"), None, &[LODASH]).await;
+    fixture.run().await;
+    end_support(&fixture, project, "1.0", Some("2000-01-01")).await;
+    nanobom_entity::exploitation::ActiveModel {
+        cve_id: Set("CVE-2021-23337".to_owned()),
+        known_exploited: Set(true),
+        kev_date_added: Set(Some("2022-03-01".to_owned())),
+        kev_due_date: Set(Some("2022-03-22".to_owned())),
+        kev_ransomware: Set(false),
+        ..Default::default()
+    }
+    .insert(&fixture.database)
+    .await
+    .unwrap();
+
+    // An actively exploited vulnerability is announced for every version on the market, the
+    // one out of support included.
+    let run = fixture.run().await;
+    let deliveries = run_deliveries(&fixture, &run).await;
+    assert_eq!(deliveries.len(), 1);
+    let findings = &deliveries[0].payload.findings;
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0].reason, "exploited");
+    assert_eq!(findings[0].versions, ["1.0", "2.0"]);
+    let unnotified = findings_entity::Entity::find()
+        .filter(findings_entity::Column::ExploitedNotifiedAt.is_null())
+        .all(&fixture.database)
+        .await
+        .unwrap();
+    assert_eq!(unnotified, Vec::new(), "every row is marked notified");
+    // Once: extending the support does not send it again.
+    end_support(&fixture, project, "1.0", Some("2999-12-31")).await;
+    let run = fixture.run().await;
+    assert_eq!(run_deliveries(&fixture, &run).await.len(), 0);
+}

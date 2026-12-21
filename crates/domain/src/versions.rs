@@ -30,7 +30,7 @@
 //! `version_id` has no foreign key (see the migration), so this module and the writers keep the
 //! two consistent.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use chrono::{DateTime, FixedOffset, NaiveDate, Utc};
 use nanobom_entity::{
@@ -274,15 +274,28 @@ async fn make_room(database: &impl ConnectionTrait, project_id: i64) -> Result<(
         .into_iter()
         .take(usize::try_from(excess).unwrap_or(usize::MAX))
     {
-        tracing::info!(
-            project_id,
-            version = %version.name,
-            last_upload_at = ?version.last_upload_at,
-            support_ends_on = ?version.support_ends_on,
-            supported = is_supported(&version, today),
-            maximum = MAXIMUM_ACTIVE,
-            "version made inactive: the project reached its maximum of active versions"
-        );
+        // A warning when the cap ends the support of a version that declares one: nothing else
+        // tells the user. Versions without a declared end of support (build numbers, for
+        // example) are retired as a matter of course, so they stay at `info`.
+        if version.support_ends_on.is_some() && is_supported(&version, today) {
+            tracing::warn!(
+                project_id,
+                version = %version.name,
+                last_upload_at = ?version.last_upload_at,
+                support_ends_on = ?version.support_ends_on,
+                maximum = MAXIMUM_ACTIVE,
+                "version inside its support period made inactive: the project reached its maximum of active versions"
+            );
+        } else {
+            tracing::info!(
+                project_id,
+                version = %version.name,
+                last_upload_at = ?version.last_upload_at,
+                support_ends_on = ?version.support_ends_on,
+                maximum = MAXIMUM_ACTIVE,
+                "version made inactive: the project reached its maximum of active versions"
+            );
+        }
         let mut version: project_versions::ActiveModel = version.into();
         version.active = Set(false);
         version.update(database).await?;
@@ -456,6 +469,31 @@ pub fn is_supported(version: &project_versions::Model, today: NaiveDate) -> bool
         && version
             .support_ends_on
             .is_none_or(|ends_on| ends_on >= today)
+}
+
+/// The versions among `ids` that are not supported on `today` ([`is_supported`]), without
+/// authorization: notifications call it to leave them out.
+pub(crate) async fn unsupported_among(
+    database: &impl ConnectionTrait,
+    ids: impl IntoIterator<Item = i64>,
+    today: NaiveDate,
+) -> Result<HashSet<i64>> {
+    let ids: BTreeSet<i64> = ids.into_iter().collect();
+    let ids: Vec<i64> = ids.into_iter().collect();
+    let mut unsupported = HashSet::new();
+    // Bounded lists stay under the bind parameter limits of every database.
+    for chunk in ids.chunks(500) {
+        for version in project_versions::Entity::find()
+            .filter(project_versions::Column::Id.is_in(chunk.iter().copied()))
+            .all(database)
+            .await?
+        {
+            if !is_supported(&version, today) {
+                unsupported.insert(version.id);
+            }
+        }
+    }
+    Ok(unsupported)
 }
 
 /// Records an upload on a version: when it happened and whether its graph lost links.
