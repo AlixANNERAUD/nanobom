@@ -24,8 +24,8 @@ use sea_orm::DatabaseConnection;
 use crate::{
     api, audit_archive, authentication, badges,
     command_line::ServeOptions,
-    deliveries, dependency_track, documents, http, mcp, metrics, operations, public_pages,
-    read_api, report,
+    deliveries, dependency_track, document_retention, documents, http, mcp, metrics, operations,
+    public_pages, read_api, report,
     runner::{self, NotificationSettings, RunRequest, Runner},
     state::AppState,
     vex,
@@ -177,6 +177,7 @@ pub async fn run(
         notifier.clone(),
         deliveries::RETRY_INTERVAL,
     );
+    document_retention::start(database.clone(), options.document_retention_days);
     let mailer = notifier.mailer().cloned();
     let runner = Runner::start(database.clone(), evaluator, notifier, settings, feeds);
     match schedule {

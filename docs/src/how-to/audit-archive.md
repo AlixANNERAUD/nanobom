@@ -10,7 +10,8 @@ document, the vulnerability report and the history of the findings. The format i
 
 - The version must have received an SBOM. An archive of a version without an upload is a `404`.
 - nanobom keeps the document of each upload made since it stores documents. An upload made
-  earlier has no document: the manifest lists it as `no_document`.
+  earlier has no document: the manifest lists it as `no_document`. A document that a
+  [retention](document-retention.md) removed is listed as `removed`, with its digest.
 
 ## Download the archive
 
