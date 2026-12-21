@@ -30,6 +30,26 @@ An **inactive** version is kept as it was when it was made inactive:
 
 Staleness stays per project: an inactive version does not make its project stale.
 
+## Support period
+
+A version can have an **end of support**: the last day the version is supported, a date in UTC.
+The date is optional. A version without one has no declared end of support.
+
+A version is **supported** when both rules are true:
+
+- the version is active;
+- it has no end of support, or the end of support is today or a later day.
+
+The end of support day is the last supported day: on that day the version is still supported, and
+the next day it is not. A past end of support does not make the version inactive. The two states
+are independent: the version stays active, and runs keep evaluating it, until a user makes it
+inactive.
+
+Any date is accepted, a past date included, to record a version that is already out of support.
+An [upload](upload-api.md#query-parameters) sets the date with its `support_ends_on` parameter. The
+date of the version uploaded to changes only when the upload gives the parameter.
+Changing the date of a version that already has one is allowed.
+
 ## Changes
 
 | Change | How | Refused when |

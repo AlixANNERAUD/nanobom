@@ -103,6 +103,7 @@ async fn fixture() -> Fixture {
             image_tag: Some("web:1.0".to_owned()),
             version: Some("1.0".to_owned()),
             latest: None,
+            support_ends_on: None,
         },
     )
     .await

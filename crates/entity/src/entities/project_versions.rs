@@ -17,6 +17,8 @@ pub struct Model {
     pub created_at: DateTimeWithTimeZone,
     pub last_upload_at: Option<DateTimeWithTimeZone>,
     pub dependencies_partial: bool,
+    pub support_ends_on: Option<Date>,
+    pub support_notice_days: Option<i64>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

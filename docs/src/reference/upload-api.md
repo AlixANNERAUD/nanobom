@@ -165,6 +165,7 @@ In both formats:
 | --- | --- | --- |
 | `version` | 1 to 64 characters among letters, digits, `.`, `_`, `+`, `/` and `-` | The [project version](#versions) the SBOM describes; without it, the unnamed version |
 | `latest` | `true` or `false` | `true` makes the version the latest; `false` keeps a version this upload creates from becoming the latest |
+| `support_ends_on` | a date, `YYYY-MM-DD` | Sets the [end of support](versions.md#support-period) of the version, as the last supported day in UTC; without it, the date is unchanged |
 | `source_commit` | text, up to 300 characters | The commit the SBOM was built from, shown in the upload history |
 | `image_tag` | text, up to 300 characters | The container image tag the SBOM describes, shown in the upload history |
 | `wait` | `true` or `false` | Wait for the project's evaluation and return it |
@@ -173,7 +174,9 @@ In both formats:
 All are optional. Empty `source_commit` and `image_tag` count as absent; control characters are
 refused. `version` is trimmed and case-sensitive (`2.4-RC1` and `2.4-rc1` are two versions); an
 empty `version` is refused. Each `fail_on` value is trimmed and case-insensitive
-(`fail_on=high,license`); `wait` and `latest` accept exactly `true` or `false`. Invalid
+(`fail_on=high,license`); `wait` and `latest` accept exactly `true` or `false`.
+`support_ends_on` is trimmed and must be a calendar date: a blank value is refused, so an upload
+cannot clear a date (clear it in the interface). Invalid
 parameters are refused with a `422` before the body is read, so nothing is stored.
 
 ## Versions
@@ -202,6 +205,8 @@ or SPDX `versionInfo`).
   announced as new. Fixed findings are not copied
   ([why](../explanation/concepts.md#versions)).
 - An upload to an [inactive version](versions.md#states) makes it active again.
+- `support_ends_on` sets the [end of support](versions.md#support-period) of the version uploaded
+  to, a new one included. An upload without it leaves the date as it is.
 - A project has at most **50 active versions**. An upload that would create the 51st, or make
   an inactive version active past 50, first makes the active version uploaded to the longest
   ago inactive (never the latest one), and proceeds ([the cap](versions.md#the-cap)). Nothing
