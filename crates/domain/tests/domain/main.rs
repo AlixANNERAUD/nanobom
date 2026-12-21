@@ -22,3 +22,4 @@ mod staleness;
 mod tokens;
 mod versions;
 mod vex;
+mod zip;

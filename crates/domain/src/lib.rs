@@ -106,6 +106,7 @@ pub mod tokens;
 pub mod users;
 pub mod versions;
 pub mod vex;
+pub mod zip;
 
 pub use error::{Error, Result};
 pub use problem::{Field, Problem};
