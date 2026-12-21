@@ -52,6 +52,8 @@ GET /api/organizations/{organization}/projects/{project}/findings?version=2.4
       "active": true,
       "created_at": "2026-11-09T08:12:40Z",
       "last_upload_at": "2026-11-09T08:12:40Z",
+      "support_ends_on": "2027-06-30",
+      "supported": true,
       "open": {"critical": 0, "high": 1, "medium": 2, "low": 0, "unknown": 0}
     },
     {
@@ -60,6 +62,8 @@ GET /api/organizations/{organization}/projects/{project}/findings?version=2.4
       "active": true,
       "created_at": "2026-10-02T14:03:11Z",
       "last_upload_at": "2026-11-08T03:00:12Z",
+      "support_ends_on": null,
+      "supported": true,
       "open": {"critical": 0, "high": 1, "medium": 3, "low": 1, "unknown": 0}
     }
   ]
@@ -72,6 +76,8 @@ GET /api/organizations/{organization}/projects/{project}/findings?version=2.4
 | `latest` | Whether it is the latest version, the one read when a request names none; exactly one version of a project is |
 | `active` | Whether runs evaluate it; an inactive version is not counted, searched or notified, and stays readable ([states](versions.md#states)) |
 | `last_upload_at` | The version's latest upload; `null` before the first |
+| `support_ends_on` | The last day the version is supported, `YYYY-MM-DD` in UTC; `null` when the version declares none ([support period](versions.md#support-period)) |
+| `supported` | Whether the version is supported on the day of the request: it is active, and its end of support is not in the past |
 | `open` | The version's open findings by severity |
 
 ## Authentication

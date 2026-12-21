@@ -253,6 +253,8 @@ async fn tools_read_the_organization_of_the_token() {
     assert_eq!(versions["items"][0]["name"], "");
     assert_eq!(versions["items"][0]["latest"], true);
     assert_eq!(versions["items"][0]["active"], true);
+    assert_eq!(versions["items"][0]["supported"], true);
+    assert!(versions["items"][0]["support_ends_on"].is_null());
     assert_eq!(versions["items"][0]["open"]["critical"], 1);
 
     // Known exploited first, then by severity, as on the project page.

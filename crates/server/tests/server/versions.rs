@@ -253,6 +253,57 @@ async fn uploads_name_their_version() {
 }
 
 #[tokio::test]
+async fn the_read_api_lists_the_support_period_of_versions() {
+    let (server, token) = setup().await;
+    for query in [
+        "?version=1.0&support_ends_on=2000-01-01",
+        "?version=2.0&support_ends_on=2999-12-31",
+        "?version=3.0",
+    ] {
+        let (status, body) = upload(&server, &token, "cyclonedx-npm.json", query).await;
+        assert!(status.is_success(), "{query}: {body}");
+    }
+    let versions = read(
+        &server,
+        "/api/organizations/acme/projects/web/versions",
+        &token,
+    )
+    .await;
+    assert_documented(
+        "/api/organizations/{organization}/projects/{project}/versions",
+        &versions,
+    );
+    let support: Vec<(&str, Value, bool)> = versions["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|version| {
+            (
+                version["name"].as_str().unwrap(),
+                version["support_ends_on"].clone(),
+                version["supported"].as_bool().unwrap(),
+            )
+        })
+        .collect();
+    // Newest first. A past end of support is not supported, though the version stays active.
+    assert_eq!(
+        support,
+        [
+            ("3.0", Value::Null, true),
+            ("2.0", json!("2999-12-31"), true),
+            ("1.0", json!("2000-01-01"), false),
+        ]
+    );
+    assert!(
+        versions["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|version| version["active"] == true)
+    );
+}
+
+#[tokio::test]
 async fn the_gate_judges_the_uploaded_version() {
     let (server, token) = setup().await;
     let (status, body) = upload(

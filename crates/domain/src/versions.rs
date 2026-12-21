@@ -32,7 +32,7 @@
 
 use std::collections::HashMap;
 
-use chrono::{DateTime, FixedOffset, NaiveDate};
+use chrono::{DateTime, FixedOffset, NaiveDate, Utc};
 use nanobom_entity::{
     component_dependencies, components, finding_events, findings, project_versions, projects,
     sbom_uploads,
@@ -561,6 +561,10 @@ pub struct VersionSummary {
     pub active: bool,
     pub created_at: DateTime<FixedOffset>,
     pub last_upload_at: Option<DateTime<FixedOffset>>,
+    /// The last supported day, in UTC; `None` when the version declares none.
+    pub support_ends_on: Option<NaiveDate>,
+    /// [`is_supported`] on the day of the call.
+    pub supported: bool,
     /// Open findings of the version by severity.
     pub open: SeverityCounts,
 }
@@ -596,10 +600,13 @@ pub async fn list(
                 .add(severity.parse().unwrap_or(Severity::Unknown));
         }
     }
+    let today = Utc::now().date_naive();
     Ok(versions
         .into_iter()
         .map(|version| VersionSummary {
             open: open.remove(&version.id).unwrap_or_default(),
+            supported: is_supported(&version, today),
+            support_ends_on: version.support_ends_on,
             id: version.id,
             name: version.name,
             latest: version.latest,

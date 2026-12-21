@@ -1848,3 +1848,39 @@ async fn an_upload_can_set_the_end_of_support_of_its_version() {
     assert_eq!(stored[0].support_ends_on, Some(date("2028-06-30")));
     assert_eq!(stored[0].support_notice_days, None);
 }
+
+#[tokio::test]
+async fn the_version_list_says_which_versions_are_supported() {
+    let fixture = Fixture::new().await;
+    let project = upload_ending(&fixture, "1.0", Some(date("2000-01-01")))
+        .await
+        .project_id;
+    upload_ending(&fixture, "2.0", Some(date("2999-12-31"))).await;
+    fixture.upload(Some("3.0"), None, &[EXPRESS]).await;
+    versions::set_active(&fixture.database, &fixture.owner, project, "2.0", false)
+        .await
+        .unwrap();
+
+    let listed = versions::list(&fixture.database, &fixture.owner, project)
+        .await
+        .unwrap();
+    let support: Vec<_> = listed
+        .iter()
+        .map(|version| {
+            (
+                version.name.as_str(),
+                version.support_ends_on.map(|date| date.to_string()),
+                version.supported,
+            )
+        })
+        .collect();
+    // Newest first. 1.0 ended; 2.0 would be supported but is inactive; 3.0 declares none.
+    assert_eq!(
+        support,
+        [
+            ("3.0", None, true),
+            ("2.0", Some("2999-12-31".to_owned()), false),
+            ("1.0", Some("2000-01-01".to_owned()), false),
+        ]
+    );
+}
