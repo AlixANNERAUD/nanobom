@@ -111,6 +111,24 @@
       "one": "{count} autre projet non affiché.",
       "other": "{count} autres projets non affichés."
     },
+    "support_subject": {
+      "one": "nanobom : le support de {count} version se termine bientôt",
+      "other": "nanobom : le support de {count} versions se termine bientôt"
+    },
+    "support_headline": {
+      "one": "{organization} : le support de {count} version se termine bientôt",
+      "other": "{organization} : le support de {count} versions se termine bientôt"
+    },
+    "support_until": "pris en charge jusqu’au {date} ({days})",
+    "support_last_day": "dernier jour de support aujourd’hui",
+    "support_days_left": {
+      "one": "{count} jour restant",
+      "other": "{count} jours restants"
+    },
+    "hidden_versions": {
+      "one": "{count} autre version non affichée.",
+      "other": "{count} autres versions non affichées."
+    },
     "open_organization": "Ouvrir {organization} dans nanobom",
     "footer": "Vous recevez cet e-mail en tant que destinataire des notifications de {organization} dans nanobom. Ses administrateurs choisissent les destinataires dans les paramètres de l’organisation :",
     "test_subject": "nanobom : e-mail de test",
