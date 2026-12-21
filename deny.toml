@@ -14,6 +14,9 @@ ignore = [
   # 0.39 cannot be used yet (#73). Exploiting it needs a database file and its -wal written by a
   # less trusted party: nanobom only opens its own database, or a backup the operator restores.
   { id = "RUSTSEC-2026-0459", reason = "nanobom only opens its own database; upgrade tracked in #73" },
+  # chrono is unmaintained and no patched version exists. The advisory reports no vulnerability.
+  # sea-orm, croner and other dependencies need chrono, so it cannot be removed yet (#121).
+  { id = "RUSTSEC-2026-0543", reason = "unmaintained, not vulnerable; replacement tracked in #121" },
 ]
 
 [licenses]
