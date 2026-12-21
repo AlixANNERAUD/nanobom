@@ -74,9 +74,7 @@ async fn render(
     let accept_language = headers
         .get(header::ACCEPT_LANGUAGE)
         .and_then(|value| value.to_str().ok());
-    let stylesheet = stylesheet(&state).await;
-    let report = nanobom_app::server::report(report, &state.options.public_url);
-    let html = nanobom_app::pages::report::document(report, accept_language, stylesheet.as_deref());
+    let html = html(&state, report, accept_language).await;
     Ok((
         [(
             header::CONTENT_TYPE,
@@ -85,6 +83,18 @@ async fn render(
         html,
     )
         .into_response())
+}
+
+/// The report as a self-contained HTML document, in the language of `accept_language` (the value
+/// of an `Accept-Language` header). The audit archive holds the same document.
+pub(crate) async fn html(
+    state: &AppState,
+    report: report::Report,
+    accept_language: Option<&str>,
+) -> String {
+    let stylesheet = stylesheet(state).await;
+    let report = nanobom_app::server::report(report, &state.options.public_url);
+    nanobom_app::pages::report::document(report, accept_language, stylesheet.as_deref())
 }
 
 /// The interface's stylesheet, as built into the site's package directory; `None` when it is

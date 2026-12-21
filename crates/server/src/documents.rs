@@ -141,8 +141,12 @@ fn file_stem(document: &Document) -> String {
     if !document.version.is_empty() {
         stem = format!("{stem}-{}", document.version);
     }
-    let stem = format!("{stem}-{}", document.upload.id);
-    stem.chars()
+    safe_file_name(&format!("{stem}-{}", document.upload.id))
+}
+
+/// `name` with every character that is not safe in a file name replaced by a hyphen.
+pub(crate) fn safe_file_name(name: &str) -> String {
+    name.chars()
         .map(|character| {
             if character.is_ascii_alphanumeric() || matches!(character, '.' | '_' | '-') {
                 character

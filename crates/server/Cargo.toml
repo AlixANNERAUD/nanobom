@@ -48,6 +48,8 @@ rmcp.workspace = true
 
 [dev-dependencies]
 nanobom-domain = { workspace = true, features = ["testing"] }
+# Reads the audit archive back in the tests.
+flate2.workspace = true
 tower.workspace = true
 wiremock.workspace = true
 

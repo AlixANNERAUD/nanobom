@@ -195,6 +195,7 @@
     "download_sbom": "Télécharger le SBOM",
     "download_document": "Télécharger",
     "download_document_label": "Télécharger le SBOM envoyé le {time}",
+    "audit_archive": "Archive d'audit",
     "export_vex": "Exporter le VEX",
     "report": "Rapport",
     "views": "Vues du projet",

@@ -22,7 +22,7 @@ use nanobom_osv::OsvClient;
 use sea_orm::DatabaseConnection;
 
 use crate::{
-    api, authentication, badges,
+    api, audit_archive, authentication, badges,
     command_line::ServeOptions,
     deliveries, dependency_track, documents, http, mcp, metrics, operations, public_pages,
     read_api, report,
@@ -87,12 +87,13 @@ pub fn router(state: AppState) -> Router {
         >(
             move || provide_context(fallback_context.clone()), shell
         ));
-    // The VEX export, the documents, the report and the read API read the session, so they sit behind the
+    // The VEX export, the documents, the audit archive, the report and the read API read the session, so they sit behind the
     // session layer.
     let interface = authentication::layer(
         interface
             .merge(vex::router(&state))
             .merge(documents::router())
+            .merge(audit_archive::router())
             .merge(report::router())
             .merge(read_api::router()),
         &state,
