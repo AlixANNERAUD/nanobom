@@ -28,7 +28,9 @@ slugs.
 
 A project holds the components of the last SBOM of each of its [versions](#versions) only.
 The history of uploads (when, to which version, from which commit or image tag, how many
-components) is kept; the components of older uploads are not.
+components) is kept; the components of older uploads are not. nanobom also keeps the
+[document](../reference/upload-api.md#stored-document) of each upload as it received it, so that
+you can show what an upload contained after its components were replaced.
 
 ## Versions
 

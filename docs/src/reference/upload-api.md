@@ -159,6 +159,24 @@ In both formats:
 - The document namespace (`documentNamespace`) is recorded with the upload as its serial
   number.
 
+## Stored document
+
+nanobom keeps the document of each accepted upload, exactly as received. For the
+[Dependency-Track API](#dependency-track-api), the document is the one decoded from base64,
+without the UTF-8 byte order mark that some clients add. A document that is refused is not kept.
+
+| Kept with the upload | Content |
+| --- | --- |
+| Content | The bytes received, compressed with gzip |
+| Media type | `application/vnd.cyclonedx+json` for CycloneDX, `application/spdx+json` for SPDX |
+| Size | The number of bytes received |
+| Digest | The SHA-256 digest of the bytes received, in lower-case hexadecimal |
+
+The digest proves what nanobom received. Uploads made before nanobom kept documents have no
+document. A project version that is deleted, or a project that is deleted, takes its documents
+with it. How much space the documents use is explained in
+[Architecture](../explanation/architecture.md#resources).
+
 ## Query parameters
 
 | Parameter | Value | Effect |

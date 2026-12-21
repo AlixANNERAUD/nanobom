@@ -30,6 +30,8 @@ pub enum Relation {
         on_delete = "Cascade"
     )]
     Projects,
+    #[sea_orm(has_one = "super::sbom_documents::Entity")]
+    SbomDocuments,
     #[sea_orm(
         belongs_to = "super::upload_tokens::Entity",
         from = "Column::UploadTokenId",
@@ -43,6 +45,12 @@ pub enum Relation {
 impl Related<super::projects::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::Projects.def()
+    }
+}
+
+impl Related<super::sbom_documents::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SbomDocuments.def()
     }
 }
 

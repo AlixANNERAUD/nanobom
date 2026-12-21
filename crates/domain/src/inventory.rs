@@ -58,6 +58,7 @@ use serde_json::error::Category;
 use self::header::{Context, Header, Text};
 use crate::{
     access::{Permission, Reader},
+    documents::StoredDocument,
     error::{Error, Result},
     problem::{Field, Problem},
 };
@@ -141,6 +142,9 @@ pub struct ParsedSbom {
     /// The analysed vulnerabilities of a CycloneDX SBOM's `vulnerabilities`, which the upload
     /// imports like a VEX document ([`crate::vex`]); always empty for SPDX.
     pub vex: Vec<crate::vex::Statement>,
+    /// The document as received, ready to be stored with the upload ([`crate::documents`]).
+    /// [`parse`] always sets it.
+    pub document: Option<StoredDocument>,
 }
 
 /// An edge of an SBOM's dependency graph, between package URLs in canonical form.
@@ -170,6 +174,14 @@ pub struct DependencyEdge {
 /// components with different package URLs is ambiguous: no edge goes through it. See [`spdx`]
 /// for SPDX.
 pub fn parse(document: &[u8]) -> Result<ParsedSbom> {
+    let (mut sbom, media_type) = parse_document(document)?;
+    sbom.document = Some(StoredDocument::new(document, media_type));
+    Ok(sbom)
+}
+
+/// Parses `document` and says which format the parser read, as a media type: the one place that
+/// knows it, since each branch is the one that recognized the format.
+fn parse_document(document: &[u8]) -> Result<(ParsedSbom, &'static str)> {
     let header: Header = match serde_json::from_slice(document) {
         Ok(header) => header,
         // Valid JSON, but not an object.
@@ -179,16 +191,20 @@ pub fn parse(document: &[u8]) -> Result<ParsedSbom> {
         Err(error) => return Err(Error::invalid(not_json(document, &error))),
     };
     if matches!(&header.format, Some(Text::Text(format)) if format == "CycloneDX") {
-        return match header.specification_version {
+        let sbom = match header.specification_version {
             Some(Text::Text(version)) => parse_cyclonedx(document, version),
             Some(Text::Other) => Err(Error::invalid(Problem::InvalidCycloneDx {
                 detail: "specVersion must be a string".to_owned(),
             })),
             None => parse_cyclonedx(document, String::new()),
         };
+        return sbom.map(|sbom| (sbom, crate::documents::CYCLONEDX_MEDIA_TYPE));
     }
     match header.spdx_version {
-        Some(Text::Text(version)) => return spdx::parse(document, version),
+        Some(Text::Text(version)) => {
+            return spdx::parse(document, version)
+                .map(|sbom| (sbom, crate::documents::SPDX_MEDIA_TYPE));
+        }
         Some(Text::Other) => {
             return Err(Error::invalid(Problem::InvalidSpdx {
                 detail: "spdxVersion must be a string".to_owned(),
@@ -589,6 +605,7 @@ impl Collector {
             dependencies,
             dependencies_partial,
             vex: Vec::new(),
+            document: None,
         }
     }
 }
@@ -896,6 +913,11 @@ async fn store(
     }
     .insert(&transaction)
     .await?;
+    // Only `parse` builds a `ParsedSbom` that reaches an upload, and it always sets the document.
+    debug_assert!(sbom.document.is_some(), "an upload without its document");
+    if let Some(document) = sbom.document {
+        crate::documents::insert(&transaction, upload.id, document).await?;
+    }
     let version =
         crate::versions::record_upload(&transaction, version, now, dependencies_partial).await?;
     transaction.commit().await?;
