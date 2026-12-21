@@ -1,5 +1,6 @@
 //! A JSON Schema (draft 2020-12) validator for the keywords of the vendored CSAF 2.0 schemas in
-//! `tests/fixtures/csaf`, since no validator crate is a dependency.
+//! `tests/fixtures/csaf` (documents and provider metadata), since no validator crate is a
+//! dependency.
 //!
 //! It knows `type`, `required`, `properties`, `items`, `enum`, `pattern`, `format`
 //! (`date-time`, `uri`), `minLength`, `minItems`, `uniqueItems`, `minProperties`,
@@ -295,6 +296,9 @@ fn matches_pattern(pattern: &str, text: &str) -> bool {
         r"^[^\s\-_\.](.*[^\s\-_\.])?$" => trimmed(text, |character| {
             !space(character) && !"-_.".contains(character)
         }),
+        // The URLs of the provider metadata.
+        r"\.json$" => text.ends_with(".json"),
+        r"/provider-metadata\.json$" => text.ends_with("/provider-metadata.json"),
         // A version: subset, the integer form only (no semantic versioning).
         VERSION => digits(text) && (text == "0" || !text.starts_with('0')),
         // A language tag: subset, a primary language subtag alone.

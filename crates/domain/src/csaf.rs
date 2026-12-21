@@ -61,7 +61,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::str::FromStr;
 
 use chrono::{DateTime, FixedOffset, NaiveDate, Utc};
-use nanobom_entity::{finding_events, project_versions, projects};
+use nanobom_entity::{finding_events, findings as finding_rows, project_versions, projects};
 use packageurl::PackageUrl;
 use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
 use serde::{Deserialize, Serialize};
@@ -276,8 +276,8 @@ pub struct CvssV3 {
     pub base_severity: String,
 }
 
-/// The CSAF form of a publisher.
-fn document_publisher(publisher: &Publisher) -> DocumentPublisher {
+/// The CSAF form of a publisher, also used by the provider metadata.
+pub(crate) fn document_publisher(publisher: &Publisher) -> DocumentPublisher {
     DocumentPublisher {
         category: "vendor".to_owned(),
         name: publisher.name.clone(),
@@ -481,6 +481,27 @@ impl Tally {
             _ => None,
         }
     }
+}
+
+/// The initial and current release dates of the document of a version, from the revision
+/// history alone: no OSV record is read, so the provider lists documents cheaply. The same as
+/// the dates of [`version_document`], whatever the audience.
+pub(crate) async fn release_dates(
+    database: &impl ConnectionTrait,
+    version: &project_versions::Model,
+) -> Result<(String, String)> {
+    let first_sights: Vec<(i64, DateTime<FixedOffset>)> = finding_rows::Entity::find()
+        .select_only()
+        .columns([finding_rows::Column::Id, finding_rows::Column::FirstSeenAt])
+        .filter(finding_rows::Column::VersionId.eq(version.id))
+        .order_by_asc(finding_rows::Column::Id)
+        .into_tuple()
+        .all(database)
+        .await?;
+    let revisions = revisions(database, version, &first_sights, Audience::Public).await?;
+    let first = revisions[0].date.clone();
+    let last = revisions[revisions.len() - 1].date.clone();
+    Ok((first, last))
 }
 
 /// The revision history of a version's document, per the module documentation; never empty.
