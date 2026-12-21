@@ -29,9 +29,10 @@ deadline for anyone.
 (`EUVD-YYYY-NNNNN`) to vulnerabilities and marks the exploited ones. Its list brings together
 CISA's catalog and the list kept with the EU CSIRTs. A CVE that the list names is **known
 exploited**, whichever of the two lists names it, as on the EUVD site. The list also gives the
-date it added the CVE and the EUVD identifier. European reports under the Cyber Resilience Act
-refer to the EUVD. Most CVEs of the list are in KEV too (at the time of writing, about 30 of the
-roughly 1900 CVEs of the list are not); the others are listed by the EU CSIRTs only. The EUVD still says "exploited" when CISA's catalog cannot be downloaded.
+date it added the CVE and the EUVD identifier; the finding page shows both. European reports
+under the Cyber Resilience Act refer to the EUVD. Most CVEs of the list are in KEV too (at the
+time of writing, about 30 of the roughly 1900 CVEs of the list are not); the others are listed by
+the EU CSIRTs only. The EUVD still says "exploited" when CISA's catalog cannot be downloaded.
 
 **EPSS.** FIRST's [Exploit Prediction Scoring System](https://www.first.org/epss/) estimates the
 probability that a CVE is exploited in the next 30 days, from 0 to 1, and its percentile among
@@ -62,10 +63,11 @@ On the project page, findings are listed:
 The upload response's `evaluation.findings` is ordered by severity first (its 100 entries keep
 the most severe), and within a severity in the order above.
 
-The project page tags them, counts them in its summary of open findings, and its filter
-**Only known exploited vulnerabilities** keeps them alone; the organization page counts them per
-project in its **KEV** column, and the `nanobom_open_findings_known_exploited` metric counts
-them across the instance. A CI gate with `fail_on=exploited` fails on them whatever their
+The project page tags them with the lists that name them (**KEV**, **EUVD** or both; the
+tooltip gives the full names and CISA's due date), counts them in its summary of open findings,
+and its filter **Only known exploited vulnerabilities** keeps them alone; the organization page
+counts them per project in its **Exploited** column, and the `nanobom_open_findings_known_exploited`
+metric counts them across the instance. A CI gate with `fail_on=exploited` fails on them whatever their
 severity. All of these apply to a finding that either source lists as exploited. The
 `nanobom_open_findings_euvd_exploited` metric counts the findings that the EUVD lists.
 

@@ -58,7 +58,7 @@ The page follows the layout of the [vulnerability report](report.md) and shows o
 | --- | --- |
 | Header | The project's name, the version's name, and the host serving it (not the nanobom release, which would tell anyone whether the instance runs one with a known flaw) |
 | Warnings | Whether the project received no SBOM for longer than `NANOBOM_STALE_AFTER_DAYS` ([Configuration](configuration.md)), and whether the version is inactive |
-| Scope and provenance | When the version's SBOM was uploaded, the number of components checked and of components without a package URL, the last check against OSV, and when the CISA KEV catalog and FIRST EPSS scores were last read |
+| Scope and provenance | When the version's SBOM was uploaded, the number of components checked and of components without a package URL, the last check against OSV, and when the CISA KEV catalog, the ENISA EUVD list and FIRST EPSS scores were last read |
 | Summary | Open findings by severity, how many are known exploited, how many are ignored, how many were fixed in the last 90 days |
 | Open vulnerabilities | For each: the identifier (linked to osv.dev), its aliases and summary, the component's name, version and package URL, the severity and CVSS score, whether it is known exploited, the EPSS percentile, the versions that fix it and the day it was first seen |
 | Assessed by the maintainers | For each ignored finding: the identifier and aliases, the component, the severity, the VEX justification (or **None (accepted risk)**) and the day it was ignored |

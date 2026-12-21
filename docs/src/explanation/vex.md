@@ -29,7 +29,7 @@ these choices in exports:
   accepted risk or a postponed fix. Telling a customer it does not affect the product would be a
   claim nobody made, so it is exported as `in_triage`, with the reason as detail.
 - **Open is `in_triage`, never `exploitable`.** nanobom knows when a vulnerability is exploited
-  in the wild (CISA KEV), not whether this product exposes it. Being exploited somewhere does not
+  in the wild (CISA KEV, ENISA EUVD), not whether this product exposes it. Being exploited somewhere does not
   make it exploitable here, and stating `exploitable` would be as unfounded as stating
   `not_affected`.
 - **Fixed is `resolved`.** A fixed finding's component is often gone or upgraded, so the

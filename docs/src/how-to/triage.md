@@ -4,8 +4,8 @@ A project with a few hundred dependencies easily has dozens of findings. Why the
 they are is explained in [Prioritization](../explanation/prioritization.md); a reasonable
 routine, from most to least urgent:
 
-1. **Known exploited** findings, tagged **KEV** on the project page: someone exploits them in
-   the wild. CISA gives federal agencies a due date to fix each one; it is a fair deadline for
+1. **Known exploited** findings, tagged **KEV** or **EUVD** on the project page (the tag names
+   the lists that name the vulnerability): someone exploits them in the wild. CISA gives federal agencies a due date to fix each one; it is a fair deadline for
    anyone.
 2. **Critical and high** findings with a high EPSS score.
 3. The rest, by severity, during regular dependency updates.
