@@ -69,7 +69,9 @@
     "latest_version_inactive": "the latest version cannot be made inactive: mark another version latest first",
     "inactive_version_latest": "an inactive version cannot be the latest: make it active first",
     "latest_version_deleted": "the latest version cannot be deleted: mark another version latest first",
-    "last_version": "a project keeps at least one version: delete the project instead"
+    "last_version": "a project keeps at least one version: delete the project instead",
+    "audit_archive_too_many_files": "the audit archive of this version would hold more than {maximum} files: ask for the latest document only (documents=latest)",
+    "audit_archive_too_large": "the audit archive of this version would be larger than 4 GiB: ask for the latest document only (documents=latest)"
   },
   "email": {
     "new_findings_subject": {

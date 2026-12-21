@@ -108,6 +108,8 @@ pub enum Problem {
     InactiveVersionLatest,
     LatestVersionDeleted,
     LastVersion,
+    AuditArchiveTooManyFiles { maximum: usize },
+    AuditArchiveTooLarge,
 }
 
 impl Problem {
@@ -449,6 +451,18 @@ impl Problem {
                 output.write_str(t!("problems.latest_version_deleted", locale = locale))
             }
             P::LastVersion => output.write_str(t!("problems.last_version", locale = locale)),
+            P::AuditArchiveTooManyFiles { maximum } => write!(
+                output,
+                "{}",
+                t!(
+                    "problems.audit_archive_too_many_files",
+                    maximum = maximum,
+                    locale = locale
+                )
+            ),
+            P::AuditArchiveTooLarge => {
+                output.write_str(t!("problems.audit_archive_too_large", locale = locale))
+            }
         }
     }
 

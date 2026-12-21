@@ -714,6 +714,16 @@ async fn findings_are_shown_and_ignored_from_the_interface() {
         .await
         .unwrap();
     assert_eq!(bytes.as_ref(), sbom_document("cyclonedx-npm.json"));
+    // The audit archive is a link too, and a ZIP file.
+    assert!(html.contains("href=\"/api/organizations/acme/projects/web/audit-archive\""));
+    let response = alice
+        .get("/api/organizations/acme/projects/web/audit-archive")
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    assert_eq!(&bytes[..2], b"PK");
     let response = alice.get("/api/organizations/acme/projects/web/vex").await;
     assert_eq!(response.status(), StatusCode::OK);
     let document = crate::common::body_json(response).await;

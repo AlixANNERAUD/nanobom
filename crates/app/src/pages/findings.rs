@@ -961,6 +961,14 @@ pub fn ProjectPage() -> impl IntoView {
                             >
                                 {t!("project.export_vex")}
                             </LinkButton>
+                            {(!never_uploaded).then(|| view! {
+                                <LinkButton
+                                    href=format!("/api/organizations/{organization_slug}/projects/{project_slug}/audit-archive{version_suffix}")
+                                    variant=ButtonVariant::Outline
+                                >
+                                    {t!("project.audit_archive")}
+                                </LinkButton>
+                            })}
                             {page.version_document.then(|| view! {
                                 <LinkButton
                                     href=format!("/api/organizations/{organization_slug}/projects/{project_slug}/sbom{version_suffix}")

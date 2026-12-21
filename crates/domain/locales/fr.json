@@ -69,7 +69,9 @@
     "latest_version_inactive": "la dernière version ne peut pas être rendue inactive : marquez d'abord une autre version comme dernière",
     "inactive_version_latest": "une version inactive ne peut pas être la dernière : rendez-la active d'abord",
     "latest_version_deleted": "la dernière version ne peut pas être supprimée : marquez d'abord une autre version comme dernière",
-    "last_version": "un projet garde au moins une version : supprimez plutôt le projet"
+    "last_version": "un projet garde au moins une version : supprimez plutôt le projet",
+    "audit_archive_too_many_files": "l'archive d'audit de cette version contiendrait plus de {maximum} fichiers : demandez le dernier document seulement (documents=latest)",
+    "audit_archive_too_large": "l'archive d'audit de cette version dépasserait 4 Gio : demandez le dernier document seulement (documents=latest)"
   },
   "email": {
     "new_findings_subject": {

@@ -1,5 +1,6 @@
 //! Integration tests of the server crate, in one binary to keep linking cheap.
 
+mod audit_archive;
 mod authentication;
 mod badges;
 mod command_line;

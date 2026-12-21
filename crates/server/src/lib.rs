@@ -44,6 +44,7 @@
 
 pub mod administration;
 pub mod api;
+pub mod audit_archive;
 pub mod authentication;
 pub mod badges;
 pub mod command_line;
