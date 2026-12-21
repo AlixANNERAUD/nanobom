@@ -22,6 +22,7 @@ mod project_tokens;
 mod project_versions;
 mod public_pages;
 mod report;
+mod reporting;
 mod staleness;
 mod tokens;
 mod versions;

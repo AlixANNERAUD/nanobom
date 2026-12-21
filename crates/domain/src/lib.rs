@@ -49,6 +49,9 @@
 //! - A project can publish a **badge** ([`badges`]): the open findings of a version, at a
 //!   public address that only its random key authorizes. It can also publish a **public page**
 //!   ([`public_pages`]) of its findings and their triage, behind a key of its own.
+//! - An organization that makes products can track the **reporting** of actively exploited
+//!   vulnerabilities under the EU Cyber Resilience Act ([`reporting`]): candidates, the time of
+//!   awareness, deadlines and the reports a person sent.
 //! - An organization's **license policy** ([`licenses`]) allows, warns about or forbids the
 //!   licenses of its components; violations are computed when read.
 //!
@@ -106,6 +109,7 @@ pub mod problem;
 pub mod projects;
 pub mod public_pages;
 pub mod report;
+pub mod reporting;
 pub mod staleness;
 pub mod tokens;
 pub mod users;
