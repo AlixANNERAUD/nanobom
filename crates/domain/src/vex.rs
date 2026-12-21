@@ -465,19 +465,23 @@ async fn last_event_times(
     Ok(times)
 }
 
-/// The dates and CVSS vector of vulnerabilities; the OSV record itself is not loaded.
+/// The dates and CVSS score of vulnerabilities; the OSV record itself is not loaded.
 pub(crate) struct RecordFacts {
     pub(crate) published: Option<DateTime<FixedOffset>>,
     pub(crate) modified: DateTime<FixedOffset>,
+    /// The score of `cvss_vector`, of CVSS version `cvss_version`.
+    pub(crate) cvss_score: Option<f64>,
     pub(crate) cvss_version: Option<String>,
     pub(crate) cvss_vector: Option<String>,
 }
 
-/// `id`, `published`, `modified`, `cvss_version` and `cvss_vector` of a vulnerability.
+/// `id`, `published`, `modified`, `cvss_score`, `cvss_version` and `cvss_vector` of a
+/// vulnerability.
 type RecordRow = (
     String,
     Option<DateTime<FixedOffset>>,
     DateTime<FixedOffset>,
+    Option<f64>,
     Option<String>,
     Option<String>,
 );
@@ -497,6 +501,7 @@ pub(crate) async fn vulnerability_records<'a>(
                 vulnerabilities::Column::Id,
                 vulnerabilities::Column::Published,
                 vulnerabilities::Column::Modified,
+                vulnerabilities::Column::CvssScore,
                 vulnerabilities::Column::CvssVersion,
                 vulnerabilities::Column::CvssVector,
             ])
@@ -504,12 +509,13 @@ pub(crate) async fn vulnerability_records<'a>(
             .into_tuple()
             .all(database)
             .await?;
-        for (id, published, modified, cvss_version, cvss_vector) in rows {
+        for (id, published, modified, cvss_score, cvss_version, cvss_vector) in rows {
             records.insert(
                 id,
                 RecordFacts {
                     published,
                     modified,
+                    cvss_score,
                     cvss_version,
                     cvss_vector,
                 },

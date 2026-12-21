@@ -613,8 +613,8 @@ pub(crate) async fn record_upload(
 /// announced again. Fixed findings are not copied: nothing of them applies to the new SBOM (an
 /// ignore ends when its finding is fixed), and a vulnerability that comes back in the new
 /// version is news. The history is not copied either; each copy gets one
-/// [`EventKind::Inherited`] event naming the version it comes from (in its reason), recorded as
-/// made by the upload's token.
+/// [`EventKind::Inherited`] event naming the version it comes from (in its reason), with the
+/// justification of the ignore that it copies, recorded as made by the upload's token.
 pub(crate) async fn inherit(
     database: &impl ConnectionTrait,
     from: &project_versions::Model,
@@ -663,27 +663,35 @@ pub(crate) async fn inherit(
     }
     // Multi-row inserts do not return every identifier on all databases: the new version had no
     // findings, so all of its findings are the copies.
-    let identifiers: Vec<i64> = findings::Entity::find()
+    let inserted: Vec<(i64, String, Option<String>)> = findings::Entity::find()
         .select_only()
-        .column(findings::Column::Id)
+        .columns([
+            findings::Column::Id,
+            findings::Column::Status,
+            findings::Column::IgnoreJustification,
+        ])
         .filter(findings::Column::VersionId.eq(to.id))
         .order_by_asc(findings::Column::Id)
         .into_tuple()
         .all(database)
         .await?;
-    let events: Vec<finding_events::ActiveModel> = identifiers
+    let events: Vec<finding_events::ActiveModel> = inserted
         .into_iter()
-        .map(|finding_id| finding_events::ActiveModel {
-            finding_id: Set(finding_id),
-            created_at: Set(now),
-            kind: Set(EventKind::Inherited.as_str().to_owned()),
-            actor_user_id: Set(None),
-            upload_token_id: Set(Some(upload_token_id)),
-            reason: Set(Some(from.name.clone())),
-            justification: Set(None),
-            run_id: Set(None),
-            ..Default::default()
-        })
+        .map(
+            |(finding_id, status, justification)| finding_events::ActiveModel {
+                finding_id: Set(finding_id),
+                created_at: Set(now),
+                kind: Set(EventKind::Inherited.as_str().to_owned()),
+                actor_user_id: Set(None),
+                upload_token_id: Set(Some(upload_token_id)),
+                reason: Set(Some(from.name.clone())),
+                // A restored finding keeps the justification of its last ignore: it is not one of
+                // the copy.
+                justification: Set(justification.filter(|_| status == Status::Ignored.as_str())),
+                run_id: Set(None),
+                ..Default::default()
+            },
+        )
         .collect();
     for batch in events.chunks(500) {
         finding_events::Entity::insert_many(batch.to_vec())

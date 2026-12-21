@@ -539,6 +539,10 @@ async fn a_new_version_inherits_the_triage_of_the_latest() {
     assert_eq!(detail.events.len(), 1);
     assert_eq!(detail.events[0].kind, EventKind::Inherited);
     assert_eq!(detail.events[0].reason.as_deref(), Some("1.0"));
+    assert_eq!(
+        detail.events[0].justification,
+        Some(Justification::CodeNotReachable)
+    );
     assert_eq!(detail.events[0].token.as_deref(), Some("CI"));
     assert_eq!(detail.finding.version, "2.0");
 
@@ -584,13 +588,14 @@ async fn a_new_version_inherits_the_triage_of_the_latest() {
 
     // Fixed findings are not inherited.
     fixture.upload(Some("3.0"), None, &[EXPRESS]).await;
-    let inherited: Vec<String> = fixture
-        .findings(project, "3.0")
+    let inherited = fixture.findings(project, "3.0").await;
+    assert_eq!(inherited.len(), 1);
+    assert_eq!(inherited[0].purl, LODASH);
+    // Restored in 2.0, it is copied as open: its event has no justification.
+    let detail = findings::detail(&fixture.database, &fixture.owner, inherited[0].id)
         .await
-        .into_iter()
-        .map(|finding| finding.purl)
-        .collect();
-    assert_eq!(inherited, [LODASH]);
+        .unwrap();
+    assert_eq!(detail.events[0].justification, None);
     assert!(outcome.version_created);
 }
 
