@@ -1,11 +1,15 @@
-//! Reporting candidates under the Cyber Resilience Act: detection, isolation between
-//! organizations and roles.
+//! Reporting candidates under the Cyber Resilience Act: detection, states, deadlines,
+//! isolation between organizations and roles.
 
-use chrono::Utc;
+use chrono::{TimeDelta, Utc};
 use nanobom_domain::{
     Error,
     access::{Actor, Reader, Role},
-    memberships, organizations, projects, reporting, testing, tokens,
+    exploitation::ExploitationSource,
+    findings::Status,
+    memberships, organizations, projects,
+    reporting::{self, EventKind, State, Step},
+    testing, tokens,
     users::{self, NewUser},
 };
 use nanobom_entity::{
@@ -372,4 +376,126 @@ async fn turning_reporting_off_stops_detection_and_keeps_candidates() {
     finding(database, fixture.web, "GHSA-2", OPEN, Some("express")).await;
     assert!(reporting::detect(database, None).await.unwrap().is_empty());
     assert_eq!(candidates(database, fixture.web.project).await, [CVE]);
+}
+
+/// Acme with reporting on and one candidate for `CVE` in `web`, found through `GHSA-1`.
+async fn with_candidate() -> (Fixture, i64) {
+    let fixture = fixture().await;
+    let database = &fixture.database;
+    vulnerability(database, "GHSA-1", &[CVE]).await;
+    known_exploited(database, CVE).await;
+    finding(database, fixture.web, "GHSA-1", OPEN, None).await;
+    let created = reporting::set_enabled(database, &fixture.owner, fixture.acme, true)
+        .await
+        .unwrap();
+    (fixture, created[0])
+}
+
+#[tokio::test]
+async fn a_candidate_shows_its_evidence_findings_and_provisional_deadlines() {
+    let (fixture, id) = with_candidate().await;
+    let database = &fixture.database;
+    let detail = reporting::detail(database, &fixture.viewer, id)
+        .await
+        .unwrap();
+    assert!(!detail.can_manage);
+    assert_eq!(detail.organization_slug, "acme");
+    assert_eq!(detail.summary.as_deref(), Some("Summary of GHSA-1"));
+    assert_eq!(detail.evidence.len(), 1);
+    assert_eq!(detail.evidence[0].source, ExploitationSource::Kev);
+    assert!(detail.evidence[0].ransomware);
+    assert_eq!(detail.findings.len(), 1);
+    assert_eq!(detail.findings[0].vulnerability_id, "GHSA-1");
+    assert_eq!(detail.findings[0].status, Status::Open);
+    let candidate = &detail.candidate;
+    assert_eq!(candidate.state, State::Candidate);
+    assert_eq!(candidate.project_slug, "web");
+    let steps: Vec<Step> = candidate.deadlines.iter().map(|d| d.step).collect();
+    assert_eq!(steps, Step::ALL);
+    assert!(
+        candidate
+            .deadlines
+            .iter()
+            .all(|deadline| deadline.provisional)
+    );
+    let detected = candidate.detected_at;
+    assert_eq!(
+        candidate.deadlines[0].due_at,
+        Some(detected + TimeDelta::hours(24))
+    );
+    assert_eq!(
+        candidate.deadlines[1].due_at,
+        Some(detected + TimeDelta::hours(72))
+    );
+    assert_eq!(candidate.deadlines[2].due_at, None);
+    assert_eq!(candidate.next_deadline().unwrap().step, Step::EarlyWarning);
+    assert!(!candidate.deadlines[0].is_overdue(Utc::now()));
+    let later = Utc::now() + TimeDelta::hours(25);
+    assert!(candidate.deadlines[0].is_overdue(later));
+    assert_eq!(detail.events.len(), 1);
+    assert_eq!(detail.events[0].kind, EventKind::Detected);
+
+    // A fixed finding no longer affects the product; the candidate stays.
+    findings::Entity::update_many()
+        .col_expr(findings::Column::Status, "fixed".into())
+        .exec(database)
+        .await
+        .unwrap();
+    let detail = reporting::detail(database, &fixture.member, id)
+        .await
+        .unwrap();
+    assert!(detail.can_manage);
+    assert!(detail.findings.is_empty());
+    assert_eq!(detail.evidence.len(), 1);
+}
+
+#[tokio::test]
+async fn candidates_are_read_within_reach_only() {
+    let (fixture, id) = with_candidate().await;
+    let database = &fixture.database;
+    let stranger = &fixture.stranger;
+    assert!(matches!(
+        reporting::detail(database, stranger, id).await,
+        Err(Error::NotFound)
+    ));
+    assert!(matches!(
+        reporting::list(database, stranger, fixture.acme).await,
+        Err(Error::NotFound)
+    ));
+    assert!(
+        reporting::list(database, stranger, fixture.globex)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    let listed = reporting::list(database, &fixture.viewer, fixture.acme)
+        .await
+        .unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].id, id);
+    let owner = &fixture.owner;
+    projects::create(database, owner, fixture.acme, "docs", "Docs")
+        .await
+        .unwrap();
+    // A project token reads the candidates of its own project only.
+    let scope = tokens::Scope::Read;
+    let token =
+        tokens::create_with_scope(database, owner, fixture.acme, Some("docs"), "docs", scope)
+            .await
+            .unwrap();
+    let token = tokens::authenticate(database, &token.secret)
+        .await
+        .unwrap()
+        .unwrap();
+    let reader = Reader::from(&token);
+    assert!(
+        reporting::list(database, reader, fixture.acme)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(matches!(
+        reporting::detail(database, reader, id).await,
+        Err(Error::NotFound)
+    ));
 }

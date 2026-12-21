@@ -26,11 +26,28 @@
 //! advisory that aliases two exploited CVEs makes two candidates, one report each, and a CVE
 //! that a source lists later adds a candidate without renaming the others. A candidate is never
 //! deleted while its project exists, even when its findings stop affecting the product.
+//!
+//! # States and deadlines
+//!
+//! A candidate is undecided ([`State::Candidate`]) until a member confirms that a report is due
+//! ([`State::Confirmed`]), with the time of awareness, or dismisses it ([`State::Dismissed`]).
+//! The deadlines ([`Deadline`]) count from the time of awareness once confirmed, and from the
+//! detection time before, marked as provisional: the obligation may already run when nanobom
+//! flags the vulnerability. The final report's deadline is unknown until a person records when
+//! a corrective or mitigating measure became available. A dismissed candidate has no deadlines.
+//!
+//! The detection time is when nanobom found the candidate, never the earlier day a list added
+//! the CVE ([`Evidence::since`]): that day says when the exploitation became known, not when
+//! the manufacturer learned of it, and every candidate of the backlog found when reporting is
+//! turned on would be overdue at once. The evidence shows the day, so that a person can set
+//! an earlier time of awareness.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
-use chrono::Utc;
-use nanobom_entity::{findings, organizations, projects, reporting_candidates, reporting_events};
+use chrono::{DateTime, FixedOffset, TimeDelta, Utc};
+use nanobom_entity::{
+    findings, organizations, project_versions, projects, reporting_candidates, reporting_events,
+};
 use sea_orm::{
     ActiveModelTrait,
     ActiveValue::Set,
@@ -43,7 +60,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     access::{Actor, Permission, Reader},
     error::{Error, Result},
-    exploitation::{self, QUERY_CHUNK, vulnerability_facts},
+    exploitation::{self, Evidence, QUERY_CHUNK, vulnerability_facts},
     findings::{Justification, Status},
 };
 
@@ -53,6 +70,10 @@ use crate::{
 pub enum State {
     /// Detected; nobody decided yet whether a report is due.
     Candidate,
+    /// A person decided that a report is due.
+    Confirmed,
+    /// A person decided that no report is due.
+    Dismissed,
 }
 
 impl State {
@@ -60,7 +81,46 @@ impl State {
     pub fn as_str(self) -> &'static str {
         match self {
             State::Candidate => "candidate",
+            State::Confirmed => "confirmed",
+            State::Dismissed => "dismissed",
         }
+    }
+
+    /// Reads a stored state; an unknown value reads as a candidate, which keeps it visible.
+    pub fn parse(value: &str) -> Self {
+        match value {
+            "confirmed" => State::Confirmed,
+            "dismissed" => State::Dismissed,
+            _ => State::Candidate,
+        }
+    }
+}
+
+/// One of the three reports of Article 14(2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Step {
+    EarlyWarning,
+    Notification,
+    FinalReport,
+}
+
+impl Step {
+    /// The three steps, in the order they are due.
+    pub const ALL: [Step; 3] = [Step::EarlyWarning, Step::Notification, Step::FinalReport];
+
+    /// The name stored in `reporting_events.step` and used in forms and the API.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Step::EarlyWarning => "early_warning",
+            Step::Notification => "notification",
+            Step::FinalReport => "final_report",
+        }
+    }
+
+    /// Reads a step name, as [`Step::as_str`] writes it.
+    pub fn parse(value: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|step| step.as_str() == value)
     }
 }
 
@@ -77,6 +137,15 @@ impl EventKind {
         match self {
             EventKind::Detected => "detected",
         }
+    }
+
+    const ALL: [EventKind; 1] = [EventKind::Detected];
+
+    fn parse(value: &str) -> Self {
+        Self::ALL
+            .into_iter()
+            .find(|kind| kind.as_str() == value)
+            .unwrap_or(EventKind::Detected)
     }
 }
 
@@ -104,6 +173,10 @@ fn affects_product(status: Status, justification: Option<Justification>) -> bool
 struct Affecting {
     finding_id: i64,
     project_id: i64,
+    version_id: Option<i64>,
+    purl: String,
+    vulnerability_id: String,
+    status: Status,
     /// The finding's vulnerability identifier and its aliases.
     identifiers: Vec<String>,
 }
@@ -111,7 +184,15 @@ struct Affecting {
 /// The findings of the given projects that affect the product (see [`affects_product`]), in a
 /// version that [`reportable_versions`] returns, whether or not they are exploited.
 async fn affecting(database: &impl ConnectionTrait, project_ids: &[i64]) -> Result<Vec<Affecting>> {
-    type Row = (i64, i64, String, String, Option<String>);
+    type Row = (
+        i64,
+        i64,
+        Option<i64>,
+        String,
+        String,
+        String,
+        Option<String>,
+    );
     let mut rows: Vec<Row> = Vec::new();
     for chunk in project_ids.chunks(QUERY_CHUNK) {
         rows.extend(
@@ -126,6 +207,8 @@ async fn affecting(database: &impl ConnectionTrait, project_ids: &[i64]) -> Resu
                 .columns([
                     findings::Column::Id,
                     findings::Column::ProjectId,
+                    findings::Column::VersionId,
+                    findings::Column::Purl,
                     findings::Column::VulnerabilityId,
                     findings::Column::Status,
                     findings::Column::IgnoreJustification,
@@ -136,7 +219,7 @@ async fn affecting(database: &impl ConnectionTrait, project_ids: &[i64]) -> Resu
                 .await?,
         );
     }
-    rows.retain(|(_, _, _, status, justification)| {
+    rows.retain(|(.., status, justification)| {
         affects_product(
             Status::parse(status),
             Justification::from_column(justification.as_deref()),
@@ -145,24 +228,30 @@ async fn affecting(database: &impl ConnectionTrait, project_ids: &[i64]) -> Resu
     let facts = vulnerability_facts(
         database,
         rows.iter()
-            .map(|(_, _, vulnerability, ..)| vulnerability.as_str()),
+            .map(|(_, _, _, _, vulnerability, ..)| vulnerability.as_str()),
     )
     .await?;
     Ok(rows
         .into_iter()
-        .map(|(finding_id, project_id, vulnerability_id, ..)| {
-            let aliases = facts
-                .get(&vulnerability_id)
-                .map(|facts| facts.aliases.clone())
-                .unwrap_or_default();
-            let mut identifiers = vec![vulnerability_id];
-            identifiers.extend(aliases);
-            Affecting {
-                finding_id,
-                project_id,
-                identifiers,
-            }
-        })
+        .map(
+            |(finding_id, project_id, version_id, purl, vulnerability_id, status, _)| {
+                let aliases = facts
+                    .get(&vulnerability_id)
+                    .map(|facts| facts.aliases.clone())
+                    .unwrap_or_default();
+                let mut identifiers = vec![vulnerability_id.clone()];
+                identifiers.extend(aliases);
+                Affecting {
+                    finding_id,
+                    project_id,
+                    version_id,
+                    purl,
+                    vulnerability_id,
+                    status: Status::parse(&status),
+                    identifiers,
+                }
+            },
+        )
         .collect())
 }
 
@@ -315,4 +404,324 @@ pub async fn set_enabled(
     };
     transaction.commit().await?;
     Ok(created)
+}
+
+/// How long after the clock starts the early warning is due (Article 14(2)(a)).
+pub const EARLY_WARNING_DELAY: TimeDelta = TimeDelta::hours(24);
+/// How long after the clock starts the vulnerability notification is due (Article 14(2)(b)).
+pub const NOTIFICATION_DELAY: TimeDelta = TimeDelta::hours(72);
+/// How long after a corrective or mitigating measure is available the final report is due
+/// (Article 14(2)(c)).
+pub const FINAL_REPORT_DELAY: TimeDelta = TimeDelta::days(14);
+
+/// When one report of a candidate is due.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Deadline {
+    pub step: Step,
+    /// `None` for the final report until a person records when a measure became available.
+    pub due_at: Option<DateTime<FixedOffset>>,
+    /// The deadline counts from the detection time, because nobody confirmed the time of
+    /// awareness yet.
+    pub provisional: bool,
+    /// When a person recorded that the report was sent.
+    pub sent_at: Option<DateTime<FixedOffset>>,
+}
+
+impl Deadline {
+    /// Whether the report is still to send and its deadline has passed.
+    pub fn is_overdue(&self, now: DateTime<Utc>) -> bool {
+        self.sent_at.is_none() && self.due_at.is_some_and(|due_at| due_at <= now)
+    }
+}
+
+/// The deadlines of a candidate, in the order of [`Step::ALL`]. A dismissed candidate has
+/// none. The clock starts at the time of awareness once a person confirms, and at the
+/// detection time before.
+fn deadlines(candidate: &reporting_candidates::Model) -> Vec<Deadline> {
+    let state = State::parse(&candidate.state);
+    if state == State::Dismissed {
+        return Vec::new();
+    }
+    let (start, provisional) = match candidate.aware_at {
+        Some(aware_at) if state == State::Confirmed => (aware_at, false),
+        _ => (candidate.detected_at, true),
+    };
+    Step::ALL
+        .into_iter()
+        .map(|step| {
+            let (due_at, sent_at) = match step {
+                Step::EarlyWarning => (
+                    Some(start + EARLY_WARNING_DELAY),
+                    candidate.early_warning_sent_at,
+                ),
+                Step::Notification => (
+                    Some(start + NOTIFICATION_DELAY),
+                    candidate.notification_sent_at,
+                ),
+                Step::FinalReport => (
+                    candidate
+                        .measure_available_at
+                        .map(|available| available + FINAL_REPORT_DELAY),
+                    candidate.final_report_sent_at,
+                ),
+            };
+            Deadline {
+                step,
+                due_at,
+                provisional,
+                sent_at,
+            }
+        })
+        .collect()
+}
+
+/// A reporting candidate: one project (the product) and one vulnerability.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Candidate {
+    pub id: i64,
+    pub project_id: i64,
+    pub project_slug: String,
+    pub project_name: String,
+    /// The exploited CVE.
+    pub vulnerability_id: String,
+    pub state: State,
+    pub detected_at: DateTime<FixedOffset>,
+    /// When the manufacturer became aware of the vulnerability, set when a person confirms.
+    pub aware_at: Option<DateTime<FixedOffset>>,
+    /// When a corrective or mitigating measure became available.
+    pub measure_available_at: Option<DateTime<FixedOffset>>,
+    pub deadlines: Vec<Deadline>,
+}
+
+impl Candidate {
+    fn new(model: reporting_candidates::Model, project: &projects::Model) -> Self {
+        Self {
+            deadlines: deadlines(&model),
+            id: model.id,
+            project_id: project.id,
+            project_slug: project.slug.clone(),
+            project_name: project.name.clone(),
+            vulnerability_id: model.vulnerability_id,
+            state: State::parse(&model.state),
+            detected_at: model.detected_at,
+            aware_at: model.aware_at,
+            measure_available_at: model.measure_available_at,
+        }
+    }
+
+    /// The earliest deadline whose report is not sent yet, if it is known.
+    pub fn next_deadline(&self) -> Option<&Deadline> {
+        self.deadlines
+            .iter()
+            .filter(|deadline| deadline.sent_at.is_none())
+            .filter(|deadline| deadline.due_at.is_some())
+            .min_by_key(|deadline| deadline.due_at)
+    }
+}
+
+/// The reporting candidates of an organization: undecided first, then confirmed, then
+/// dismissed; within a state, the nearest deadline first. Requires [`Permission::View`]; a
+/// project token sees the candidates of its project only.
+pub async fn list(
+    database: &impl ConnectionTrait,
+    reader: impl Into<Reader>,
+    organization_id: i64,
+) -> Result<Vec<Candidate>> {
+    let reader = reader.into();
+    reader
+        .authorize(database, organization_id, Permission::View)
+        .await?;
+    let projects: HashMap<i64, projects::Model> = projects::Entity::find()
+        .filter(projects::Column::OrganizationId.eq(organization_id))
+        .all(database)
+        .await?
+        .into_iter()
+        .filter(|project| reader.reaches_project(project.id))
+        .map(|project| (project.id, project))
+        .collect();
+    let mut candidates = Vec::new();
+    let project_ids: Vec<i64> = projects.keys().copied().collect();
+    for chunk in project_ids.chunks(QUERY_CHUNK) {
+        for model in reporting_candidates::Entity::find()
+            .filter(reporting_candidates::Column::ProjectId.is_in(chunk.iter().copied()))
+            .all(database)
+            .await?
+        {
+            let project = &projects[&model.project_id];
+            candidates.push(Candidate::new(model, project));
+        }
+    }
+    let rank = |state: State| match state {
+        State::Candidate => 0,
+        State::Confirmed => 1,
+        State::Dismissed => 2,
+    };
+    candidates.sort_by(|left, right| {
+        rank(left.state)
+            .cmp(&rank(right.state))
+            // A known deadline sorts before an unknown one.
+            .then_with(|| {
+                let due = |candidate: &Candidate| {
+                    candidate
+                        .next_deadline()
+                        .and_then(|deadline| deadline.due_at)
+                        .map_or((1, None), |due_at| (0, Some(due_at)))
+                };
+                due(left).cmp(&due(right))
+            })
+            .then_with(|| left.project_slug.cmp(&right.project_slug))
+            .then_with(|| left.vulnerability_id.cmp(&right.vulnerability_id))
+    });
+    Ok(candidates)
+}
+
+/// A finding that makes a candidate: it affects the product now.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CandidateFinding {
+    pub finding_id: i64,
+    pub version: String,
+    pub purl: String,
+    /// The identifier of the finding's own record, which may be an alias of the candidate's.
+    pub vulnerability_id: String,
+    pub status: Status,
+}
+
+/// One entry of a candidate's history.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Event {
+    pub created_at: DateTime<FixedOffset>,
+    pub kind: EventKind,
+    pub step: Option<Step>,
+    /// The time the event sets: awareness, measure or report sent.
+    pub occurred_at: Option<DateTime<FixedOffset>>,
+    /// The member's username; `None` for detection, or when the user was deleted.
+    pub actor: Option<String>,
+    pub reason: Option<String>,
+}
+
+/// A candidate with what a person needs to decide and report.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CandidateDetail {
+    pub candidate: Candidate,
+    pub organization_id: i64,
+    pub organization_slug: String,
+    /// The summary of the vulnerability's record, if one is stored.
+    pub summary: Option<String>,
+    /// The highest CVSS base score among the records, if any has one.
+    pub cvss_score: Option<f64>,
+    /// Why the vulnerability counts as actively exploited; empty when no source lists it
+    /// anymore.
+    pub evidence: Vec<Evidence>,
+    /// The findings of a record with the candidate's CVE that affect the product now, in an
+    /// active version. Empty when every finding was fixed or justified, or its version made
+    /// inactive, since detection; the candidate stays.
+    pub findings: Vec<CandidateFinding>,
+    /// The history, oldest first.
+    pub events: Vec<Event>,
+    /// The reader may change the candidate ([`Permission::ManageReporting`]).
+    pub can_manage: bool,
+}
+
+/// A reporting candidate with its evidence, findings and history. Requires
+/// [`Permission::View`].
+pub async fn detail(
+    database: &impl ConnectionTrait,
+    reader: impl Into<Reader>,
+    candidate_id: i64,
+) -> Result<CandidateDetail> {
+    let reader = reader.into();
+    let model = reporting_candidates::Entity::find_by_id(candidate_id)
+        .one(database)
+        .await?
+        .ok_or(Error::NotFound)?;
+    let project =
+        crate::projects::authorize(database, reader, model.project_id, Permission::View).await?;
+    let role = reader
+        .authorize(database, project.organization_id, Permission::View)
+        .await?;
+    let organization = organizations::Entity::find_by_id(project.organization_id)
+        .one(database)
+        .await?
+        .ok_or(Error::NotFound)?;
+    // The findings of this candidate: those of a record that names its CVE.
+    let affecting: Vec<Affecting> = affecting(database, &[project.id])
+        .await?
+        .into_iter()
+        .filter(|row| {
+            row.identifiers
+                .iter()
+                .any(|identifier| identifier.eq_ignore_ascii_case(&model.vulnerability_id))
+        })
+        .collect();
+    let identifiers = vec![model.vulnerability_id.clone()];
+    let evidence = exploitation::actively_exploited(database, &[(model.id, identifiers)])
+        .await?
+        .remove(&model.id)
+        .unwrap_or_default();
+    let record_ids = std::iter::once(model.vulnerability_id.as_str())
+        .chain(affecting.iter().map(|row| row.vulnerability_id.as_str()));
+    let facts = vulnerability_facts(database, record_ids.clone()).await?;
+    let summary = record_ids
+        .clone()
+        .filter_map(|id| facts.get(id))
+        .find_map(|facts| facts.summary.clone());
+    let cvss_score = record_ids
+        .filter_map(|id| facts.get(id)?.cvss_score)
+        .max_by(f64::total_cmp);
+    let version_ids: BTreeSet<i64> = affecting.iter().filter_map(|row| row.version_id).collect();
+    let versions: HashMap<i64, String> = project_versions::Entity::find()
+        .filter(project_versions::Column::Id.is_in(version_ids))
+        .all(database)
+        .await?
+        .into_iter()
+        .map(|version| (version.id, version.name))
+        .collect();
+    let findings = affecting
+        .into_iter()
+        .map(|row| CandidateFinding {
+            finding_id: row.finding_id,
+            version: row
+                .version_id
+                .and_then(|id| versions.get(&id).cloned())
+                .unwrap_or_default(),
+            purl: row.purl,
+            vulnerability_id: row.vulnerability_id,
+            status: row.status,
+        })
+        .collect();
+    let events = reporting_events::Entity::find()
+        .filter(reporting_events::Column::CandidateId.eq(model.id))
+        .order_by_asc(reporting_events::Column::CreatedAt)
+        .order_by_asc(reporting_events::Column::Id)
+        .all(database)
+        .await?;
+    let names = crate::findings::usernames(
+        database,
+        events.iter().filter_map(|event| event.actor_user_id),
+    )
+    .await?;
+    let events = events
+        .into_iter()
+        .map(|event| Event {
+            created_at: event.created_at,
+            kind: EventKind::parse(&event.kind),
+            step: event.step.as_deref().and_then(Step::parse),
+            occurred_at: event.occurred_at,
+            actor: event
+                .actor_user_id
+                .and_then(|user| names.get(&user).cloned()),
+            reason: event.reason,
+        })
+        .collect();
+    Ok(CandidateDetail {
+        candidate: Candidate::new(model, &project),
+        organization_id: organization.id,
+        organization_slug: organization.slug,
+        summary,
+        cvss_score,
+        evidence,
+        findings,
+        events,
+        can_manage: role.allows(Permission::ManageReporting),
+    })
 }

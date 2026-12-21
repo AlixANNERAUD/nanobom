@@ -40,7 +40,7 @@ use crate::{
 pub enum Role {
     /// Reads everything in the organization.
     Viewer,
-    /// Also ignores and restores findings and triggers runs.
+    /// Also ignores and restores findings, triggers runs and manages reporting candidates.
     Member,
     /// Also manages members, projects, upload tokens, the webhook and the license policy.
     Admin,
@@ -98,6 +98,8 @@ pub enum Permission {
     TriageFindings,
     /// Start a run for the organization or one of its projects.
     TriggerRuns,
+    /// Confirm, dismiss and reopen reporting candidates, and record their times and reports.
+    ManageReporting,
     /// Add, change and remove members other than owners.
     ManageMembers,
     /// Create, rename and delete projects.
@@ -116,10 +118,11 @@ pub enum Permission {
 
 impl Permission {
     /// Every permission, for tables and tests that go through all of them.
-    pub const ALL: [Permission; 10] = [
+    pub const ALL: [Permission; 11] = [
         Permission::View,
         Permission::TriageFindings,
         Permission::TriggerRuns,
+        Permission::ManageReporting,
         Permission::ManageMembers,
         Permission::ManageProjects,
         Permission::ManageUploadTokens,
@@ -133,7 +136,9 @@ impl Permission {
     pub fn minimum_role(self) -> Role {
         match self {
             Permission::View => Role::Viewer,
-            Permission::TriageFindings | Permission::TriggerRuns => Role::Member,
+            Permission::TriageFindings | Permission::TriggerRuns | Permission::ManageReporting => {
+                Role::Member
+            }
             Permission::ManageMembers
             | Permission::ManageProjects
             | Permission::ManageUploadTokens
