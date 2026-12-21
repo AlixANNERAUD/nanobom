@@ -153,7 +153,7 @@ upload to nanobom with a new address and key: see [Dependency-Track clients](htt
   example turns webhooks into phone notifications.
 
 **Fits your stack**
-- One container (about 27 MB compressed, amd64 and arm64) with its database, SQLite in a volume
+- One container (27 to 28 MB compressed, amd64 and arm64) with its database, SQLite in a volume
   or PostgreSQL; no queue, no cache server, no vulnerability mirror to keep in sync.
 - Organizations and roles, local accounts and OpenID Connect single sign-on (Keycloak, Zitadel,
   Authentik, …) with roles mapped from groups.

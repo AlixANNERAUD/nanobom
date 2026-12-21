@@ -13,7 +13,8 @@ the Dependency-Track API that nanobom answers, see
 
 Dependency-Track 4.14.8 is "the final release of Dependency-Track v4", in the words of its
 [change log](https://docs.dependencytrack.org/changelog/). Version 4 has reached end of life, and
-there is no in-place upgrade from version 4 to version 5. Version 5 is the current version: its
+there is no in-place upgrade from version 4 to version 5. Version 5 documents a migration tool,
+`v4-migrator`, that copies the data of a version 4 instance. Version 5 is the current version: its
 latest release is 5.2.3, from 2026-12-09, and the official quickstart compose file pins 5.2.1.
 
 This page measures both. The measurements of 4.14.8 are the most complete. The measurements of
@@ -28,7 +29,7 @@ This page measures both. The measurements of 4.14.8 are the most complete. The m
 | Images, compressed download | 26.9 MB | 284.6 MB | 365.2 MB |
 | Images, unpacked | 72.5 MB | 546.6 MB | 755.5 MB |
 | Time to ready, empty instance | 1.0 to 4.5 s (median 2.6 s, 5 runs) | About 40 s (1 run, not repeated) | 27.3 to 48.5 s (median 37.1 s, 3 runs) |
-| Memory 60 s after ready, empty instance | 5 to 18 MiB (3 to 4 MiB anonymous), 5 runs | Not measured | 798 to 951 MiB (443 MiB anonymous), 3 runs |
+| Memory 60 s after ready, empty instance | 5 to 18 MiB (3 to 4 MiB anonymous), 5 runs | Not measured | 798 to 951 MiB, 3 runs (443 MiB anonymous; the values of each run were not kept) |
 | Memory 300 s after ready, empty instance | Not measured | Not measured | 667 to 717 MiB (486 to 552 MiB anonymous), 3 runs |
 
 The sizes are those of the `linux/arm64` images. On `linux/amd64`, the compressed downloads are
@@ -66,7 +67,8 @@ Each point comes from the documentation of Dependency-Track. nanobom does less o
 
 - **More sources of vulnerability data.** Its documentation lists the National Vulnerability
   Database (NVD), GitHub Advisories, OSV, Snyk, Trivy, Sonatype OSS Index and VulnDB from Risk
-  Based Security. nanobom uses OSV, plus CISA KEV and FIRST EPSS for exploitation data.
+  Based Security. nanobom uses OSV, plus CISA KEV and FIRST EPSS for exploitation data. Dependency-Track 5.1 and
+  later also mirrors KEV catalogs and uses EPSS.
 - **Components without a package URL.** The NVD describes affected products as CPE names, and the
   internal analyzer matches by CPE and by package URL. A component that has a CPE and no package
   URL can have findings. nanobom matches package URLs only, as
@@ -111,7 +113,7 @@ Sources:
 
 | | |
 | --- | --- |
-| Date | 2026-12-20 |
+| Date | 2026-12-20. The unpacked sizes, the `linux/amd64` sizes and the check of the reconstruction are from 2026-12-21. |
 | Machine | 8 `aarch64` cores, 9.7 GiB of memory, Debian 13, Linux 6.12 |
 | Docker | Engine 29.10.1, with the containerd image store |
 | Images | `ghcr.io/alixanneraud/nanobom:0.1.4`, `dependencytrack/apiserver:4.14.8`, `dependencytrack/frontend:4.14.8`, `dependencytrack/bundled:4.14.8`, `ghcr.io/dependencytrack/apiserver:5.2.1`, `ghcr.io/dependencytrack/frontend:5.2.1`, `postgres:17-alpine`, `postgres:18-alpine` |
@@ -121,7 +123,9 @@ Sources:
 
 The compose file of Dependency-Track 4.14.8 is a reconstruction. The file that produced the
 numbers above was not kept. The reconstruction follows the documentation of version 4, limits the
-API server to 2 GB of memory (the documented minimum) and uses PostgreSQL 17. The limit of the
+API server to 2 GB of memory (the documented minimum) and uses PostgreSQL 17. The compose file
+in the version 4 documentation sets a limit of 12288 MiB and a reservation of 8192 MiB, so the
+reconstruction is smaller than that file. The limit of the
 original file is not known, and the Java virtual machine sizes its heap from the limit. One check
 of the reconstruction, on 2026-12-21 and on the same machine, gave different numbers: ready after
 50.9 s, 1411 MiB of memory 60 s after ready (517 MiB anonymous) and 1063 MiB 300 s after ready
@@ -129,7 +133,7 @@ of the reconstruction, on 2026-12-21 and on the same machine, gave different num
 the table as measured with an unknown limit.
 
 The compose file of Dependency-Track 5.2.1 is the one that `https://dependencytrack.org/docker-compose.yml`
-served on 2026-12-20. That address now points to version 5.2.1 as well, and it can change. Use the
+served on 2026-12-20. On 2026-12-21, that address still pointed to version 5.2.1, and it can change. Use the
 file of the version that you want to measure. The file for 5.2.1 is
 [`docker-compose.quickstart.yml`](https://raw.githubusercontent.com/DependencyTrack/docs/main/docs/tutorials/docker-compose.quickstart.yml)
 of the documentation repository.
@@ -201,7 +205,7 @@ they are taken, and poll the API server:
 ```sh
 curl -LO https://raw.githubusercontent.com/DependencyTrack/docs/main/docs/tutorials/docker-compose.quickstart.yml
 docker compose -f docker-compose.quickstart.yml up -d
-until curl -fs http://localhost:8080/api/version >/dev/null; do sleep 1; done
+until curl -fs http://localhost:8080/api/version >/dev/null; do sleep 4; done
 ```
 
 Compressed size of an image:
