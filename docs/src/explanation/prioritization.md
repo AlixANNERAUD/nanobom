@@ -30,19 +30,20 @@ deadline for anyone.
 CISA's catalog and the list kept with the EU CSIRTs. A CVE that the list names is **known
 exploited**, whichever of the two lists names it, as on the EUVD site. The list also gives the
 date it added the CVE and the EUVD identifier. European reports under the Cyber Resilience Act
-refer to the EUVD. Most CVEs of the list are in KEV too; the others are listed by the EU CSIRTs
-only. The EUVD still says "exploited" when CISA's catalog cannot be downloaded.
+refer to the EUVD. Most CVEs of the list are in KEV too (at the time of writing, about 30 of the
+roughly 1900 CVEs of the list are not); the others are listed by the EU CSIRTs only. The EUVD still says "exploited" when CISA's catalog cannot be downloaded.
 
 **EPSS.** FIRST's [Exploit Prediction Scoring System](https://www.first.org/epss/) estimates the
 probability that a CVE is exploited in the next 30 days, from 0 to 1, and its percentile among
 all scored CVEs. An EPSS of 0.0149 with a percentile of 0.78 means "1.5% chance, higher than 78%
 of CVEs". It is a ranking aid, not a verdict.
 
-All are public data: CISA distributes the KEV catalog under the
-[Creative Commons 0 1.0](https://github.com/cisagov/kev-data) license, ENISA publishes the EUVD
-without authentication, and FIRST publishes EPSS freely, asking products that use it for credit
-(the interface says "EPSS scores by FIRST.org" on its **About** page, along with when each was
-last read).
+CISA distributes the KEV catalog under the
+[Creative Commons 0 1.0](https://github.com/cisagov/kev-data) license, and FIRST publishes EPSS
+freely, asking products that use it for credit (the interface says "EPSS scores by FIRST.org" on
+its **About** page, along with when each was last read). nanobom reads the EUVD list from the
+address in `NANOBOM_EUVD_URL`, by default the EUVD service of ENISA, and does not republish it;
+check ENISA's terms for any other use.
 
 Only CVE identifiers are looked up: those among the finding's identifier and its aliases. A
 finding known only by a GHSA or RustSec identifier, with no CVE alias, has none of the signals.
@@ -108,8 +109,8 @@ The refresh comes before waiting uploads are answered so that `fail_on=exploited
 first reported by that very run.
 
 A vulnerability added to the KEV catalog or to the EUVD list after it was first reported is
-noticed at the next refresh of a run covering it, at the latest the nightly run, and is notified once with the
-`exploited` reason (see [`findings.new`](../reference/webhooks.md#findingsnew)).
+noticed at the next refresh of a run covering it, at the latest the nightly run, and is
+notified once with the `exploited` reason (see [`findings.new`](../reference/webhooks.md#findingsnew)).
 
 ## Limits
 

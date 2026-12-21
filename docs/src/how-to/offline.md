@@ -28,6 +28,9 @@ serve the catalog's JSON as is. The EUVD mirror must serve the JSON of ENISA's `
 as is. The EPSS mirror must answer `GET <url>?cve=CVE-…,CVE-…` like FIRST's API.
 
 To keep CISA KEV and FIRST EPSS and stop only the EUVD requests, set `NANOBOM_EUVD_DATA=false`.
+The next refresh empties the EUVD data stored for the CVEs of its scope (those of open and
+ignored findings): a finding that only the EUVD lists stops being known exploited, and the EUVD
+tag and identifier disappear.
 
 ## Turn exploitation data off
 

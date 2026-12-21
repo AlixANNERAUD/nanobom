@@ -298,7 +298,7 @@ impl<S: VulnerabilitySource + 'static> Worker<S> {
             Ok(Ok(summary)) => {
                 tracing::info!(
                     cves = summary.cves,
-                    known_exploited = summary.known_exploited,
+                    kev_listed = summary.known_exploited,
                     euvd_exploited = summary.euvd_exploited,
                     "exploitation data refreshed"
                 );
