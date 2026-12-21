@@ -85,8 +85,8 @@ emails still waiting for a retry.
 
 | Variable | Flag | Default | |
 | --- | --- | --- | --- |
-| `NANOBOM_CSAF_PUBLISHER_NAME` | `--csaf-publisher-name` | The host of `NANOBOM_PUBLIC_URL` | The publisher's name in [CSAF documents](csaf.md), such as the name of your company. |
-| `NANOBOM_CSAF_PUBLISHER_NAMESPACE` | `--csaf-publisher-namespace` | `NANOBOM_PUBLIC_URL` without its path | The publisher's namespace: a URL that identifies the publisher, such as the company's website. CSAF tools tell publishers apart by it: keep it once documents are published. |
+| `NANOBOM_CSAF_PUBLISHER_NAME` | `--csaf-publisher-name` | The host of `NANOBOM_PUBLIC_URL` | The publisher's name in [CSAF documents](csaf.md), such as the name of your company. A blank name stops the server at startup. |
+| `NANOBOM_CSAF_PUBLISHER_NAMESPACE` | `--csaf-publisher-namespace` | `NANOBOM_PUBLIC_URL` without its path | The publisher's namespace: an http or https URL that identifies the publisher, such as the company's website. Another URL stops the server at startup. Documents give it without a trailing slash. CSAF tools tell publishers apart by it: keep it once documents are published. |
 
 ## Accounts and sessions
 

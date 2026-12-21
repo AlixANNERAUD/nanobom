@@ -44,8 +44,10 @@ these choices in exports:
 CSAF 2.0 (Common Security Advisory Framework, an OASIS standard) is the format of security
 advisories that BSI, CERTs and many European vendors publish and read. Its VEX profile says the
 same as a CycloneDX VEX document, in an advisory: per vulnerability, which products are known
-affected, known not affected, fixed or under investigation. For the CRA, it answers the duty to publish information about fixed vulnerabilities in a
-form that machines read.
+affected, known not affected, fixed or under investigation. For the CRA, it supports the duty
+to publish information about fixed vulnerabilities in a form that machines read. It is not the
+whole answer: nanobom's documents have no CVSS 4.0 scores (CSAF 2.0 has no field for them) and
+no remediations, which the manufacturer gives in its own advisories.
 
 nanobom writes CSAF from the same triage, with the same choices:
 

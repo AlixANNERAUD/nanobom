@@ -28,7 +28,7 @@ The public document has the headers and the `404` of the other public page docum
 
 | Part | Content |
 | --- | --- |
-| `document.category` | `csaf_vex`; `csaf_base` for a version without findings, since the VEX profile requires vulnerabilities |
+| `document.category` | `csaf_vex`; `csaf_base` for a version without findings, since the VEX profile requires vulnerabilities. The tracking `id` stays the same when the category changes |
 | `document.csaf_version` | `2.0` |
 | `document.lang` | `en` |
 | `document.title` | `Vulnerability status of {project name} {version name}` |
@@ -37,7 +37,7 @@ The public document has the headers and the `404` of the other public page docum
 | `document.notes` | A summary, the meaning of the statuses, and the last day of support when the version has an [end of support](versions.md#support-period) |
 | `document.tracking` | See [Tracking](#tracking) |
 | `product_tree.full_product_names` | The version, product `version`, named `{project name} {version name}`; then each component that has a finding, product `{package URL}`, named `{name} {version}`, with `product_identification_helper.purl` when the package URL parses |
-| `product_tree.relationships` | For each component, a `default_component_of` relationship to the version, product `version:{package URL}` |
+| `product_tree.relationships` | For each component, a `default_component_of` relationship to the version, product `version:{package URL}`, with the `product_identification_helper` of the component |
 | `vulnerabilities` | One item per CVE, or per identifier without a CVE, sorted by it |
 
 Each item of `vulnerabilities`:
@@ -52,7 +52,7 @@ Each item of `vulnerabilities`:
 | `product_status` | The relationship products, per the [mapping](#mapping-of-findings) |
 | `flags` | The flag of each not affected product |
 | `threats` | An `impact` statement for each not affected product; in members' documents, also the reason of each ignore |
-| `scores` | The CVSS 2.0, 3.0 or 3.1 vector and base score of each OSV record, for the products of its findings. CSAF 2.0 has no field for CVSS 4.0: such scores are left out |
+| `scores` | The CVSS 2.0, 3.0 or 3.1 vector and base score of each OSV record, for the products of its findings. A product has at most one score per CVSS version: when two records of the item score it, the highest base score wins. CSAF 2.0 has no field for CVSS 4.0: such scores are left out. nanobom keeps one score per OSV record, the 4.0 one when the record has both 3.1 and 4.0, so such a record gives no score |
 
 ### Mapping of findings
 
@@ -80,14 +80,20 @@ before fixed, fixed before not affected.
 | --- | --- |
 | `id` | `NANOBOM-{project id}-{version id}`, the database identifiers. It does not change for the life of the version |
 | `status` | `interim` for an active version, `final` for an inactive one |
-| `revision_history` | One revision per UTC day on which the version was created, a finding was first seen or a finding changed (opened, fixed, reopened, ignored, restored, ignore expired, inherited), numbered from `1`. Its date is the latest change of that day; its summary counts the findings opened, fixed and ignored |
+| `revision_history` | One revision per UTC day on which the version was created, a finding was first seen or a finding changed (opened, fixed, reopened, ignored, restored, ignore expired, inherited), numbered from `1`. Its date is the latest change of that day, and never before the creation of the version (an inherited finding keeps its older first sight). Its summary counts the findings opened (also reopened, restored or with an expired ignore), inherited, fixed and ignored; public documents count neither an ignore without a justification nor its end |
 | `version` | The number of the last revision |
 | `initial_release_date`, `current_release_date` | The dates of the first and last revisions |
 | `generator.engine` | `nanobom`; members' documents also give its version |
 
-Nothing else changes a document: the same findings give the same bytes. A change to an OSV
-record (summary, score) or to the end of support of the version shows in the document but makes
-no revision.
+The document has no generation time: the same state gives the same bytes. These changes show in
+the document but make no revision, so a stored hash can stop matching while `version` stays the
+same:
+
+- a change to an OSV record (summary, score);
+- a new name of the project or the version, a new end of support, or a version made inactive or
+  active;
+- a change to the publisher options;
+- in members' documents, an upgrade of nanobom.
 
 ## Configuration
 

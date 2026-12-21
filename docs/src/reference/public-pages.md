@@ -95,8 +95,8 @@ and fixed findings included, with two differences:
 
 ## The CSAF document
 
-`/public/{key}/csaf.json` is the [CSAF document](csaf.md) of the same version, as the CSAF
-provider serves it: labeled TLP:WHITE, without the reasons of ignores and without the nanobom
+`/public/{key}/csaf.json` is the [CSAF document](csaf.md) of the same version, for the
+public: labeled TLP:WHITE, without the reasons of ignores and without the nanobom
 release. It names neither the organization nor the project's slug. The page does not link it.
 
 ## Load
