@@ -67,8 +67,8 @@ Each point comes from the documentation of Dependency-Track. nanobom does less o
 
 - **More sources of vulnerability data.** Its documentation lists the National Vulnerability
   Database (NVD), GitHub Advisories, OSV, Snyk, Trivy, Sonatype OSS Index and VulnDB from Risk
-  Based Security. nanobom uses OSV, plus CISA KEV and FIRST EPSS for exploitation data. Dependency-Track 5.1 and
-  later also mirrors KEV catalogs and uses EPSS.
+  Based Security. nanobom uses OSV, plus CISA KEV and FIRST EPSS for exploitation data. Dependency-Track also uses EPSS,
+  version 4.14.8 included. Version 5.1 and later also mirrors KEV catalogs.
 - **Components without a package URL.** The NVD describes affected products as CPE names, and the
   internal analyzer matches by CPE and by package URL. A component that has a CPE and no package
   URL can have findings. nanobom matches package URLs only, as
