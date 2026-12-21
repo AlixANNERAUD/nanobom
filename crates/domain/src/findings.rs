@@ -209,7 +209,7 @@ impl EventKind {
         }
     }
 
-    fn parse(value: &str) -> Self {
+    pub(crate) fn parse(value: &str) -> Self {
         match value {
             "fixed" => EventKind::Fixed,
             "reopened" => EventKind::Reopened,

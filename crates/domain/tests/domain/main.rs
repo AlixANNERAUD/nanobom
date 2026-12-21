@@ -1,5 +1,6 @@
 //! Integration tests of the domain crate, in one binary to keep linking cheap.
 mod access;
+mod audit_archive;
 mod badges;
 mod chat;
 mod components;

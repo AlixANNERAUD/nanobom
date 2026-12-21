@@ -1,4 +1,4 @@
-//! A writer of ZIP archives, for the audit archive of a project version.
+//! A writer of ZIP archives, for the audit archive ([`crate::audit_archive`]).
 //!
 //! It writes what the archive needs and nothing more: deflate-compressed entries, UTF-8 names,
 //! no encryption, no ZIP64 and no data descriptors. Every size and checksum is known before an
