@@ -307,7 +307,7 @@ pub async fn detect(
         .flat_map(|(project_id, evidence)| {
             evidence
                 .iter()
-                .map(move |evidence| (project_id, evidence.identifier.clone()))
+                .map(move |evidence| (project_id, evidence.cve.clone()))
         })
         .collect();
     let now = Utc::now().fixed_offset();

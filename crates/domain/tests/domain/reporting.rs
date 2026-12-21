@@ -295,6 +295,39 @@ async fn each_exploited_cve_of_an_advisory_is_a_candidate_of_its_own() {
 }
 
 #[tokio::test]
+async fn a_cve_that_the_euvd_lists_first_keeps_its_candidate_when_kev_lists_it() {
+    let fixture = fixture().await;
+    let database = &fixture.database;
+    vulnerability(database, "GHSA-1", &[CVE]).await;
+    exploitation::ActiveModel {
+        cve_id: Set(CVE.to_owned()),
+        euvd_exploited: Set(true),
+        euvd_id: Set(Some("EUVD-2026-0001".to_owned())),
+        ..Default::default()
+    }
+    .insert(database)
+    .await
+    .unwrap();
+    finding(database, fixture.web, "GHSA-1", OPEN, None).await;
+    let created = reporting::set_enabled(database, &fixture.owner, fixture.acme, true)
+        .await
+        .unwrap();
+    assert_eq!(created.len(), 1);
+    assert_eq!(candidates(database, fixture.web.project).await, [CVE]);
+
+    let mut row: exploitation::ActiveModel = exploitation::Entity::find_by_id(CVE)
+        .one(database)
+        .await
+        .unwrap()
+        .unwrap()
+        .into();
+    row.known_exploited = Set(true);
+    row.update(database).await.unwrap();
+    assert!(reporting::detect(database, None).await.unwrap().is_empty());
+    assert_eq!(candidates(database, fixture.web.project).await, [CVE]);
+}
+
+#[tokio::test]
 async fn a_candidate_stays_when_its_version_stops_being_active() {
     let fixture = fixture().await;
     let database = &fixture.database;
