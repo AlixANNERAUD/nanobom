@@ -17,6 +17,8 @@ pub mod project_public_pages;
 pub mod project_tokens;
 pub mod project_versions;
 pub mod projects;
+pub mod reporting_candidates;
+pub mod reporting_events;
 pub mod runs;
 pub mod sbom_documents;
 pub mod sbom_uploads;
