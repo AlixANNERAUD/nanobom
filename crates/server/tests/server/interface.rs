@@ -3295,9 +3295,39 @@ async fn the_public_page_is_managed_from_the_project_page_and_the_badge_links_to
     assert!(!html.contains(&key), "{html}");
     assert!(html.contains(&format!("{image}(http://localhost:8080/public/{replaced})")));
 
-    // Turned off: the badge links to the project page again.
+    // Listing in the CSAF provider is a second decision, which viewers cannot take.
+    assert!(
+        html.contains("action=\"/api/list_in_csaf_provider\""),
+        "{html}"
+    );
+    assert!(html.contains("List in the CSAF provider"), "{html}");
+    let response = bob.submit(page, "list_in_csaf_provider", form).await;
+    assert!(location(&response).contains("error="));
+    let response = alice.submit(page, "list_in_csaf_provider", form).await;
+    assert!(
+        location(&response).contains("notice=The%20project%20is%20listed"),
+        "{}",
+        location(&response)
+    );
+    let listed = || public_pages::csaf_listed(&server.database, &owner, project.id);
+    assert!(listed().await.unwrap());
+    assert!(
+        alice
+            .page(page)
+            .await
+            .contains("Remove from the CSAF provider")
+    );
+    let response = alice
+        .submit(page, "list_in_csaf_provider", &format!("{form}&remove=1"))
+        .await;
+    assert!(location(&response).contains("notice=The%20project%20is%20no%20longer%20listed"));
+    assert!(!listed().await.unwrap());
+    alice.submit(page, "list_in_csaf_provider", form).await;
+
+    // Turned off: the badge links to the project page again, and the listing ends.
     let response = alice.submit(page, "disable_public_page", form).await;
     assert!(location(&response).contains("notice=Public%20page%20turned%20off"));
+    assert!(!listed().await.unwrap());
     let html = alice.page(page).await;
     assert!(!html.contains(&replaced));
     assert!(html.contains(&format!(

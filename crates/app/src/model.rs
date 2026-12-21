@@ -649,6 +649,8 @@ pub struct ProjectBadge {
 pub struct ProjectPublicPage {
     /// The page's address, under the public URL.
     pub url: String,
+    /// The project is listed in the CSAF provider of the instance.
+    pub csaf_listed: bool,
 }
 
 /// A reference of an advisory. Its address is written by the advisory's author: see

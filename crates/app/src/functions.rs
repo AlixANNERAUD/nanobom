@@ -289,12 +289,18 @@ pub async fn load_project(
     let organization = crate::server::organization(found);
     let public_page = if organization.role.can_manage() {
         let public_url = context()?.settings.public_url;
-        nanobom_domain::public_pages::key(database, &actor, model.id)
+        match nanobom_domain::public_pages::key(database, &actor, model.id)
             .await
             .map_err(failure)?
-            .map(|key| ProjectPublicPage {
+        {
+            Some(key) => Some(ProjectPublicPage {
                 url: public_page_url(&public_url, &key),
-            })
+                csaf_listed: nanobom_domain::public_pages::csaf_listed(database, &actor, model.id)
+                    .await
+                    .map_err(failure)?,
+            }),
+            None => None,
+        }
     } else {
         None
     };
@@ -1442,6 +1448,31 @@ pub async fn disable_public_page(
         let id = project_id(database, &actor, &organization, &project).await?;
         nanobom_domain::public_pages::disable(database, &actor, id).await?;
         Ok(crate::t!("notices.public_page_disabled").to_owned())
+    }
+    .await;
+    finish(result, &version_page(&organization, &project));
+    Ok(())
+}
+
+/// Lists a project in the CSAF provider of the instance, or removes it when `remove` is set.
+#[server(endpoint = "list_in_csaf_provider")]
+pub async fn list_in_csaf_provider(
+    organization: String,
+    project: String,
+    remove: Option<String>,
+) -> Result<(), ServerFnError> {
+    let actor = actor().await?;
+    let database = &context()?.database;
+    let result = async {
+        let id = project_id(database, &actor, &organization, &project).await?;
+        let listed = remove.is_none();
+        nanobom_domain::public_pages::set_csaf_listed(database, &actor, id, listed).await?;
+        Ok(if listed {
+            crate::t!("notices.csaf_listed")
+        } else {
+            crate::t!("notices.csaf_unlisted")
+        }
+        .to_owned())
     }
     .await;
     finish(result, &version_page(&organization, &project));

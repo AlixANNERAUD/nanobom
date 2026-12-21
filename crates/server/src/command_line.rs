@@ -296,6 +296,15 @@ pub struct ServeOptions {
     )]
     pub csaf_publisher_namespace: Option<reqwest::Url>,
 
+    /// Let CSAF aggregators list the CSAF provider (`list_on_CSAF_aggregators`).
+    #[arg(long, env = "NANOBOM_CSAF_LIST_ON_AGGREGATORS", default_value_t = false, action = ArgAction::Set)]
+    pub csaf_list_on_aggregators: bool,
+
+    /// Let CSAF aggregators mirror the documents of the CSAF provider
+    /// (`mirror_on_CSAF_aggregators`).
+    #[arg(long, env = "NANOBOM_CSAF_MIRROR_ON_AGGREGATORS", default_value_t = false, action = ArgAction::Set)]
+    pub csaf_mirror_on_aggregators: bool,
+
     /// Address of CISA's Known Exploited Vulnerabilities catalog (JSON).
     #[arg(
         long,

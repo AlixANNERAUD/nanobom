@@ -49,6 +49,7 @@ pub mod authentication;
 pub mod badges;
 pub mod command_line;
 pub mod csaf;
+pub mod csaf_provider;
 pub mod deliveries;
 pub mod dependency_track;
 pub mod document_retention;
