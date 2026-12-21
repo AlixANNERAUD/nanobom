@@ -225,11 +225,15 @@ made before nanobom kept documents, or a latest upload without a document.
 | `image_tag` | text, up to 300 characters | The container image tag the SBOM describes, shown in the upload history |
 | `wait` | `true` or `false` | Wait for the project's evaluation and return it |
 | `fail_on` | `critical`, `high`, `medium`, `low`, `exploited` or `license`, or several separated by commas | Fail the upload when one of these thresholds is reached; implies `wait` |
+| `minimum_quality` | a whole number from 0 to 100 | Fail the upload when the [quality score](sbom-quality.md#score) of the SBOM is lower; does not imply `wait` |
+| `quality_profile` | `minimum_elements` (default) or `tr_03183` | The profile `minimum_quality` applies to; refused without `minimum_quality` |
 
 All are optional. Empty `source_commit` and `image_tag` count as absent; control characters are
 refused. `version` is trimmed and case-sensitive (`2.4-RC1` and `2.4-rc1` are two versions); an
 empty `version` is refused. Each `fail_on` value is trimmed and case-insensitive
 (`fail_on=high,license`); `wait` and `latest` accept exactly `true` or `false`.
+`quality_profile` is trimmed and case-insensitive, and accepts hyphens for underscores
+(`tr-03183`).
 `support_ends_on` is trimmed and must be a calendar date: a blank value is refused, so an upload
 cannot clear a date (use **Clear** in the **Support period** card of the project page). Invalid
 parameters are refused with a `422` before the body is read, so nothing is stored.
@@ -416,6 +420,17 @@ successful response and does not depend on `wait`. nanobom never refuses an SBOM
 
 A check is missing when `met` is lower than `total`. For a document check, `total` is 1.
 
+With `minimum_quality`, the upload fails with `409` when the score of the chosen profile is lower
+than the value. The score comes from the parsed SBOM: the check does not wait for the run and
+works with or without `wait`. The SBOM is stored. The upload also fails when the SBOM lists no
+component, or when it has no quality result, so that a gate never passes on missing data. Every
+format that nanobom accepts has a result: the second case is a safeguard. A `minimum_quality` of 0 never fails. Without
+`minimum_quality`, nanobom accepts every SBOM whatever its score.
+
+The answer is `409` even when `fail_on` is set and the evaluation did not complete, because the
+score does not depend on the run and a retry cannot change it. The `error` field then lists both
+reasons.
+
 ### The `evaluation` object
 
 | Field | |
@@ -446,10 +461,11 @@ not of this SBOM.
 | `403` | A project token used for another existing project, or a read token | Use that project's slug, or an organization token; upload with a token of the upload scope |
 | `404` | The organization does not exist or is not the token's; or a project token used for a project that does not exist | Check the organization slug in the URL; create the project first, in the interface or with an organization token |
 | `409` | With `fail_on`: the evaluation succeeded and open findings reach a threshold, or, with `license`, a component has a forbidden license | Fix or triage the findings listed in `evaluation.findings`; replace the components listed in `evaluation.licenses.violations`, or change the policy |
+| `409` | With `minimum_quality`: the score of the SBOM on the profile is lower, or the SBOM lists no component | Fill the missing elements listed in `quality.checks`, fix the generator, or lower the minimum |
 | `413` | The body is larger than `NANOBOM_MAXIMUM_SBOM_SIZE` (16 MiB by default) | Raise the limit, or split the SBOM; this error's body is plain text, not JSON |
 | `422` | Invalid parameter, invalid project slug, or invalid document (not JSON, neither CycloneDX nor SPDX, unsupported version) | Read `error` |
 | `500` | A database error | See the server's logs |
-| `503` | With a `fail_on` threshold other than `license`: the evaluation failed or timed out, so the findings are not up to date | Retry later; see [Troubleshoot](../how-to/troubleshoot.md#upload-answers-503) |
+| `503` | With a `fail_on` threshold other than `license`: the evaluation failed or timed out, so the findings are not up to date, unless the quality gate also fails, which gives `409` | Retry later; see [Troubleshoot](../how-to/troubleshoot.md#upload-answers-503) |
 | `503` | With `wait` or `fail_on`: `NANOBOM_MAX_WAITING_UPLOADS` uploads are already waiting; the response has a `Retry-After` header (in seconds) | Send the upload again after `Retry-After`; nothing was stored |
 
 The `409` and `503` responses still stored the SBOM, except a `503` for too many waiting uploads:
@@ -471,6 +487,8 @@ cut to 200 characters, followed by `…`.
 | `422` | `wait must be true or false` (or `latest must be …`) |
 | `422` | `the version must be 1 to 64 characters: letters, digits, '.', '_', '+', '/' or '-'` |
 | `422` | `fail_on must be critical, high, medium, low, exploited or license, or several of them separated by commas` |
+| `422` | `minimum_quality must be a whole number from 0 to 100` |
+| `422` | `quality_profile must be minimum_elements or tr_03183`, or `quality_profile needs minimum_quality` |
 | `422` | `fail_on=exploited needs exploitation data (NANOBOM_EXPLOITATION_DATA)`: exploitation data is off on this instance, so no finding could ever be known exploited and the gate would always pass |
 | `422` | `the source commit must be at most 300 printable characters` (or `the image tag …`) |
 | `422` | `the project slug must be 1 to 64 characters: letters, digits, '.', '_' or '-', starting with a letter or a digit` |
@@ -483,6 +501,8 @@ cut to 200 characters, followed by `…`.
 | `422` | `unsupported SPDX version "SPDX-3.0.1"; supported versions are SPDX-2.2, SPDX-2.3, in JSON` |
 | `422` | `invalid CycloneDX document: …` |
 | `422` | `invalid SPDX document: …` |
+| `409` | `the minimum_elements quality score is 74, below the minimum 80` (or `the tr_03183 quality score …`) |
+| `409` | `the SBOM lists no component, so the quality gate cannot pass` |
 | `503` | `the evaluation did not complete` |
 | `503` | `too many uploads are waiting for their evaluation (at most 32, NANOBOM_MAX_WAITING_UPLOADS): nothing was stored, retry later` |
 

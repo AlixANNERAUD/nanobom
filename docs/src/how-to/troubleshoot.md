@@ -83,6 +83,11 @@ With `fail_on=license`, `components have forbidden licenses`: the components are
 `evaluation.licenses.violations`. Replace them, or change the policy
 ([Enforce a license policy](license-policy.md#deal-with-a-violation)).
 
+With `minimum_quality`, `the minimum_elements quality score is …, below the minimum …` (or
+`tr_03183`): the SBOM misses elements. Each check of `quality.checks` with `met` lower than
+`total` is missing. `the SBOM lists no component` means that the generator found nothing. See
+[When the quality gate fails](fail-ci.md#when-the-quality-gate-fails).
+
 ### Upload answers 503
 
 `the evaluation did not complete`, with `fail_on`: the run failed (`evaluation.status` is

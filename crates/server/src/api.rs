@@ -39,6 +39,13 @@
 //! the upload's token: after the run and before the gate when the upload waits, so they cover
 //! the findings this run opened and the gate does not count them; at once otherwise.
 //!
+//! `minimum_quality` fails the upload with `409` when the score of the SBOM on one quality
+//! profile (`quality_profile`) is lower ([`nanobom_domain::quality`]), or when the SBOM lists no
+//! component, which no score can judge. The score comes from the parsed SBOM, so it does not
+//! need the run: the check applies with or without `wait`, and the SBOM stays stored, as it does
+//! when `fail_on` fails. The score does not depend on the run either, so the answer is `409` even
+//! when the evaluation did not complete: a retry could not pass.
+//!
 //! For `fail_on=exploited`, the run worker refreshes the exploitation data before answering
 //! waiters, so CVEs first seen in this run count. If that refresh fails or times out, the gate
 //! decides on the data already stored. The threshold is refused when exploitation data is
@@ -59,7 +66,9 @@ use nanobom_domain::{
     findings::{self, Finding},
     inventory::{self, ParsedSbom, UploadOutcome, UploadSource},
     licenses::{self, Action, Violations},
-    notifications, tokens, versions, vex,
+    notifications,
+    quality::{Assessment, Profile},
+    tokens, versions, vex,
 };
 use nanobom_entity::upload_tokens;
 use nanobom_osv::Severity;
@@ -251,6 +260,82 @@ pub struct UploadParameters {
     /// Answer with an error status when one of these thresholds is reached (comma-separated);
     /// implies `wait`.
     fail_on: Option<String>,
+    /// Fail the upload when the score of the quality profile is lower, from 0 to 100.
+    minimum_quality: Option<String>,
+    /// The profile `minimum_quality` applies to; `minimum_elements` when absent.
+    quality_profile: Option<String>,
+}
+
+/// A quality gate: the score an upload needs on one profile.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct QualityGate {
+    profile: Profile,
+    minimum: u8,
+}
+
+impl QualityGate {
+    /// Parses `minimum_quality` and `quality_profile`; `None` without `minimum_quality`. A
+    /// profile alone is refused: it would look like a gate and never fail.
+    fn parse(minimum: Option<&str>, profile: Option<&str>) -> Result<Option<Self>, ApiError> {
+        let Some(minimum) = minimum else {
+            return match profile {
+                None => Ok(None),
+                Some(_) => Err(ApiError::new(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "quality_profile needs minimum_quality",
+                )),
+            };
+        };
+        let minimum = minimum
+            .trim()
+            .parse::<u8>()
+            .ok()
+            .filter(|minimum| *minimum <= 100)
+            .ok_or_else(|| {
+                ApiError::new(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "minimum_quality must be a whole number from 0 to 100",
+                )
+            })?;
+        let profile = match profile {
+            None => Profile::MinimumElements,
+            Some(name) => Profile::from_id(&name.trim().to_ascii_lowercase().replace('-', "_"))
+                .ok_or_else(|| {
+                    ApiError::new(
+                        StatusCode::UNPROCESSABLE_ENTITY,
+                        "quality_profile must be minimum_elements or tr_03183",
+                    )
+                })?,
+        };
+        Ok(Some(Self { profile, minimum }))
+    }
+
+    /// Why the upload fails the gate; `None` when it passes. An SBOM without a result fails: a
+    /// gate that passes on missing data would hide a broken pipeline. So does an SBOM without
+    /// components: the score of a document check alone says nothing about the inventory, and an
+    /// empty SBOM usually comes from a generator that found nothing. A minimum of 0 accepts both.
+    fn failure(self, quality: Option<&Assessment>) -> Option<String> {
+        if self.minimum == 0 {
+            return None;
+        }
+        let Some(quality) = quality else {
+            return Some(
+                "nanobom has no quality result for this SBOM, so the quality gate cannot pass"
+                    .to_owned(),
+            );
+        };
+        if quality.components == 0 {
+            return Some("the SBOM lists no component, so the quality gate cannot pass".to_owned());
+        }
+        let score = quality.score(self.profile);
+        (score < self.minimum).then(|| {
+            format!(
+                "the {} quality score is {score}, below the minimum {}",
+                self.profile.id(),
+                self.minimum
+            )
+        })
+    }
 }
 
 fn parse_wait(value: Option<&str>) -> Result<bool, ApiError> {
@@ -399,7 +484,8 @@ const MAXIMUM_LISTED_VIOLATIONS: usize = 20;
 /// The response to an upload: its outcome, with the evaluation when the upload waited for it.
 #[derive(Debug, Serialize)]
 pub struct UploadResponse {
-    /// Why an upload with `fail_on` fails.
+    /// Why an upload fails: a `fail_on` threshold is reached, the evaluation did not complete, or
+    /// the quality gate (`minimum_quality`) is not met.
     #[serde(skip_serializing_if = "Option::is_none")]
     error: Option<String>,
     #[serde(flatten)]
@@ -593,6 +679,10 @@ async fn upload_sbom(
         .transpose()?;
     let latest = parse_flag("latest", parameters.latest.as_deref())?;
     let support_ends_on = parse_date("support_ends_on", parameters.support_ends_on.as_deref())?;
+    let quality_gate = QualityGate::parse(
+        parameters.minimum_quality.as_deref(),
+        parameters.quality_profile.as_deref(),
+    )?;
     let wait = parse_wait(parameters.wait.as_deref())? || !thresholds.is_empty();
     // Held through the wait, until the handler returns.
     let _waiting_slot = wait.then(|| waiting_slot(&state)).transpose()?;
@@ -624,6 +714,8 @@ async fn upload_sbom(
     };
     let project_id = outcome.project_id;
     let version = outcome.version.clone();
+    // Known as soon as the SBOM is parsed: it does not wait for the run.
+    let quality_failure = quality_gate.and_then(|gate| gate.failure(outcome.quality.as_ref()));
     let mut response = UploadResponse {
         error: None,
         evaluation: None,
@@ -685,10 +777,16 @@ async fn upload_sbom(
                 failures.push(threshold.failure(reached));
             }
         }
-        // Without a finished run the findings are not up to date: that fails first.
-        if !completed && thresholds.iter().any(|threshold| threshold.needs_run()) {
-            status = StatusCode::SERVICE_UNAVAILABLE;
+        let quality_failed = quality_failure.is_some();
+        failures.extend(quality_failure);
+        // Without a finished run the findings are not up to date: that fails first. A quality
+        // failure does not depend on the run, so it keeps the `409`: a retry cannot pass.
+        let incomplete = !completed && thresholds.iter().any(|threshold| threshold.needs_run());
+        if incomplete {
             failures.insert(0, "the evaluation did not complete".to_owned());
+        }
+        if incomplete && !quality_failed {
+            status = StatusCode::SERVICE_UNAVAILABLE;
         } else if !failures.is_empty() {
             status = StatusCode::CONFLICT;
         }
@@ -718,6 +816,10 @@ async fn upload_sbom(
         }
         if state.options.run_after_upload {
             state.runner.request(request);
+        }
+        if let Some(failure) = quality_failure {
+            status = StatusCode::CONFLICT;
+            response.error = Some(failure);
         }
     }
     Ok((status, Json(response)))
@@ -762,6 +864,41 @@ mod tests {
         assert_eq!(
             Threshold::Exploited.failure(3),
             "3 open findings are known exploited"
+        );
+    }
+
+    #[test]
+    fn the_quality_gate_needs_a_result_with_components() {
+        use nanobom_domain::quality::{Check, Tally};
+
+        let gate = |minimum| QualityGate {
+            profile: Profile::MinimumElements,
+            minimum,
+        };
+        // No result: the gate cannot pass, unless the minimum is 0.
+        assert!(gate(1).failure(None).unwrap().contains("no quality result"));
+        assert_eq!(gate(0).failure(None), None);
+
+        // No component: a score of document checks says nothing about the inventory.
+        let empty = Tally::default().finish().assess();
+        assert_eq!(
+            gate(1).failure(Some(&empty)).unwrap(),
+            "the SBOM lists no component, so the quality gate cannot pass"
+        );
+        assert_eq!(gate(0).failure(Some(&empty)), None);
+
+        // With components, the score decides.
+        let mut tally = Tally::default();
+        tally.component([Check::ComponentVersion]);
+        let assessment = tally.finish().assess();
+        let score = assessment.score(Profile::MinimumElements);
+        assert_eq!(gate(score).failure(Some(&assessment)), None);
+        assert_eq!(
+            gate(score + 1).failure(Some(&assessment)).unwrap(),
+            format!(
+                "the minimum_elements quality score is {score}, below the minimum {}",
+                score + 1
+            )
         );
     }
 }

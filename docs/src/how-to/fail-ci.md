@@ -67,6 +67,41 @@ may wait behind the nightly run: runs execute one at a time.
 
 The SBOM is stored in both cases: the inventory is up to date even when the gate fails.
 
+## Fail on the quality of the SBOM
+
+An upload with `minimum_quality` answers `409` when the SBOM scores lower than the value on a
+quality profile, from 0 to 100. The score is the mean of all the checks of the profile, not a
+floor on one element: an SBOM without hashes can still reach 91 (11 checks of 12) on both profiles if everything else
+is present.
+Use the gate to stop a pipeline whose SBOMs get worse, for example after a change of generator.
+It also fails an SBOM that lists no component, whatever the value, unless the value is 0.
+
+```sh
+curl --fail-with-body -X PUT --data-binary @sbom.json \
+  -H "Authorization: Bearer $NANOBOM_TOKEN" -H "Content-Type: application/json" \
+  "https://nanobom.example.com/api/organizations/acme/projects/web/sbom?minimum_quality=60"
+```
+
+Without `quality_profile`, the score of the 2026 Minimum Elements applies. The response lists
+every check in `quality.checks`, so the log tells what is missing. The gate does not wait for the
+evaluation, and it combines with `fail_on`.
+
+Choose a value that your generator can reach. Many generators do not write the elements of
+TR-03183-2, such as the SHA-512 hash or the file properties, so a minimum of 100 on that profile
+fails every upload. Start with the score of your current SBOMs. See
+[SBOM quality checks](../reference/sbom-quality.md).
+
+The GitHub Action and the GitLab CI template have no input for `minimum_quality`. Use the query
+parameter with a direct call, as above.
+
+### When the quality gate fails
+
+The answer is `409` and `error` gives the score and the minimum, for example
+`the minimum_elements quality score is 62, below the minimum 80`. The SBOM stays stored. Read
+`quality.checks` in the response: each check with `met` lower than `total` is missing. Fix the
+generator or its options, or lower the minimum. The answer is the same when the evaluation did
+not complete, because a retry cannot change the score.
+
 ## Turn the gate off
 
-Remove `fail_on` (or `fail-on`) from the upload; the SBOM is still recorded.
+Remove `fail_on` (or `fail-on`) and `minimum_quality` from the upload; the SBOM is still recorded.
