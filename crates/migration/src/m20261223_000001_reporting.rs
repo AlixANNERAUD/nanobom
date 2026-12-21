@@ -48,6 +48,7 @@ enum ReportingCandidates {
     EarlyWarningRemindedAt,
     NotificationRemindedAt,
     FinalReportRemindedAt,
+    AnnouncedAt,
 }
 
 #[derive(DeriveIden)]
@@ -104,6 +105,9 @@ impl MigrationTrait for Migration {
                     ))
                     .col(timestamp_with_time_zone_null(
                         ReportingCandidates::FinalReportRemindedAt,
+                    ))
+                    .col(timestamp_with_time_zone_null(
+                        ReportingCandidates::AnnouncedAt,
                     ))
                     .foreign_key(
                         ForeignKey::create()

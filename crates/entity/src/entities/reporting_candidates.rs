@@ -22,6 +22,7 @@ pub struct Model {
     pub early_warning_reminded_at: Option<DateTimeWithTimeZone>,
     pub notification_reminded_at: Option<DateTimeWithTimeZone>,
     pub final_report_reminded_at: Option<DateTimeWithTimeZone>,
+    pub announced_at: Option<DateTimeWithTimeZone>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
