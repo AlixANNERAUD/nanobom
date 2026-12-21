@@ -177,6 +177,7 @@ async fn fixture() -> Fixture {
         epss_score: Set(Some(0.5)),
         epss_percentile: Set(Some(0.97)),
         kev_checked_at: Set(Some(Utc::now().fixed_offset())),
+        euvd_checked_at: Set(Some(Utc::now().fixed_offset())),
         epss_checked_at: Set(Some(Utc::now().fixed_offset())),
         ..Default::default()
     }
@@ -216,6 +217,7 @@ async fn the_report_describes_a_version() {
     assert_eq!(report.component_count, 3);
     assert!(report.last_evaluation.is_some());
     assert!(report.kev_checked_at.is_some() && report.epss_checked_at.is_some());
+    assert!(report.euvd_checked_at.is_some());
 
     assert_eq!(report.summary.open.total(), 1);
     assert_eq!(report.summary.open.get(Severity::High), 1);

@@ -748,13 +748,14 @@ pub async fn load_about() -> Result<AboutData, ServerFnError> {
     let osv_read_at = nanobom_domain::evaluation::last_success(database, &actor)
         .await
         .map_err(failure)?;
-    let (kev_checked_at, epss_checked_at) = nanobom_domain::exploitation::last_checked(database)
+    let checked = nanobom_domain::exploitation::last_checked(database)
         .await
         .map_err(failure)?;
     Ok(AboutData {
         osv_read_at,
-        kev_checked_at,
-        epss_checked_at,
+        kev_checked_at: checked.kev,
+        euvd_checked_at: checked.euvd,
+        epss_checked_at: checked.epss,
     })
 }
 

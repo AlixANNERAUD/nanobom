@@ -73,6 +73,8 @@ pub struct Report {
     pub last_evaluation: Option<DateTime<FixedOffset>>,
     /// When nanobom last read the CISA KEV catalog, for any CVE.
     pub kev_checked_at: Option<DateTime<FixedOffset>>,
+    /// When nanobom last read the ENISA EUVD list, for any CVE.
+    pub euvd_checked_at: Option<DateTime<FixedOffset>>,
     /// When nanobom last read FIRST EPSS scores, for any CVE.
     pub epss_checked_at: Option<DateTime<FixedOffset>>,
     pub summary: Summary,
@@ -198,6 +200,7 @@ pub async fn build(
         upload: contents.upload,
         component_count: contents.component_count,
         kev_checked_at: contents.kev_checked_at,
+        euvd_checked_at: contents.euvd_checked_at,
         epss_checked_at: contents.epss_checked_at,
         summary: contents.summary,
         open: contents.open,
@@ -214,6 +217,7 @@ pub(crate) struct Contents {
     pub stale: bool,
     pub last_evaluation: Option<DateTime<FixedOffset>>,
     pub kev_checked_at: Option<DateTime<FixedOffset>>,
+    pub euvd_checked_at: Option<DateTime<FixedOffset>>,
     pub epss_checked_at: Option<DateTime<FixedOffset>>,
     pub summary: Summary,
     pub open: Vec<OpenFinding>,
@@ -305,7 +309,7 @@ pub(crate) async fn contents(
         .filter(nanobom_entity::components::Column::VersionId.eq(version.id))
         .count(database)
         .await?;
-    let (kev_checked_at, epss_checked_at) = crate::exploitation::last_checked(database).await?;
+    let checked = crate::exploitation::last_checked(database).await?;
 
     Ok(Contents {
         generated_at: now,
@@ -318,8 +322,9 @@ pub(crate) async fn contents(
             stale_after_days,
         ),
         last_evaluation: last_evaluation(database, project.organization_id, project.id).await?,
-        kev_checked_at,
-        epss_checked_at,
+        kev_checked_at: checked.kev,
+        euvd_checked_at: checked.euvd,
+        epss_checked_at: checked.epss,
         summary,
         open,
         assessed,

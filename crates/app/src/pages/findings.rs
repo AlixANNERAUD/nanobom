@@ -113,23 +113,28 @@ fn component_title(name: &str, version: Option<&str>, ecosystem: &str) -> String
     }
 }
 
-/// The tag of a known exploited finding. The row shows the short `KEV`; the full text, with
-/// CISA's due date when there is one, is what assistive technology reads and what the tooltip
-/// says.
+/// The tag of a known exploited finding. The row shows the short names of the sources that list
+/// it (`KEV`, `EUVD`); the full text, with CISA's due date when there is one, is what assistive
+/// technology reads and what the tooltip says.
 fn known_exploited_tag(finding: &FindingRow) -> Option<impl IntoView + use<>> {
     finding.exploitation.known_exploited.then(|| {
-        let text = match finding.exploitation.kev_due_date {
+        let exploitation = &finding.exploitation;
+        let by = tf!(
+            "project.known_exploited_by",
+            sources = exploitation.source_names()
+        );
+        let text = match exploitation.kev_due_date {
             Some(date) => format!(
-                "{} · {}",
-                t!("project.known_exploited"),
+                "{by} · {}",
                 tf!("project.known_exploited_due", date = date.to_string()),
             ),
-            None => t!("project.known_exploited").to_owned(),
+            None => by,
         };
+        let tag = exploitation.source_tag();
         view! {
             <Badge variant=BadgeVariant::Destructive title=text.clone()>
                 <span class="sr-only">{text.clone()}</span>
-                <span aria-hidden="true">{t!("project.known_exploited_tag")}</span>
+                <span aria-hidden="true">{tag}</span>
             </Badge>
         }
     })
@@ -1545,7 +1550,7 @@ pub fn FindingPage() -> impl IntoView {
                         } else {
                             t!("finding.ransomware_unknown")
                         };
-                        let kev = known_exploited.then(|| {
+                        let kev = exploitation.kev_listed.then(|| {
                             view! {
                                 <dt class="text-muted-foreground">{t!("finding.kev_added")}</dt>
                                 <dd>{exploitation.kev_date_added.map(|date| date.to_string())}</dd>
@@ -1553,6 +1558,25 @@ pub fn FindingPage() -> impl IntoView {
                                 <dd>{exploitation.kev_due_date.map(|date| date.to_string())}</dd>
                                 <dt class="text-muted-foreground">{t!("finding.ransomware")}</dt>
                                 <dd>{ransomware}</dd>
+                            }
+                        });
+                        let euvd = exploitation.euvd_listed.then(|| {
+                            let identifier = exploitation.euvd_id.clone().map(|id| {
+                                match exploitation.euvd_address() {
+                                    Some(address) => view! {
+                                        <a class="text-primary underline underline-offset-4" href=address rel="noreferrer">
+                                            {id}
+                                        </a>
+                                    }
+                                        .into_any(),
+                                    None => id.into_any(),
+                                }
+                            });
+                            view! {
+                                <dt class="text-muted-foreground">{t!("finding.euvd_added")}</dt>
+                                <dd>{exploitation.euvd_date_added.map(|date| date.to_string())}</dd>
+                                <dt class="text-muted-foreground">{t!("finding.euvd_identifier")}</dt>
+                                <dd>{identifier}</dd>
                             }
                         });
                         let epss = exploitation.epss_score.map(|score| {
@@ -1567,7 +1591,7 @@ pub fn FindingPage() -> impl IntoView {
                                 </dd>
                             }
                         });
-                        view! { <dl class="grid gap-2 text-sm">{kev}{epss}</dl> }.into_any()
+                        view! { <dl class="grid gap-2 text-sm">{kev}{euvd}{epss}</dl> }.into_any()
                     } else {
                         view! { <p class="text-muted-foreground text-sm">{t!("finding.exploitation_none")}</p> }
                             .into_any()
@@ -1646,6 +1670,13 @@ pub fn FindingPage() -> impl IntoView {
                                                 rel="noreferrer"
                                             >
                                                 {t!("finding.kev_link")}
+                                            </a>
+                                            <a
+                                                class="text-primary underline underline-offset-4"
+                                                href="https://euvd.enisa.europa.eu"
+                                                rel="noreferrer"
+                                            >
+                                                {t!("finding.euvd_link")}
                                             </a>
                                             <a
                                                 class="text-primary underline underline-offset-4"
@@ -1762,6 +1793,22 @@ pub fn FindingPage() -> impl IntoView {
                                                 .into_iter()
                                                 .map(|alias| view! { <li><Badge variant=BadgeVariant::Outline>{alias}</Badge></li> })
                                                 .collect_view()}
+                                            {finding
+                                                .exploitation
+                                                .euvd_id
+                                                .clone()
+                                                .filter(|_| finding.exploitation.euvd_listed)
+                                                .map(|id| {
+                                                    let badge = view! { <Badge variant=BadgeVariant::Outline>{id}</Badge> };
+                                                    let content = match finding.exploitation.euvd_address() {
+                                                        Some(address) => view! {
+                                                            <a href=address rel="noreferrer">{badge}</a>
+                                                        }
+                                                            .into_any(),
+                                                        None => badge.into_any(),
+                                                    };
+                                                    view! { <li>{content}</li> }
+                                                })}
                                             <li>
                                                 <a
                                                     class="text-primary text-sm underline underline-offset-4"

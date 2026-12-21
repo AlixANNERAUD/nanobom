@@ -221,6 +221,7 @@ fn provenance(report: ReportData) -> impl IntoView + use<> {
                         },
                     )}
                     {fact(t!("report.kev_checked").to_owned(), time_or_never(report.kev_checked_at))}
+                    {fact(t!("report.euvd_checked").to_owned(), time_or_never(report.euvd_checked_at))}
                     {fact(t!("report.epss_checked").to_owned(), time_or_never(report.epss_checked_at))}
                 </dl>
             </CardContent>
@@ -308,7 +309,13 @@ fn dependency(finding: &crate::model::FindingRow) -> String {
 fn open_row(row: ReportFinding) -> impl IntoView {
     let finding = row.finding;
     let exploited = if finding.exploitation.known_exploited {
-        view! { <Badge variant=BadgeVariant::Destructive>{t!("report.yes")}</Badge> }.into_any()
+        view! {
+            <Badge variant=BadgeVariant::Destructive>{t!("report.yes")}</Badge>
+            <span class="text-muted-foreground block pt-1 text-xs">
+                {finding.exploitation.source_names()}
+            </span>
+        }
+        .into_any()
     } else {
         view! { <span class="text-muted-foreground">{t!("report.no")}</span> }.into_any()
     };
@@ -669,6 +676,7 @@ mod tests {
             project_created_at: now,
             last_evaluation: None,
             kev_checked_at: None,
+            euvd_checked_at: None,
             epss_checked_at: None,
             counts: SeverityCounts {
                 high: 1,
@@ -764,6 +772,8 @@ mod tests {
         direct.aliases = Vec::new();
         direct.component_name = "log4j-core".to_owned();
         direct.exploitation.known_exploited = true;
+        direct.exploitation.kev_listed = true;
+        direct.exploitation.euvd_listed = true;
         direct.exploitation.epss_percentile = Some(0.97);
         // A component the project depends on directly is introduced through itself.
         direct.introduced_via = vec![DependencyComponent {
@@ -821,6 +831,9 @@ mod tests {
             "log4j-core",
             "2.17.1",
             "97%",
+            // The sources that list the exploited finding.
+            "CISA KEV, ENISA EUVD",
+            "ENISA EUVD list last read",
             ">Direct<",
             "Transitive, through express",
             // Three open findings counted, two listed.
