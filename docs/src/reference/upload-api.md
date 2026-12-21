@@ -176,7 +176,7 @@ refused. `version` is trimmed and case-sensitive (`2.4-RC1` and `2.4-rc1` are tw
 empty `version` is refused. Each `fail_on` value is trimmed and case-insensitive
 (`fail_on=high,license`); `wait` and `latest` accept exactly `true` or `false`.
 `support_ends_on` is trimmed and must be a calendar date: a blank value is refused, so an upload
-cannot clear a date (clear it in the interface). Invalid
+cannot clear a date (use **Clear** in the **Support period** card of the project page). Invalid
 parameters are refused with a `422` before the body is read, so nothing is stored.
 
 ## Versions

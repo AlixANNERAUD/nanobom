@@ -2062,6 +2062,18 @@
             "format": "date-time",
             "description": "The version's latest SBOM upload; null before the first one."
           },
+          "support_ends_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "The last day the version is supported, in UTC; null when the version declares no end of support."
+          },
+          "supported": {
+            "type": "boolean",
+            "description": "Whether the version is supported today: it is active, and its end of support is not in the past."
+          },
           "open": {
             "$ref": "#/components/schemas/SeverityCounts"
           }
@@ -2072,6 +2084,8 @@
           "active",
           "created_at",
           "last_upload_at",
+          "support_ends_on",
+          "supported",
           "open"
         ]
       },

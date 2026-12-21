@@ -13,7 +13,7 @@ use crate::{
     functions::{
         DeleteProject, DeleteVersion, DisableBadge, DisablePublicPage, EnableBadge,
         EnablePublicPage, IgnoreFinding, RenewProjectToken, RestoreFinding, SetLatestVersion,
-        SetVersionActive, TriggerRun, load_finding, load_project, search_components,
+        SetSupportEnd, SetVersionActive, TriggerRun, load_finding, load_project, search_components,
     },
     model::{
         ComponentMatch, DependencyComponent, DependencyPaths, FindingData, FindingFilter,
@@ -487,6 +487,85 @@ fn version_actions(
         .into_any()
 }
 
+/// What a version says about its support, for the versions table.
+fn support_label(version: &VersionOption) -> AnyView {
+    match version.support_ends_on {
+        None => view! { <span class="text-muted-foreground">"-"</span> }.into_any(),
+        Some(date) if version.support_ended => view! {
+            <Badge variant=BadgeVariant::Muted>
+                {tf!("project.support_ended_short", date = date.to_string())}
+            </Badge>
+        }
+        .into_any(),
+        Some(date) => tf!("project.support_until_short", date = date.to_string()).into_any(),
+    }
+}
+
+/// The end of support of the version shown, for everyone; users who manage projects also get
+/// the form to set or clear it. A plain date field: the interface works without JavaScript.
+#[component]
+fn SupportPeriod(
+    organization: String,
+    project: String,
+    version: VersionOption,
+    manage: bool,
+) -> impl IntoView {
+    let status = match version.support_ends_on {
+        None => t!("project.support_none").to_owned(),
+        Some(date) if version.support_ended => {
+            tf!("project.support_ended", date = date.to_string())
+        }
+        Some(date) => tf!("project.support_until", date = date.to_string()),
+    };
+    let forms = manage.then(|| {
+        let current = version
+            .support_ends_on
+            .map(|date| date.to_string())
+            .unwrap_or_default();
+        let clear = version.support_ends_on.is_some().then(|| {
+            view! {
+                <form method="post" action={action::<SetSupportEnd>()}>
+                    {version_fields(&organization, &project, &version.name)}
+                    <input type="hidden" name="support_ends_on" value="" />
+                    <Button variant=ButtonVariant::Outline>{t!("project.support_clear")}</Button>
+                </form>
+            }
+        });
+        view! {
+            <div class="flex flex-wrap items-end gap-3">
+                <form method="post" action={action::<SetSupportEnd>()} class="flex flex-wrap items-end gap-3">
+                    {version_fields(&organization, &project, &version.name)}
+                    <Field label=t!("project.support_field") input_id="support-ends-on">
+                        <input
+                            id="support-ends-on"
+                            name="support_ends_on"
+                            type="date"
+                            value=current
+                            class=format!("{INPUT} w-fit")
+                        />
+                    </Field>
+                    <Button variant=ButtonVariant::Secondary>{t!("project.support_save")}</Button>
+                </form>
+                {clear}
+            </div>
+        }
+    });
+    view! {
+        <Card>
+            <CardHeader>
+                <CardTitle>{t!("project.support_title")}</CardTitle>
+                <CardDescription>{t!("project.support_description")}</CardDescription>
+            </CardHeader>
+            <CardContent>
+                <div class="grid gap-4">
+                    <p class="text-sm font-medium">{status}</p>
+                    {forms}
+                </div>
+            </CardContent>
+        </Card>
+    }
+}
+
 /// The project's versions with their open findings and, for users who manage projects, what can
 /// be done with them.
 #[component]
@@ -533,6 +612,7 @@ fn Versions(page: ProjectData) -> impl IntoView {
                             .last_upload_at
                             .map_or_else(|| t!("common.never").to_owned(), format_time)}
                     </td>
+                    <td class=TABLE_CELL>{support_label(version)}</td>
                     {severity_cells(version.open)}
                     {actions}
                 </tr>
@@ -552,6 +632,7 @@ fn Versions(page: ProjectData) -> impl IntoView {
                             <th scope="col" class=TABLE_HEAD>{t!("project.version")}</th>
                             <th scope="col" class=TABLE_HEAD>{t!("project.version_state")}</th>
                             <th scope="col" class=TABLE_HEAD>{t!("project.version_last_upload")}</th>
+                            <th scope="col" class=TABLE_HEAD>{t!("project.version_support")}</th>
                             {headers}
                             {manage.then(|| view! { <th scope="col" class=TABLE_HEAD>{t!("common.actions")}</th> })}
                         </tr>
@@ -599,6 +680,14 @@ pub fn ProjectPage() -> impl IntoView {
                     let latest = page.version_upload.clone();
                     let versioned = names_versions(&page.versions);
                     let versions = versioned.then(|| view! { <Versions page=page.clone() /> });
+                    let support = view! {
+                        <SupportPeriod
+                            organization=organization_slug.clone()
+                            project=project_slug.clone()
+                            version=page.version.clone()
+                            manage=organization.role.can_manage()
+                        />
+                    };
                     let inactive = (!page.version.active).then(|| {
                         view! {
                             <Alert variant=AlertVariant::Warning title=t!("project.inactive_title")>
@@ -884,6 +973,7 @@ pub fn ProjectPage() -> impl IntoView {
                                 </CardContent>
                             </Card>
                         })}
+                        {support}
                         {versions}
                         {upload_token}
                         {badge}

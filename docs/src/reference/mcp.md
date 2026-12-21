@@ -59,7 +59,7 @@ clients read from `tools/list`. Answers are JSON objects, as structured content 
 | Tool | Inputs | Answers |
 | --- | --- | --- |
 | `list_projects` | None | The projects the token reaches, by organization and slug: open issues of their active versions by severity (a vulnerability of a package counted once), `known_exploited`, `ignored`, `last_upload_at`, `stale`, `url` |
-| `list_versions` | `project` | The project's [versions](versions.md), newest first: `name` (`""` for the unnamed version), `latest`, `active`, `created_at`, `last_upload_at`, open findings by severity |
+| `list_versions` | `project` | The project's [versions](versions.md), newest first: `name` (`""` for the unnamed version), `latest`, `active`, `created_at`, `last_upload_at`, `support_ends_on` (`null` when none), `supported` ([support period](versions.md#support-period)), open findings by severity |
 | `list_findings` | `project`, `version`, `status`, `minimum_severity`, `known_exploited_only`, `component` | The findings of a version, most urgent first ([prioritization](../explanation/prioritization.md)), with `total`, the number matching the filters |
 | `get_finding` | `id` | One finding in full: identifiers and aliases, severity and CVSS vector, exploitation (KEV, EPSS), fixed versions, [dependency paths](../explanation/dependency-paths.md), triage, the status of each version of the project, and the advisory |
 | `affected_by` | `vulnerability`, `any_status`, `include_inactive` | The findings of a vulnerability across the projects the token reaches, by project and version |

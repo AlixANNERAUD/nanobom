@@ -121,6 +121,20 @@ active again.
 
 These buttons, and the ones below, are for organization admins and owners.
 
+## Record the end of support of a version
+
+Set the last day a version is supported when you know it, so that readers of the project see it.
+
+1. Open the project page and choose the version in the **Version** filter.
+2. In the **Support period** card, type the date in **End of support** and select **Save**.
+   Select **Clear** to remove it.
+
+A pipeline can send the date with the upload instead, for example for every `release/2.4` upload:
+add `support_ends_on=2027-06-30` to the URL. The date is the last supported day, in UTC. An
+upload without the parameter leaves the date as it is, and an upload cannot clear it.
+A version out of support stays active until you make it inactive
+([the two states](../reference/versions.md#support-period)).
+
 ## Change the latest version
 
 Select **Make latest** on the version's row. Pipelines usually keep the flag where it belongs

@@ -278,7 +278,18 @@
     "make_active": "Rendre active",
     "delete_version": "Supprimer",
     "delete_version_confirm": "Supprimer {version} avec ses composants, son historique d'envois et ses vulnérabilités",
-    "delete_version_submit": "Supprimer la version"
+    "delete_version_submit": "Supprimer la version",
+    "version_support": "Support",
+    "support_until_short": "Jusqu’au {date}",
+    "support_ended_short": "Terminé le {date}",
+    "support_title": "Période de support",
+    "support_description": "Le dernier jour où cette version est prise en charge, en UTC. Laissez la date vide lorsque la version n’a pas de fin de support déclarée.",
+    "support_none": "Aucune fin de support déclarée.",
+    "support_until": "Prise en charge jusqu’au {date}.",
+    "support_ended": "Le support s’est terminé le {date}.",
+    "support_field": "Fin de support",
+    "support_save": "Enregistrer",
+    "support_clear": "Effacer"
   },
   "report": {
     "title": "Rapport de vulnérabilités",
@@ -707,6 +718,9 @@
     "version_inactive": "Version rendue inactive.",
     "version_active": "Version rendue active ; une analyse a démarré pour la vérifier.",
     "confirm_version": "Cochez la case pour confirmer la suppression de la version.",
-    "version_deleted": "Version supprimée."
+    "version_deleted": "Version supprimée.",
+    "support_end_saved": "Fin de support enregistrée.",
+    "support_end_cleared": "Fin de support effacée.",
+    "invalid_support_end": "La fin de support doit être une date (AAAA-MM-JJ)."
   }
 }

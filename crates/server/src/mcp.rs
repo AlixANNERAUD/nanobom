@@ -391,6 +391,10 @@ struct VersionBody {
     active: bool,
     created_at: DateTime<FixedOffset>,
     last_upload_at: Option<DateTime<FixedOffset>>,
+    /// The last supported day (UTC), when the version declares one.
+    support_ends_on: Option<NaiveDate>,
+    /// Active, and the end of support is not past.
+    supported: bool,
     open: SeverityCountsBody,
 }
 
@@ -733,6 +737,8 @@ impl Nanobom {
                     active: version.active,
                     created_at: version.created_at,
                     last_upload_at: version.last_upload_at,
+                    support_ends_on: version.support_ends_on,
+                    supported: version.supported,
                     open: version.open.into(),
                 }
             })))

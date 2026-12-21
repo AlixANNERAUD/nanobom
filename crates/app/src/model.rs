@@ -422,6 +422,12 @@ pub struct VersionOption {
     /// Whether runs evaluate the version; inactive ones stay readable.
     pub active: bool,
     pub last_upload_at: Option<DateTime<FixedOffset>>,
+    /// The last supported day, in UTC.
+    pub support_ends_on: Option<NaiveDate>,
+    /// Active, and the end of support is not past.
+    pub supported: bool,
+    /// The end of support is a past day, whether the version is active or not.
+    pub support_ended: bool,
     /// Open findings of the version.
     pub open: SeverityCounts,
 }
