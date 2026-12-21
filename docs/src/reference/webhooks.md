@@ -235,11 +235,13 @@ a new version inherits from the latest one when it is created are not new, and a
 [Inactive versions](versions.md#states) are not evaluated, so they send nothing, known exploited
 findings included; made active again, a version's next run sends what it missed.
 
-The findings of a version that is **not supported** are left out too: its
-[end of support](versions.md#support-period) is a past day. They stay open and visible on the
-project page. A known exploited finding of such a version is recorded as sent without being
-sent, so extending the end of support later does not send it. A finding that a run opens while
-the version is out of support is not sent later either: the next runs send only what they open.
+The findings of a version that is **not supported** are left out too, except known exploited
+ones: its [end of support](versions.md#support-period) is a past day, so nobody maintains it and
+its routine findings only add noise. They stay open and visible on the project page. A known
+exploited finding is announced whatever the support of its version, as a vulnerability that
+attackers use is still a risk for the releases that are on the market. A finding that a run opens
+while the version is out of support is not sent later either: the next runs send only what they
+open.
 
 Rarely, an advisory is announced twice when an upload creates a version during a run. The run
 in progress leaves the new version to the next run ([versions](versions.md#changes)),

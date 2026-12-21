@@ -719,9 +719,9 @@ async fn mark_notified(database: &impl ConnectionTrait, ids: &[i64]) -> Result<(
 /// that enabling one later does not replay old findings.
 ///
 /// Findings of versions that are not supported ([`crate::versions::is_supported`]) are left
-/// out: nobody maintains a version after its end of support, so announcing its findings only
-/// adds noise. Known exploited ones are still marked as notified, so that a later change of the
-/// end of support does not replay them.
+/// out, except known exploited ones: nobody maintains a version after its end of support, so
+/// announcing its routine findings only adds noise, but an actively exploited vulnerability
+/// is announced whatever the support of the version.
 pub async fn new_findings_deliveries(
     database: &impl ConnectionTrait,
     outcome: &RunOutcome,
@@ -813,8 +813,9 @@ pub async fn new_findings_deliveries(
         });
     }
 
-    // After `to_mark`, which is complete: a finding of a version out of support is not
-    // announced, and is not announced later either if the version becomes supported again.
+    // Routine findings of a version out of support are noise: nobody maintains it. A known
+    // exploited one is not: the manufacturer must still handle and report an actively
+    // exploited vulnerability of a version that is on the market, so it is always announced.
     let unsupported = crate::versions::unsupported_among(
         database,
         entries.iter().filter_map(|entry| entry.version_id),
@@ -822,9 +823,10 @@ pub async fn new_findings_deliveries(
     )
     .await?;
     entries.retain(|entry| {
-        entry
-            .version_id
-            .is_none_or(|version_id| !unsupported.contains(&version_id))
+        entry.exploitation.known_exploited
+            || entry
+                .version_id
+                .is_none_or(|version_id| !unsupported.contains(&version_id))
     });
     let versions = version_names(
         database,

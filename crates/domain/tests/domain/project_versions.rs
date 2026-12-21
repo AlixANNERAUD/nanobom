@@ -2017,7 +2017,7 @@ async fn nothing_is_announced_when_only_versions_out_of_support_are_affected() {
 }
 
 #[tokio::test]
-async fn known_exploited_findings_of_unsupported_versions_are_marked_without_announcement() {
+async fn known_exploited_findings_of_unsupported_versions_are_still_announced() {
     let fixture = Fixture::new().await;
     webhook(&fixture).await;
     let project = fixture
@@ -2039,21 +2039,22 @@ async fn known_exploited_findings_of_unsupported_versions_are_marked_without_ann
     .await
     .unwrap();
 
+    // An actively exploited vulnerability is announced for every version on the market, the
+    // one out of support included.
     let run = fixture.run().await;
     let deliveries = run_deliveries(&fixture, &run).await;
     assert_eq!(deliveries.len(), 1);
     let findings = &deliveries[0].payload.findings;
     assert_eq!(findings.len(), 1);
     assert_eq!(findings[0].reason, "exploited");
-    assert_eq!(findings[0].versions, ["2.0"]);
+    assert_eq!(findings[0].versions, ["1.0", "2.0"]);
     let unnotified = findings_entity::Entity::find()
         .filter(findings_entity::Column::ExploitedNotifiedAt.is_null())
         .all(&fixture.database)
         .await
         .unwrap();
     assert_eq!(unnotified, Vec::new(), "every row is marked notified");
-
-    // Support that is extended afterwards does not replay what was left out.
+    // Once: extending the support does not send it again.
     end_support(&fixture, project, "1.0", Some("2999-12-31")).await;
     let run = fixture.run().await;
     assert_eq!(run_deliveries(&fixture, &run).await.len(), 0);

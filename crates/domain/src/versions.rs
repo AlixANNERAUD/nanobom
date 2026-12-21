@@ -274,15 +274,28 @@ async fn make_room(database: &impl ConnectionTrait, project_id: i64) -> Result<(
         .into_iter()
         .take(usize::try_from(excess).unwrap_or(usize::MAX))
     {
-        tracing::info!(
-            project_id,
-            version = %version.name,
-            last_upload_at = ?version.last_upload_at,
-            support_ends_on = ?version.support_ends_on,
-            supported = is_supported(&version, today),
-            maximum = MAXIMUM_ACTIVE,
-            "version made inactive: the project reached its maximum of active versions"
-        );
+        // A warning when the cap ends the support of a version that declares one: nothing else
+        // tells the user. Versions without a declared end of support (build numbers, for
+        // example) are retired as a matter of course, so they stay at `info`.
+        if version.support_ends_on.is_some() && is_supported(&version, today) {
+            tracing::warn!(
+                project_id,
+                version = %version.name,
+                last_upload_at = ?version.last_upload_at,
+                support_ends_on = ?version.support_ends_on,
+                maximum = MAXIMUM_ACTIVE,
+                "version inside its support period made inactive: the project reached its maximum of active versions"
+            );
+        } else {
+            tracing::info!(
+                project_id,
+                version = %version.name,
+                last_upload_at = ?version.last_upload_at,
+                support_ends_on = ?version.support_ends_on,
+                maximum = MAXIMUM_ACTIVE,
+                "version made inactive: the project reached its maximum of active versions"
+            );
+        }
         let mut version: project_versions::ActiveModel = version.into();
         version.active = Set(false);
         version.update(database).await?;
