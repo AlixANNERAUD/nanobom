@@ -1076,7 +1076,7 @@ fn version_link(public_url: &Url, organization: &str, project: &str, version: &s
 /// enabled webhook, email recipients when `email` is on) for the versions due for an advance
 /// notice ([`crate::versions::notice_step`] with `steps`), whatever the destination's minimum
 /// severity and `exploited_only`. The step announced is recorded on each version
-/// ([`crate::versions::claim_notice`]), so that the next call announces only the next step, and
+/// (`versions::claim_notice`), so that the next call announces only the next step, and
 /// a new end of support starts over ([`crate::versions::set_support_end`]). A version changed
 /// since it was read is left to the next call.
 ///
