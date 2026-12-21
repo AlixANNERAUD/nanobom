@@ -296,7 +296,7 @@ became known exploited.
 | `findings[].reason` | `new`, `reopened` or `exploited` |
 | `findings[].reopened` | `true` when `reason` is `reopened` |
 | `findings[].known_exploited` | Listed as exploited by CISA's KEV catalog or by the ENISA EUVD |
-| `findings[].exploited_sources` | The lists that name the finding as exploited: `kev`, `euvd`. Empty in a delivery that was stored before this field existed and is sent again |
+| `findings[].exploited_sources` | The lists that name the finding as exploited: `kev`, `euvd`; more lists can be added later, so ignore values you do not know. Empty in a delivery that was stored before this field existed and is sent again |
 | `findings[].euvd_id` | The EUVD identifier of a CVE that the EUVD lists as exploited, or `null` |
 | `findings[].kev_due_date` | CISA's due date, or `null` |
 | `findings[].epss`, `epss_percentile` | EPSS score and percentile, from 0 to 1, or `null` |

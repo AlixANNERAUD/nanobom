@@ -344,6 +344,10 @@ applies to every place that uses the word, not only to this API:
 - the badge and the metric `nanobom_open_findings_known_exploited`, which count findings that
   either list names.
 
+The new fields `exploited_sources` (`kev`, `euvd`), `euvd_id` and `euvd_date_added` of
+`exploitation` tell which list names a finding. More lists can be added later: ignore values of
+`exploited_sources` that you do not know.
+
 The first run after the upgrade sends one `exploited` notification for each open finding that
 only the EUVD lists. At the time of writing, about 30 of the roughly 1900 CVEs of the EUVD list
 are not in KEV, so few findings are affected.

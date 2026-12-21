@@ -347,7 +347,7 @@ A successful upload returns `201 Created` when it created the project, `200 OK` 
 | `open` | The **open** findings of the version uploaded by severity (`critical`, `high`, `medium`, `low`, `unknown`); ignored findings are not counted |
 | `known_exploited` | How many open findings are known exploited, according to CISA KEV or the ENISA EUVD |
 | `findings` | The open findings, most severe first, known exploited first within a severity, then by EPSS score; at most 100, so a long list drops the least severe. Each has `vulnerability`, `component` (package URL), `severity`, `known_exploited`, `exploited_sources`, `euvd_id`, `introduced_via` and `url` (the finding's page) |
-| `findings[].exploited_sources` | The lists that name a CVE of the finding as exploited: `kev` (CISA), `euvd` (ENISA); empty when `known_exploited` is `false` |
+| `findings[].exploited_sources` | The lists that name a CVE of the finding as exploited: `kev` (CISA), `euvd` (ENISA); more lists can be added later, so ignore values you do not know; empty when `known_exploited` is `false` |
 | `findings[].euvd_id` | The EUVD identifier (`EUVD-YYYY-NNNNN`) of a CVE that the EUVD lists as exploited, or `null` |
 | `findings[].introduced_via` | The names of the project's direct dependencies that lead to the component, sorted; the component's own name when it is one; empty when the SBOM's dependency graph does not say ([Dependency paths](../explanation/dependency-paths.md)) |
 | `licenses` | Only when the organization has an active [license policy](license-policy.md), whatever `fail_on` says: `forbidden` and `warned`, the number of components with each verdict, and `violations`, the first 20 of them, forbidden first, then by name |
