@@ -49,6 +49,7 @@ pub mod badges;
 pub mod command_line;
 pub mod deliveries;
 pub mod dependency_track;
+pub mod documents;
 pub mod healthcheck;
 pub mod http;
 pub mod logging;

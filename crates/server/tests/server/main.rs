@@ -5,6 +5,7 @@ mod badges;
 mod command_line;
 mod common;
 mod dependency_track;
+mod documents;
 mod interface;
 mod mcp;
 mod operations;
