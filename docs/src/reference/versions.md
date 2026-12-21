@@ -23,7 +23,7 @@ An **inactive** version is kept as it was when it was made inactive:
 | Counted in the [metrics](metrics.md) (`nanobom_open_findings`, `nanobom_open_findings_known_exploited`) | ✓ | |
 | Found by component searches | ✓ | With **Include inactive versions** (interface) or `inactive=true` ([read API](read-api.md#projects-components-runs-and-search)) |
 | Listed in a finding's **Also affected** (`affected_components`) | ✓ | |
-| Notified: `findings.new`, known exploited, emails | ✓ | |
+| Notified: `findings.new`, known exploited, emails | ✓, unless [out of support](#support-period) | |
 | Shown on the project page (**Version** filter, **Versions** table) and in `/versions` | ✓ | ✓, marked inactive |
 | Readable: findings, components, license violations, finding pages, VEX export | ✓ | ✓ |
 | Listed in a finding's **Versions of this project** (`versions`) | ✓ | ✓, marked inactive |
@@ -46,6 +46,11 @@ are independent: the version stays active, and runs keep evaluating it, until a 
 inactive, or until [the cap](#the-cap) makes room for a new version.
 
 Any date is accepted, a past date included, to record a version that is already out of support.
+A version that is not supported sends no [`findings.new`](webhooks.md#findingsnew) notification:
+the webhook, chat and email destinations leave its findings out. Everything else about an
+active version out of support stays as it is: runs evaluate it, and its findings are counted
+and shown.
+
 Two ways set the date:
 
 - an [upload](upload-api.md#query-parameters) with the `support_ends_on` parameter changes the date
