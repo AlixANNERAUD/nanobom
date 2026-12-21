@@ -9,6 +9,7 @@ as a message for Slack or Microsoft Teams, and emails them to an organization's 
 | `projects.stale` | the organization's webhook and email recipients | after a successful scheduled run, when projects became stale |
 | `versions.support_ending` | the organization's webhook and email recipients | after a successful scheduled run, when the end of support of versions comes within an advance notice step |
 | `run.failed` | `NANOBOM_FAILURE_WEBHOOK_URL` (instance) | when a run fails |
+| `reports.due` | the organization's webhook and email recipients, when it tracks [CRA reporting](cra-reporting.md) | after a run that created reporting candidates, and when a report's deadline is near |
 
 An organization's webhook is configured in **Settings → Webhook** (URL, format, minimum severity,
 only known exploited vulnerabilities, enabled), its email recipients in **Settings → Email
@@ -21,8 +22,8 @@ A webhook receives every event of its organization, so a receiver must check `ev
 
 ## Formats
 
-The **Format** of an organization's webhook says what its `findings.new`, `projects.stale` and
-`versions.support_ending` events are posted as:
+The **Format** of an organization's webhook says what its `findings.new`, `projects.stale`,
+`versions.support_ending` and `reports.due` events are posted as:
 
 | Format | Posted as | For |
 | --- | --- | --- |
@@ -61,6 +62,11 @@ and the same `context`.
 per version at most 10 (`*<version page\|project slug>*`, the version name in code, `unnamed
 version` for the unnamed one, then `supported until 2027-06-30 (20 days left)`) and the same
 `context`.
+
+`reports.due`: a `header` (`Acme: 2 reporting candidates need attention under the Cyber
+Resilience Act`), one `section` per candidate at most 10 (`*<candidate page\|CVE-2021-23337>* in
+web - early warning due 2026-12-21 08:30 UTC (provisional, counted from detection)`, or `new
+reporting candidate`) and the same `context`.
 
 The tags after the identifier are the severity, `reopened` for a reopened finding, and `known
 exploited` (`newly known exploited` for an open finding that CISA KEV or the ENISA EUVD listed
@@ -127,8 +133,8 @@ history).
 ## Emails
 
 When the instance has an SMTP server (`NANOBOM_SMTP_URL`, see
-[configuration](configuration.md#email)), an organization's `findings.new`, `projects.stale` and
-`versions.support_ending` events are also emailed to its recipients:
+[configuration](configuration.md#email)), an organization's `findings.new`, `projects.stale`,
+`versions.support_ending` and `reports.due` events are also emailed to its recipients:
 
 - **One message per event and organization**, sent to each recipient separately: the SMTP
   envelope of each copy holds one recipient, so an address the SMTP server refuses fails alone
@@ -410,6 +416,55 @@ is first seen 3 days away is announced once. The document is sent once per step.
 end of support of a version, or clearing it, starts its notices over. Inactive versions are not
 announced. Versions of an organization without an enabled webhook or email recipients are not
 recorded, so configuring either announces the versions that are due after the next scheduled run.
+
+## `reports.due`
+
+When an organization tracks [CRA reporting](cra-reporting.md), its webhook and email recipients
+receive the reporting candidates that need attention, whatever the minimum severity and the known
+exploited option, since every candidate is actively exploited:
+
+- after a run, the candidates that detection created (`reason`: `candidate`);
+- every five minutes, the reports whose deadline is less than its
+  [reminder lead](cra-reporting.md#deadlines) away, or passed, and not recorded as sent
+  (`reason`: the report).
+
+```json
+{
+  "event": "reports.due",
+  "organization": {
+    "slug": "acme",
+    "name": "Acme",
+    "url": "https://nanobom.example.org/organizations/acme"
+  },
+  "candidates": [
+    {
+      "project": "web",
+      "vulnerability_id": "CVE-2021-23337",
+      "state": "candidate",
+      "reason": "early_warning",
+      "due_at": "2026-12-21T08:30:00+00:00",
+      "provisional": true,
+      "url": "https://nanobom.example.org/organizations/acme/reporting/42"
+    }
+  ]
+}
+```
+
+| Field | |
+| --- | --- |
+| `organization` | Slug, display name and page of the organization |
+| `candidates[].project` | Project slug |
+| `candidates[].vulnerability_id` | The CVE that names the candidate |
+| `candidates[].state` | `candidate` or `confirmed` |
+| `candidates[].reason` | `candidate` for a new candidate, or the report whose deadline is near or passed: `early_warning`, `notification` or `final_report` |
+| `candidates[].due_at` | The deadline of that report; `null` for a new candidate |
+| `candidates[].provisional` | The deadline counts from the detection time, because nobody confirmed the time of awareness yet |
+| `candidates[].url` | The candidate's page |
+
+Each report of a candidate is reminded once. The reminders are marked as sent also when the
+organization has no webhook or email recipients, so configuring one later does not replay them.
+The email subject is `nanobom: 2 CRA reports need attention in Acme` (`nanobom : 2 signalements
+CRA demandent votre attention dans Acme` in French).
 
 ## `run.failed`
 
