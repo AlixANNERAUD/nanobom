@@ -61,6 +61,7 @@ use crate::{
     documents::StoredDocument,
     error::{Error, Result},
     problem::{Field, Problem},
+    quality::{Assessment, Report},
 };
 
 mod header;
@@ -145,6 +146,10 @@ pub struct ParsedSbom {
     /// The document as received, ready to be stored with the upload ([`crate::documents`]).
     /// [`parse`] always sets it.
     pub document: Option<StoredDocument>,
+    /// How well the document fills the data elements that public guidance expects of an SBOM
+    /// ([`crate::quality`]), counted while parsing and stored with the upload. `None` for a
+    /// format that is not checked yet.
+    pub quality: Option<Report>,
 }
 
 /// An edge of an SBOM's dependency graph, between package URLs in canonical form.
@@ -321,11 +326,13 @@ fn parse_cyclonedx(document: &[u8], specification_version: String) -> Result<Par
         Some(dependencies) => dependency_edges(&dependencies.0, project, &references),
         None => (Vec::new(), false),
     };
+    let quality = None;
     let mut parsed = collector.finish(
         specification_version,
         bom.serial_number.as_ref().map(ToString::to_string),
         dependencies,
         dependencies_partial,
+        quality,
     );
     parsed.vex = crate::vex::statements(&bom);
     Ok(parsed)
@@ -595,6 +602,7 @@ impl Collector {
         serial_number: Option<String>,
         dependencies: Vec<DependencyEdge>,
         dependencies_partial: bool,
+        quality: Option<Report>,
     ) -> ParsedSbom {
         ParsedSbom {
             specification_version,
@@ -606,6 +614,7 @@ impl Collector {
             dependencies_partial,
             vex: Vec::new(),
             document: None,
+            quality,
         }
     }
 }
@@ -703,6 +712,10 @@ pub struct UploadOutcome {
     pub components_without_purl: usize,
     /// The first skipped components (at most 100), with the reason.
     pub skipped: Vec<SkippedComponent>,
+    /// The result of checking the SBOM against the data elements that public guidance expects
+    /// ([`crate::quality`]); `None` for a format that is not checked.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub quality: Option<Assessment>,
 }
 
 fn optional_label(field: Field, value: Option<String>) -> Result<Option<String>> {
@@ -909,6 +922,7 @@ async fn store(
         image_tag: Set(image_tag),
         component_count: Set(i64::try_from(component_count).unwrap_or(i64::MAX)),
         components_without_purl: Set(i64::try_from(sbom.skipped_count).unwrap_or(i64::MAX)),
+        quality: Set(sbom.quality.as_ref().map(Report::to_stored)),
         ..Default::default()
     }
     .insert(&transaction)
@@ -942,6 +956,7 @@ async fn store(
         component_count,
         components_without_purl: sbom.skipped_count,
         skipped: sbom.skipped,
+        quality: sbom.quality.as_ref().map(Report::assess),
     })
 }
 
