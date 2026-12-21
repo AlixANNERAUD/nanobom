@@ -53,6 +53,7 @@ use crate::{
     documents::{self, Summary},
     error::Result,
     findings::{self, Event, EventKind, Justification, Status},
+    problem::Problem,
     zip::ZipWriter,
 };
 
@@ -359,7 +360,10 @@ enum Pending {
     Document {
         name: String,
         upload: i64,
+        /// The size once inflated.
         size: u64,
+        /// The size of the compressed content, which is what the archive holds.
+        stored: u64,
     },
 }
 
@@ -371,8 +375,11 @@ pub struct Archive {
 
 impl Archive {
     /// Lays the archive out. `report` is the rendered `report.html`; `generated_at` is the
-    /// time of the export.
-    pub fn new(collected: Collected, report: Vec<u8>, generated_at: DateTime<Utc>) -> Self {
+    /// time of the export. It fails with [`Problem::AuditArchiveTooManyFiles`] or
+    /// [`Problem::AuditArchiveTooLarge`] ([`crate::Error::Invalid`]) when the archive would
+    /// exceed what [`crate::zip`] holds, before any byte is produced: the caller can answer
+    /// with an error instead of a response that fails midway.
+    pub fn new(collected: Collected, report: Vec<u8>, generated_at: DateTime<Utc>) -> Result<Self> {
         let generated = [
             ("vex.cdx.json", json(&collected.vex)),
             ("report.html", report),
@@ -410,6 +417,7 @@ impl Archive {
                         name: name.clone(),
                         upload: upload.id,
                         size: summary.size,
+                        stored: summary.stored_size.unwrap_or_default(),
                     });
                     name
                 });
@@ -458,20 +466,33 @@ impl Archive {
             files,
             sbom: uploads,
         };
+        let manifest = json(&manifest);
+        check_fits(
+            std::iter::once(("manifest.json", deflate_bound(manifest.len())))
+                .chain(
+                    generated
+                        .iter()
+                        .map(|(name, content)| (*name, deflate_bound(content.len()))),
+                )
+                .chain(documents.iter().filter_map(|pending| match pending {
+                    Pending::Document { name, stored, .. } => Some((name.as_str(), *stored)),
+                    Pending::Bytes { .. } => None,
+                })),
+        )?;
         let mut pending = VecDeque::new();
         pending.push_back(Pending::Bytes {
             name: "manifest.json".to_owned(),
-            content: json(&manifest),
+            content: manifest,
         });
         pending.extend(documents);
         pending.extend(generated.into_iter().map(|(name, content)| Pending::Bytes {
             name: name.to_owned(),
             content,
         }));
-        Self {
+        Ok(Self {
             writer: Some(ZipWriter::new(generated_at)),
             pending,
-        }
+        })
     }
 
     /// The next bytes of the archive, `None` once it is complete. An error means the archive
@@ -486,7 +507,9 @@ impl Archive {
         };
         match self.pending.pop_front() {
             Some(Pending::Bytes { name, content }) => writer.add(&name, &content).map(Some),
-            Some(Pending::Document { name, upload, size }) => {
+            Some(Pending::Document {
+                name, upload, size, ..
+            }) => {
                 let row = sbom_documents::Entity::find_by_id(upload)
                     .one(database)
                     .await
@@ -507,6 +530,37 @@ impl Archive {
     }
 }
 
+/// An upper bound of the size of `length` bytes compressed with deflate: the stream stores a
+/// block that does not compress, at a cost of a few bytes for each block.
+fn deflate_bound(length: usize) -> u64 {
+    length as u64 + length as u64 / 1000 + 64
+}
+
+/// Whether entries `(name, bytes of content in the archive)` fit in a ZIP archive without ZIP64,
+/// counting the headers and the end record. The sizes are upper bounds, so a refusal can come a
+/// little before the real limit, and [`ZipWriter`] still checks the real sizes.
+fn check_fits<'a>(entries: impl Iterator<Item = (&'a str, u64)>) -> Result<()> {
+    /// The end record of the central directory.
+    const END_RECORD: u64 = 22;
+    let mut count = 0_usize;
+    let mut bytes = END_RECORD;
+    for (name, content) in entries {
+        count += 1;
+        bytes = bytes
+            .saturating_add(content)
+            .saturating_add(crate::zip::entry_overhead(name));
+    }
+    if count > crate::zip::MAXIMUM_ENTRIES {
+        return Err(crate::Error::invalid(Problem::AuditArchiveTooManyFiles {
+            maximum: crate::zip::MAXIMUM_ENTRIES,
+        }));
+    }
+    if bytes > crate::zip::MAXIMUM_BYTES {
+        return Err(crate::Error::invalid(Problem::AuditArchiveTooLarge));
+    }
+    Ok(())
+}
+
 fn extension(media_type: &str) -> &'static str {
     if media_type == documents::SPDX_MEDIA_TYPE {
         "spdx.json"
@@ -518,4 +572,51 @@ fn extension(media_type: &str) -> &'static str {
 fn json(value: &impl Serialize) -> Vec<u8> {
     // The values are plain structures with text keys: serializing them cannot fail.
     serde_json::to_vec_pretty(value).expect("serialize to memory")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Error, zip};
+
+    const GIBIBYTE: u64 = 1 << 30;
+
+    fn problem(result: Result<()>) -> Problem {
+        match result {
+            Err(Error::Invalid(problem)) => problem,
+            other => panic!("expected a refusal, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn an_archive_within_the_limits_fits() {
+        let entries = (0..zip::MAXIMUM_ENTRIES).map(|_| ("a", 10));
+        assert!(check_fits(entries).is_ok());
+        assert!(check_fits([("a", 3 * GIBIBYTE)].into_iter()).is_ok());
+    }
+
+    #[test]
+    fn too_many_entries_are_refused() {
+        let entries = (0..=zip::MAXIMUM_ENTRIES).map(|_| ("a", 10));
+        assert!(matches!(
+            problem(check_fits(entries)),
+            Problem::AuditArchiveTooManyFiles { maximum } if maximum == zip::MAXIMUM_ENTRIES
+        ));
+    }
+
+    #[test]
+    fn too_many_bytes_are_refused_even_when_each_entry_fits() {
+        // Two entries of 2 GiB: each is within the limit of an entry, their sum is not.
+        let entries = [("a", 2 * GIBIBYTE), ("b", 2 * GIBIBYTE)];
+        assert!(matches!(
+            problem(check_fits(entries.into_iter())),
+            Problem::AuditArchiveTooLarge
+        ));
+    }
+
+    #[test]
+    fn the_bound_of_deflate_exceeds_incompressible_data() {
+        assert!(deflate_bound(0) >= 8);
+        assert!(deflate_bound(1_000_000) > 1_000_000);
+    }
 }

@@ -11,9 +11,11 @@
 //!
 //! It accepts the callers of the read API ([`read_api::reader`]): a token of either scope, or
 //! the session cookie, so that the project page can link to it. Everything that can fail on
-//! authorization or on the version is checked before the first byte is sent. The archive is then
-//! built and streamed one entry at a time through a bounded channel, so the memory used does not
-//! grow with the number of documents. It has no `Content-Length`: the size of a stored document
+//! authorization or on the version is checked before the first byte is sent, and so are the
+//! limits of ZIP: an archive of more than 65,534 files, or of about 4 GiB, is `422`. The archive
+//! is then built and streamed one entry at a time through a bounded channel. Nanobom does not
+//! load all the documents at once; the manifest and the list of entries grow with the number of
+//! uploads. It has no `Content-Length`: the size of a stored document
 //! is known only once it is read. If the archive cannot be completed, for example because a
 //! document was removed meanwhile, the response is aborted and the client sees a failed
 //! download, never a truncated archive that looks whole.
@@ -135,7 +137,8 @@ async fn build(
         stem = format!("{stem}-{}", collected.version);
     }
     let file_name = safe_file_name(&format!("{stem}-audit"));
-    let archive = Archive::new(collected, html.into_bytes(), Utc::now());
+    // Refuses an archive that ZIP cannot hold (`422`) while the response has not started.
+    let archive = Archive::new(collected, html.into_bytes(), Utc::now())?;
 
     let (sender, receiver) = mpsc::channel(QUEUED_CHUNKS);
     let stream = ChunkStream(receiver);

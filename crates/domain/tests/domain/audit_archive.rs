@@ -169,7 +169,7 @@ async fn stream(
     collected: nanobom_domain::audit_archive::Collected,
     report: &[u8],
 ) -> Vec<u8> {
-    let mut archive = Archive::new(collected, report.to_vec(), Utc::now());
+    let mut archive = Archive::new(collected, report.to_vec(), Utc::now()).unwrap();
     let mut bytes = Vec::new();
     while let Some(chunk) = archive.next_chunk(database).await.unwrap() {
         bytes.extend(chunk);
@@ -398,7 +398,7 @@ async fn a_document_removed_while_the_archive_streams_aborts_it() {
     )
     .await
     .unwrap();
-    let mut archive = Archive::new(collected, Vec::new(), Utc::now());
+    let mut archive = Archive::new(collected, Vec::new(), Utc::now()).unwrap();
     sbom_documents::Entity::delete_by_id(upload)
         .exec(&fixture.database)
         .await
