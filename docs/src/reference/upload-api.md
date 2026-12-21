@@ -266,7 +266,7 @@ with its project or organization, the upload answers `401` with no evaluation, a
 and VEX statements in the SBOM are not imported. The SBOM, accepted while the token was valid,
 stays stored.
 
-When exploitation data is on, the run refreshes the KEV and EPSS data of the CVEs it found before
+When exploitation data is on, the run refreshes the KEV, EUVD and EPSS data of the CVEs it found before
 the upload is answered, so `fail_on=exploited` sees a vulnerability first reported by this very
 run. That refresh is bounded to 60 seconds. Webhooks are sent after waiting uploads are answered.
 
@@ -300,6 +300,8 @@ A successful upload returns `201 Created` when it created the project, `200 OK` 
         "component": "pkg:npm/lodash@4.17.20",
         "severity": "high",
         "known_exploited": true,
+        "exploited_sources": ["kev", "euvd"],
+        "euvd_id": "EUVD-2021-9696",
         "introduced_via": ["web-framework"],
         "url": "https://nanobom.example.org/findings/17"
       }
@@ -343,8 +345,10 @@ A successful upload returns `201 Created` when it created the project, `200 OK` 
 | `status` | `succeeded`; `failed` when the run could not complete (OSV unreachable, for example); `timed_out` when it did not finish within `NANOBOM_UPLOAD_WAIT_SECONDS` |
 | `run_id` | The run's identifier, `null` when timed out |
 | `open` | The **open** findings of the version uploaded by severity (`critical`, `high`, `medium`, `low`, `unknown`); ignored findings are not counted |
-| `known_exploited` | How many open findings are known exploited |
-| `findings` | The open findings, most severe first, known exploited first within a severity, then by EPSS score; at most 100, so a long list drops the least severe. Each has `vulnerability`, `component` (package URL), `severity`, `known_exploited`, `introduced_via` and `url` (the finding's page) |
+| `known_exploited` | How many open findings are known exploited, according to CISA KEV or the ENISA EUVD |
+| `findings` | The open findings, most severe first, known exploited first within a severity, then by EPSS score; at most 100, so a long list drops the least severe. Each has `vulnerability`, `component` (package URL), `severity`, `known_exploited`, `exploited_sources`, `euvd_id`, `introduced_via` and `url` (the finding's page) |
+| `findings[].exploited_sources` | The lists that name a CVE of the finding as exploited: `kev` (CISA), `euvd` (ENISA); empty when `known_exploited` is `false` |
+| `findings[].euvd_id` | The EUVD identifier (`EUVD-YYYY-NNNNN`) of a CVE that the EUVD lists as exploited, or `null` |
 | `findings[].introduced_via` | The names of the project's direct dependencies that lead to the component, sorted; the component's own name when it is one; empty when the SBOM's dependency graph does not say ([Dependency paths](../explanation/dependency-paths.md)) |
 | `licenses` | Only when the organization has an active [license policy](license-policy.md), whatever `fail_on` says: `forbidden` and `warned`, the number of components with each verdict, and `violations`, the first 20 of them, forbidden first, then by name |
 | `licenses.violations[]` | `component` (package URL), `name`, `version`, `license` (as read from the SBOM, `null` when it gave none), `verdict` (`forbid` or `warn`) and `licenses`, the identifiers that lead to the verdict (empty when the action for unknown licenses alone gives it) |

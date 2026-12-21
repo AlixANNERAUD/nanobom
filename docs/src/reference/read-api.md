@@ -135,7 +135,7 @@ GET /api/organizations/{organization}/projects/{project}/findings?status=open&se
 | --- | --- | --- |
 | `status` | `all`, or a comma-separated list of `open`, `ignored`, `fixed` | `open,ignored`, as on the project page |
 | `severity` | A comma-separated list of `critical`, `high`, `medium`, `low`, `unknown` | Any |
-| `exploited` | `true`: only findings with a CVE in the CISA KEV catalog | `false` |
+| `exploited` | `true`: only findings with a CVE that the CISA KEV catalog or the ENISA EUVD lists as exploited | `false` |
 | `ecosystem` | The package URL type: `npm`, `cargo`, `pypi`… | Any |
 | `version` | A [version](#versions) name | The latest version |
 
@@ -164,6 +164,9 @@ A finding:
   "status": "ignored",
   "exploitation": {
     "known_exploited": true,
+    "exploited_sources": ["kev", "euvd"],
+    "euvd_id": "EUVD-2021-9696",
+    "euvd_date_added": "2022-03-05",
     "kev_date_added": "2021-11-03",
     "kev_due_date": null,
     "kev_ransomware": false,
@@ -226,7 +229,7 @@ A project:
 | `stale` | No SBOM for longer than `NANOBOM_STALE_AFTER_DAYS` |
 | `open` | Open issues by severity: `critical`, `high`, `medium`, `low`, `unknown` |
 | `ignored` | Ignored issues |
-| `known_exploited` | Open issues with a CVE in the CISA KEV catalog |
+| `known_exploited` | Open issues with a CVE that the CISA KEV catalog or the ENISA EUVD lists as exploited |
 
 The counts cover the project's active versions, by **issue**: a vulnerability of a package
 counts once, at its highest severity, however many versions (or versions of the package) have

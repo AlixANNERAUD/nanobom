@@ -46,7 +46,7 @@ whatever the language of the interface, since nanobom does not know the readers'
 | Block | Content |
 | --- | --- |
 | `header` | `Acme: 3 new findings (highest severity: critical, 1 known exploited)` |
-| one `section` per finding, at most 10 | `*<finding page\|vulnerability id>* - severity - reopened - known exploited`, then the component's package URL in code and the project, `Versions:` the project versions (at most 5, `unnamed version` for the unnamed one) when the project names versions, the OSV summary, and `Introduced via` the project's direct dependencies (at most 5) when the SBOM's dependency graph says |
+| one `section` per finding, at most 10 | `*<finding page\|vulnerability id>* - severity - reopened - known exploited (KEV, EUVD)`, then the component's package URL in code and the project, `Versions:` the project versions (at most 5, `unnamed version` for the unnamed one) when the project names versions, the OSV summary, and `Introduced via` the project's direct dependencies (at most 5) when the SBOM's dependency graph says |
 | `context` | `N more findings not shown.` when some were left out, and a link to the organization |
 
 `projects.stale`: a `header` (`Acme: 2 projects stopped sending SBOMs`), one `section` per project
@@ -54,8 +54,9 @@ at most 10 (`*<project page\|slug>* - last SBOM 2026-09-30 14:21 UTC`, or `never
 and the same `context`.
 
 The tags after the identifier are the severity, `reopened` for a reopened finding, and `known
-exploited` (`newly known exploited` for an open finding that CISA added to its catalog after it
-was reported). Findings come in the order of the JSON document.
+exploited` (`newly known exploited` for an open finding that CISA KEV or the ENISA EUVD listed
+after it was reported), followed by the lists that name the finding in parentheses: `known
+exploited (KEV, EUVD)`. Findings come in the order of the JSON document.
 
 Limits that nanobom stays within: a section's text is clipped to 3000 characters (Slack's limit),
 the header to 150, and a message has at most 12 blocks. Values that come from SBOMs and
@@ -131,7 +132,8 @@ events are also emailed to its recipients:
 - **Body**: a plain-text part and an HTML alternative with the same content: a headline (the
   organization and the number of findings or projects), the highest severity and the number of
   known exploited findings, then up to 50 findings, each with its identifier linking to its page,
-  its severity and tags (`reopened`, `known exploited`, `newly known exploited`), the component and
+  its severity and tags (`reopened`, `known exploited`, `newly known exploited`, each followed by
+  the lists that name the finding, such as `(KEV, EUVD)`), the component and
   project, the project versions when the project names versions (`unnamed version`, or
   `version sans nom` in French, for the unnamed one), the summary and the direct dependencies
   that introduce it; for stale projects, each
@@ -219,8 +221,8 @@ listing its findings that are:
 
 - **new** or **reopened** by this run, at or above the minimum severity, or known exploited at any
   severity;
-- open, known exploited, and never notified as such: findings reported earlier that CISA has
-  added to its catalog since, sent once with the `exploited` reason.
+- open, known exploited, and never notified as such: findings reported earlier that CISA KEV or
+  the ENISA EUVD has listed since, sent once with the `exploited` reason.
 
 With **Only known exploited vulnerabilities**, only the known exploited ones among them are sent.
 Nothing is sent when nothing remains after filtering. Ignored findings are never sent.
@@ -265,6 +267,8 @@ became known exploited.
       "reopened": false,
       "reason": "new",
       "known_exploited": true,
+      "exploited_sources": ["kev", "euvd"],
+      "euvd_id": "EUVD-2021-9696",
       "kev_due_date": "2026-11-29",
       "epss": 0.0149,
       "epss_percentile": 0.78,
@@ -282,7 +286,7 @@ became known exploited.
 | `run` | The run that found them: identifier, `trigger` (`upload`, `scheduled` or `manual`) and start time |
 | `count` | Number of entries in `findings`, one per project, vulnerability and component |
 | `highest_severity` | The highest severity among them |
-| `known_exploited_count` | How many of them are known exploited |
+| `known_exploited_count` | How many of them are known exploited, according to any list |
 | `findings[].project` | Project slug |
 | `findings[].component` | The component's package URL |
 | `findings[].vulnerability` | The finding's identifier; `aliases` lists the others |
@@ -291,7 +295,9 @@ became known exploited.
 | `findings[].summary` | One-line summary from OSV, or `null` |
 | `findings[].reason` | `new`, `reopened` or `exploited` |
 | `findings[].reopened` | `true` when `reason` is `reopened` |
-| `findings[].known_exploited` | In CISA's KEV catalog |
+| `findings[].known_exploited` | Listed as exploited by CISA's KEV catalog or by the ENISA EUVD |
+| `findings[].exploited_sources` | The lists that name the finding as exploited: `kev`, `euvd`. Empty in a delivery that was stored before this field existed and is sent again |
+| `findings[].euvd_id` | The EUVD identifier of a CVE that the EUVD lists as exploited, or `null` |
 | `findings[].kev_due_date` | CISA's due date, or `null` |
 | `findings[].epss`, `epss_percentile` | EPSS score and percentile, from 0 to 1, or `null` |
 | `findings[].introduced_via` | The names of the project's direct dependencies that lead to the component, sorted; the component's own name when it is one; empty when the SBOM's dependency graph does not say ([Dependency paths](../explanation/dependency-paths.md)) |
