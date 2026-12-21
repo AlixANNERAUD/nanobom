@@ -437,6 +437,17 @@ pub struct Upload {
     pub components_without_purl: i64,
 }
 
+/// An entry of the upload history of a project page.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UploadEntry {
+    /// The number the upload's document is downloaded by.
+    pub id: i64,
+    /// Whether the document of the upload can be downloaded: it is not for uploads made before
+    /// nanobom kept documents, or once the retention removed it.
+    pub document: bool,
+    pub upload: Upload,
+}
+
 /// Filters of the project page, from its query string.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FindingFilter {
@@ -477,13 +488,15 @@ pub struct ProjectData {
     pub findings: Vec<FindingRow>,
     pub ecosystems: Vec<String>,
     /// The latest uploads of the project, every version included.
-    pub uploads: Vec<Upload>,
+    pub uploads: Vec<UploadEntry>,
     /// The project's versions, newest first.
     pub versions: Vec<VersionOption>,
     /// The version shown, which findings, components and license violations are about.
     pub version: VersionOption,
     /// The latest upload of the version shown.
     pub version_upload: Option<Upload>,
+    /// Whether the document of that upload can be downloaded.
+    pub version_document: bool,
     pub component_count: usize,
     pub last_upload_at: Option<DateTime<FixedOffset>>,
     pub created_at: DateTime<FixedOffset>,

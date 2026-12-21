@@ -18,7 +18,7 @@ use crate::{
     model::{
         ComponentMatch, DependencyComponent, DependencyPaths, FindingData, FindingFilter,
         FindingRow, LicenseAction, LicenseViolations, ProjectBadge, ProjectData, ProjectPublicPage,
-        ProjectUploadToken, Severity, Status, VersionFinding, VersionOption,
+        ProjectUploadToken, Severity, Status, UploadEntry, VersionFinding, VersionOption,
     },
     pages::{
         components::{ProjectView, project_views},
@@ -796,7 +796,20 @@ pub fn ProjectPage() -> impl IntoView {
                         .uploads
                         .clone()
                         .into_iter()
-                        .map(|upload| {
+                        .map(|entry| {
+                            let UploadEntry { id, document, upload } = entry;
+                            let download = document.then(|| {
+                                let label = tf!("project.download_document_label", time = format_time(upload.uploaded_at));
+                                view! {
+                                    <a
+                                        class="text-foreground underline underline-offset-4"
+                                        href=format!("/api/organizations/{organization_slug}/projects/{project_slug}/uploads/{id}/sbom")
+                                        aria-label=label
+                                    >
+                                        {t!("project.download_document")}
+                                    </a>
+                                }
+                            });
                             view! {
                                 <li class="flex flex-wrap gap-x-2 wrap-anywhere">
                                     <span class="font-medium">{format_time(upload.uploaded_at)}</span>
@@ -815,6 +828,7 @@ pub fn ProjectPage() -> impl IntoView {
                                                 format!(" · {version}")
                                             })}
                                     </span>
+                                    {download}
                                 </li>
                             }
                         })
@@ -947,6 +961,14 @@ pub fn ProjectPage() -> impl IntoView {
                             >
                                 {t!("project.export_vex")}
                             </LinkButton>
+                            {page.version_document.then(|| view! {
+                                <LinkButton
+                                    href=format!("/api/organizations/{organization_slug}/projects/{project_slug}/sbom{version_suffix}")
+                                    variant=ButtonVariant::Outline
+                                >
+                                    {t!("project.download_sbom")}
+                                </LinkButton>
+                            })}
                             <LinkButton
                                 href=format!("/organizations/{organization_slug}/projects/{project_slug}/report{version_suffix}")
                                 variant=ButtonVariant::Outline
