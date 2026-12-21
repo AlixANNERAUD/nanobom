@@ -424,6 +424,7 @@ async fn submit(
             image_tag: None,
             version,
             latest: submission.is_latest,
+            support_ends_on: None,
         },
         submission.auto_create,
     )

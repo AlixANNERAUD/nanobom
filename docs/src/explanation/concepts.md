@@ -73,6 +73,13 @@ of support is history worth keeping, not something to be alerted about. An uploa
 version makes it active again, since something still builds it. A version can also be deleted
 with everything it holds, which is never done automatically.
 
+A version can also have an **end of support**: the last day the manufacturer fixes its security
+problems. It is a different fact from "inactive". A version can be out of support and still
+shipped, so it must stay active, evaluated and visible, and a version can be inactive while its
+support period has not ended, for example when nobody builds it anymore. nanobom keeps the two
+apart and decides "supported" in one place: a version is supported when it is active and its end
+of support is not in the past ([rules](../reference/versions.md#support-period)).
+
 Inactive versions keep the database and the runs small: a project has at most 50 active
 versions. Rather than refusing the upload of a 51st, nanobom makes the version uploaded to the
 longest ago inactive. Dependency-Track has no cap, and its clients often send a build number as
