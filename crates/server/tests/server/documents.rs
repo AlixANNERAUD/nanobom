@@ -338,3 +338,72 @@ async fn a_damaged_document_aborts_the_response() {
         "a truncated document must not look complete"
     );
 }
+
+#[tokio::test]
+async fn the_retention_pass_removes_old_documents_and_keeps_the_latest() {
+    let setup = setup().await;
+    let old = sbom_document("cyclonedx-npm.json");
+    let newest = sbom_document("cyclonedx-py.json");
+    for document in [&old, &newest] {
+        let response = setup
+            .server
+            .send(put(&setup.upload, SBOM, document.clone()))
+            .await;
+        assert!(response.status().is_success());
+    }
+    let ids = upload_ids(&setup.server).await;
+    // Both uploads are a year old: the latest one is kept all the same.
+    for id in &ids {
+        let mut row: sbom_uploads::ActiveModel = sbom_uploads::Entity::find_by_id(*id)
+            .one(&setup.server.database)
+            .await
+            .unwrap()
+            .unwrap()
+            .into();
+        row.uploaded_at = sea_orm::ActiveValue::Set(
+            (chrono::Utc::now() - chrono::Duration::days(365)).fixed_offset(),
+        );
+        sea_orm::ActiveModelTrait::update(row, &setup.server.database)
+            .await
+            .unwrap();
+    }
+
+    // Zero days keeps everything: the loop is not even started.
+    assert!(nanobom::document_retention::start(setup.server.database.clone(), 0).is_none());
+    assert_eq!(
+        nanobom::document_retention::run_once(&setup.server.database, 30).await,
+        1
+    );
+
+    let response = setup
+        .server
+        .send(get(Some(&setup.read), &upload_path(ids[0])))
+        .await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    let response = setup
+        .server
+        .send(get(Some(&setup.read), &upload_path(ids[1])))
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(bytes(response).await, newest);
+    // The history still says what was uploaded, and that the content is gone.
+    let uploads = body_json(
+        setup
+            .server
+            .send(get(
+                Some(&setup.read),
+                "/api/organizations/acme/projects/web/uploads",
+            ))
+            .await,
+    )
+    .await;
+    let removed = uploads["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|upload| upload["id"] == ids[0])
+        .unwrap();
+    assert_eq!(removed["document"]["available"], false);
+    assert!(removed["document"]["removed_at"].is_string());
+    assert_eq!(removed["document"]["size"], old.len());
+}

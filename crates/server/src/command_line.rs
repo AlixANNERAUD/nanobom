@@ -272,6 +272,17 @@ pub struct ServeOptions {
     )]
     pub support_notice_days: Vec<u32>,
 
+    /// Days after which the content of an uploaded SBOM document is removed (0 keeps every
+    /// document, 36500 at most). The size and the digest of a removed document are kept, and so
+    /// is the document of the latest upload of each project version.
+    #[arg(
+        long,
+        env = "NANOBOM_DOCUMENT_RETENTION_DAYS",
+        default_value_t = 0,
+        value_parser = clap::value_parser!(u32).range(0..=36500)
+    )]
+    pub document_retention_days: u32,
+
     /// Address of CISA's Known Exploited Vulnerabilities catalog (JSON).
     #[arg(
         long,

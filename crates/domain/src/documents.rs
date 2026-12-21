@@ -10,7 +10,9 @@
 //! digest of the bytes received. The digest proves what was received, and it stays after the
 //! retention removes the content.
 //!
-//! [`summaries`] lists what is kept for given uploads of a project without loading any content.
+//! [`remove_older_than`] is the retention: it removes the content of old documents and keeps
+//! what proves them. [`summaries`] lists what is kept for given uploads of a project without
+//! loading any content.
 //! [`of_upload`] and [`latest_of_version`] read a document back, with the authorization of the
 //! project's other data ([`crate::access::Permission::View`]); a document that is not kept is
 //! [`Error::NotFound`], like a document of another organization. Uploads made before nanobom
@@ -23,10 +25,11 @@
 //! does not grow with the inflated size.
 
 use std::{
-    collections::HashMap,
+    collections::{BTreeSet, HashMap, HashSet},
     io::{Cursor, Read, Write},
 };
 
+use chrono::{DateTime, Duration, FixedOffset};
 use flate2::{Compression, read::GzDecoder, write::GzEncoder};
 use nanobom_entity::{sbom_documents, sbom_uploads};
 use sea_orm::{
@@ -151,7 +154,8 @@ impl Read for DocumentReader {
     }
 }
 
-/// Uploads whose documents one query reads, to stay under the limit of bound parameters.
+/// Uploads whose document one query reads or changes, to stay under the limit of bound
+/// parameters.
 const UPLOADS_PER_QUERY: usize = 500;
 
 /// What is kept for the document of an upload, without the content.
@@ -320,4 +324,86 @@ async fn load(
         digest: row.digest,
         compressed,
     })
+}
+
+/// Removes the content of the documents of uploads older than `period`, and returns how many.
+/// The size, the digest and the media type stay, with the time of the removal in `removed_at`:
+/// they prove what was received.
+///
+/// The document of the latest upload of a project version is never removed, however old: it
+/// describes what the version is made of now. An upload that belongs to no version (one made
+/// before versions existed) has no such protection. A document already removed is left as it
+/// is. It runs without authorization: it is the retention of the instance, not an action of a
+/// user.
+pub async fn remove_older_than(
+    database: &impl ConnectionTrait,
+    now: DateTime<FixedOffset>,
+    period: Duration,
+) -> Result<u64> {
+    // A period beyond the range of dates leaves nothing old enough to remove.
+    let Some(cutoff) = now.checked_sub_signed(period) else {
+        return Ok(0);
+    };
+    // Documents whose content is still there, with the upload they belong to.
+    let candidates: Vec<(i64, Option<i64>)> = sbom_documents::Entity::find()
+        .select_only()
+        .column(sbom_documents::Column::UploadId)
+        .column(sbom_uploads::Column::VersionId)
+        .inner_join(sbom_uploads::Entity)
+        .filter(sbom_documents::Column::RemovedAt.is_null())
+        .filter(sbom_uploads::Column::UploadedAt.lt(cutoff))
+        .order_by_asc(sbom_documents::Column::UploadId)
+        .into_tuple()
+        .all(database)
+        .await?;
+    // The newest upload of each version that has a candidate, whatever its age.
+    let versions: Vec<i64> = candidates
+        .iter()
+        .filter_map(|(_, version)| *version)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let mut newest = HashSet::new();
+    for chunk in versions.chunks(UPLOADS_PER_QUERY) {
+        let mut seen = HashSet::new();
+        for (id, version) in sbom_uploads::Entity::find()
+            .select_only()
+            .column(sbom_uploads::Column::Id)
+            .column(sbom_uploads::Column::VersionId)
+            .filter(sbom_uploads::Column::VersionId.is_in(chunk.iter().copied()))
+            .order_by_desc(sbom_uploads::Column::UploadedAt)
+            .order_by_desc(sbom_uploads::Column::Id)
+            .into_tuple::<(i64, Option<i64>)>()
+            .all(database)
+            .await?
+        {
+            // Newest first: the first upload met for a version is its latest.
+            if seen.insert(version) {
+                newest.insert(id);
+            }
+        }
+    }
+    let removable: Vec<i64> = candidates
+        .into_iter()
+        .map(|(id, _)| id)
+        .filter(|id| !newest.contains(id))
+        .collect();
+    let mut removed = 0;
+    for chunk in removable.chunks(UPLOADS_PER_QUERY) {
+        removed += sbom_documents::Entity::update_many()
+            .col_expr(
+                sbom_documents::Column::Content,
+                sea_orm::sea_query::Expr::value(Option::<Vec<u8>>::None),
+            )
+            .col_expr(
+                sbom_documents::Column::RemovedAt,
+                sea_orm::sea_query::Expr::value(now),
+            )
+            .filter(sbom_documents::Column::UploadId.is_in(chunk.iter().copied()))
+            .filter(sbom_documents::Column::RemovedAt.is_null())
+            .exec(database)
+            .await?
+            .rows_affected;
+    }
+    Ok(removed)
 }

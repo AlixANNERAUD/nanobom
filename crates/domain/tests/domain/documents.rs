@@ -536,3 +536,163 @@ async fn the_upload_history_is_paged_by_the_database() {
         Err(Error::NotFound)
     ));
 }
+
+/// Sets the upload date, to age an upload without waiting.
+async fn age(database: &DatabaseConnection, upload: i64, days: i64) {
+    let mut row: nanobom_entity::sbom_uploads::ActiveModel =
+        nanobom_entity::sbom_uploads::Entity::find_by_id(upload)
+            .one(database)
+            .await
+            .unwrap()
+            .unwrap()
+            .into();
+    row.uploaded_at = sea_orm::ActiveValue::Set(
+        (chrono::Utc::now() - chrono::Duration::days(days)).fixed_offset(),
+    );
+    sea_orm::ActiveModelTrait::update(row, database)
+        .await
+        .unwrap();
+}
+
+async fn kept(database: &DatabaseConnection, upload: i64) -> sbom_documents::Model {
+    sbom_documents::Entity::find_by_id(upload)
+        .one(database)
+        .await
+        .unwrap()
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_period_beyond_the_range_of_dates_removes_nothing() {
+    let fixture = fixture_with_project().await;
+    let upload = fixture.upload(&sbom("syft.json"), Some("1.0")).await;
+    fixture
+        .upload(&sbom("cyclonedx-py.json"), Some("1.0"))
+        .await;
+    age(&fixture.database, upload, 400).await;
+    let now = chrono::Utc::now().fixed_offset();
+    // The cutoff would be before the first date: no panic, and nothing is old enough.
+    let removed = documents::remove_older_than(&fixture.database, now, chrono::Duration::MAX)
+        .await
+        .unwrap();
+    assert_eq!(removed, 0);
+    assert!(kept(&fixture.database, upload).await.content.is_some());
+}
+
+#[tokio::test]
+async fn the_retention_removes_old_content_and_keeps_the_proof() {
+    let fixture = fixture_with_project().await;
+    let document = sbom("syft.json");
+    let old = fixture.upload(&document, Some("1.0")).await;
+    let recent = fixture
+        .upload(&sbom("cyclonedx-py.json"), Some("1.0"))
+        .await;
+    // The latest upload of version 1.0, however old, and an old upload of another version.
+    let newest = fixture
+        .upload(&sbom("cyclonedx-npm.json"), Some("1.0"))
+        .await;
+    let other_old = fixture.upload(&sbom("syft.json"), Some("2.0")).await;
+    age(&fixture.database, old, 400).await;
+    age(&fixture.database, recent, 10).await;
+    age(&fixture.database, newest, 5).await;
+    age(&fixture.database, other_old, 400).await;
+
+    let now = chrono::Utc::now().fixed_offset();
+    let removed = documents::remove_older_than(&fixture.database, now, chrono::Duration::days(365))
+        .await
+        .unwrap();
+    // `old` goes. `other_old` is the latest of version 2.0: it stays.
+    assert_eq!(removed, 1);
+    let row = kept(&fixture.database, old).await;
+    assert!(row.content.is_none());
+    assert!(row.removed_at.is_some());
+    // What proves the document stays.
+    assert_eq!(row.size as usize, document.len());
+    assert_eq!(row.digest, hexadecimal(&document));
+    assert_eq!(row.media_type, CYCLONEDX_MEDIA_TYPE);
+    for upload in [recent, newest, other_old] {
+        assert!(kept(&fixture.database, upload).await.content.is_some());
+    }
+    // A removed document is not found, and the summary says why.
+    assert!(matches!(
+        documents::of_upload(&fixture.database, &fixture.owner, "acme", "web", old).await,
+        Err(Error::NotFound)
+    ));
+    let summaries = documents::summaries(
+        &fixture.database,
+        &fixture.owner,
+        fixture.web,
+        &[old, recent],
+    )
+    .await
+    .unwrap();
+    assert!(!summaries[&old].available());
+    assert!(summaries[&recent].available());
+
+    // A second pass has nothing left to remove, and keeps the time of the first.
+    let first_removal = row.removed_at;
+    let later = now + chrono::Duration::days(1);
+    assert_eq!(
+        documents::remove_older_than(&fixture.database, later, chrono::Duration::days(365))
+            .await
+            .unwrap(),
+        0
+    );
+    assert_eq!(kept(&fixture.database, old).await.removed_at, first_removal);
+}
+
+#[tokio::test]
+async fn an_old_version_keeps_its_latest_document_and_a_shorter_period_removes_the_others() {
+    let fixture = fixture_with_project().await;
+    let first = fixture.upload(&sbom("syft.json"), Some("1.0")).await;
+    let second = fixture
+        .upload(&sbom("cyclonedx-py.json"), Some("1.0"))
+        .await;
+    age(&fixture.database, first, 40).await;
+    age(&fixture.database, second, 30).await;
+
+    let now = chrono::Utc::now().fixed_offset();
+    let removed = documents::remove_older_than(&fixture.database, now, chrono::Duration::days(7))
+        .await
+        .unwrap();
+    assert_eq!(removed, 1);
+    assert!(kept(&fixture.database, first).await.content.is_none());
+    assert!(kept(&fixture.database, second).await.content.is_some());
+    // The document of the latest upload is still served.
+    documents::latest_of_version(
+        &fixture.database,
+        &fixture.owner,
+        "acme",
+        "web",
+        Some("1.0"),
+    )
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn an_upload_that_belongs_to_no_version_has_no_latest_to_protect() {
+    let fixture = fixture_with_project().await;
+    let upload = fixture.upload(&sbom("syft.json"), None).await;
+    age(&fixture.database, upload, 400).await;
+    let mut row: nanobom_entity::sbom_uploads::ActiveModel =
+        nanobom_entity::sbom_uploads::Entity::find_by_id(upload)
+            .one(&fixture.database)
+            .await
+            .unwrap()
+            .unwrap()
+            .into();
+    row.version_id = sea_orm::ActiveValue::Set(None);
+    sea_orm::ActiveModelTrait::update(row, &fixture.database)
+        .await
+        .unwrap();
+
+    let removed = documents::remove_older_than(
+        &fixture.database,
+        chrono::Utc::now().fixed_offset(),
+        chrono::Duration::days(365),
+    )
+    .await
+    .unwrap();
+    assert_eq!(removed, 1);
+}
