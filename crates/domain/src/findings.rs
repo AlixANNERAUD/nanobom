@@ -592,11 +592,12 @@ pub struct VersionFinding {
     pub finding_id: Option<i64>,
 }
 
+/// Duplicates are removed first: SQLite accepts at most 32,766 query parameters.
 pub(crate) async fn token_names(
     database: &impl ConnectionTrait,
     identifiers: impl Iterator<Item = i64>,
 ) -> Result<HashMap<i64, String>> {
-    let identifiers: Vec<i64> = identifiers.collect();
+    let identifiers: std::collections::BTreeSet<i64> = identifiers.collect();
     if identifiers.is_empty() {
         return Ok(HashMap::new());
     }
@@ -641,7 +642,7 @@ pub(crate) async fn usernames(
     database: &impl ConnectionTrait,
     identifiers: impl Iterator<Item = i64>,
 ) -> Result<HashMap<i64, String>> {
-    let identifiers: Vec<i64> = identifiers.collect();
+    let identifiers: std::collections::BTreeSet<i64> = identifiers.collect();
     if identifiers.is_empty() {
         return Ok(HashMap::new());
     }
