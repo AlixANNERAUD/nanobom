@@ -29,6 +29,20 @@ running a Java stack, a database server and a vulnerability-database mirror: a l
 self-hosted alternative to heavier platforms such as OWASP Dependency-Track.
 
 <p align="center">
+  <img
+    src="docs/src/images/demonstration.gif"
+    width="760"
+    alt="A browser using nanobom for about 9 seconds: an organization with six projects and a bar of open findings for each, the findings of one project with the known exploited ones first, one finding with its advisory, and a search for log4j across every project."
+  ><br>
+  <sub>
+    nanobom 0.1.4 in a browser, in real time (<a href="docs/src/images/demonstration.webm">WebM</a>).
+    Six projects in one organization: real SBOMs from Syft, cyclonedx-npm, cyclonedx-py and
+    cargo-cyclonedx, the dependency graph of a public repository, and a hand-written list of old
+    Java libraries. The findings come from the live OSV API and CISA KEV.
+  </sub>
+</p>
+
+<p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/src/images/project-dark.png">
     <img
@@ -138,7 +152,7 @@ upload to nanobom with a new address and key: see [Dependency-Track clients](htt
   example turns webhooks into phone notifications.
 
 **Fits your stack**
-- One container (about 20 MB compressed, amd64 and arm64) with its database, SQLite in a volume
+- One container (about 27 MB compressed, amd64 and arm64) with its database, SQLite in a volume
   or PostgreSQL; no queue, no cache server, no vulnerability mirror to keep in sync.
 - Organizations and roles, local accounts and OpenID Connect single sign-on (Keycloak, Zitadel,
   Authentik, …) with roles mapped from groups.
@@ -192,6 +206,24 @@ full license compliance (obligations, attribution, licenses detected from source
 engines with conditions beyond licenses and vulnerabilities, a broad plugin and integration
 ecosystem, or very large portfolios managed by a dedicated team. nanobom deliberately stays small; see the
 [issues](https://github.com/AlixANNERAUD/nanobom/issues) for what is planned next.
+
+## Compared with Dependency-Track
+
+Measured on one `aarch64` machine, for an empty instance, nanobom 0.1.4 against Dependency-Track
+4.14.8 with PostgreSQL (the layout its documentation recommends for production):
+
+| | nanobom | Dependency-Track |
+| --- | --- | --- |
+| Containers | 1 | 3 (API server, frontend, PostgreSQL) |
+| Images, compressed download | 26.9 MB | 365.2 MB |
+| Time to ready | 1.0 to 4.5 s | 27.3 to 48.5 s |
+| Memory 60 s after ready | 5 to 18 MiB | 798 to 951 MiB |
+| External database | No (SQLite; PostgreSQL optional) | Yes |
+
+The method, the versions, the figures that are not measured (Dependency-Track 5, memory under
+load, finding quality) and the commands to repeat it are in
+[Compared with Dependency-Track](https://alixanneraud.github.io/nanobom/explanation/compared-with-dependency-track.html).
+Dependency-Track does much more than nanobom; see the section above.
 
 ## Contributing
 

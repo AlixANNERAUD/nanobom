@@ -8,7 +8,9 @@ every night, keeps the history of what it found, and tells you when something ne
 
 It is one binary and one SQLite file (or a PostgreSQL database): no queue, no cache server, no
 scanner to keep up to date.
-The container image is about 20 MB.
+The container image is about 27 MB to download.
+See [Compared with Dependency-Track](explanation/compared-with-dependency-track.md) for what that and
+the rest cost to run, measured.
 
 ## What it does
 
