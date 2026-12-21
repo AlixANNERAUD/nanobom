@@ -66,10 +66,11 @@ the most severe), and within a severity in the order above.
 The project page tags them with the lists that name them (**KEV**, **EUVD** or both; the
 tooltip gives the full names and CISA's due date), counts them in its summary of open findings,
 and its filter **Only known exploited vulnerabilities** keeps them alone; the organization page
-counts them per project in its **Exploited** column, and the `nanobom_open_findings_known_exploited`
-metric counts them across the instance. A CI gate with `fail_on=exploited` fails on them whatever their
-severity. All of these apply to a finding that either source lists as exploited. The
-`nanobom_open_findings_euvd_exploited` metric counts the findings that the EUVD lists.
+counts them per project in its **Exploited** column, and the
+`nanobom_open_findings_known_exploited` metric counts them across the instance. A CI gate with
+`fail_on=exploited` fails on them whatever their severity. All of these apply to a finding that
+either source lists as exploited. The `nanobom_open_findings_euvd_exploited` metric counts the
+findings that the EUVD lists.
 
 ## When the data is refreshed
 

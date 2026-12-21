@@ -5,8 +5,8 @@ they are is explained in [Prioritization](../explanation/prioritization.md); a r
 routine, from most to least urgent:
 
 1. **Known exploited** findings, tagged **KEV** or **EUVD** on the project page (the tag names
-   the lists that name the vulnerability): someone exploits them in the wild. CISA gives federal agencies a due date to fix each one; it is a fair deadline for
-   anyone.
+   the lists that name the vulnerability): someone exploits them in the wild. CISA gives federal
+   agencies a due date to fix each one; it is a fair deadline for anyone.
 2. **Critical and high** findings with a high EPSS score.
 3. The rest, by severity, during regular dependency updates.
 
