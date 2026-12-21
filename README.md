@@ -38,7 +38,8 @@ self-hosted alternative to heavier platforms such as OWASP Dependency-Track.
     nanobom 0.1.4 in a browser, in real time (<a href="docs/src/images/demonstration.webm">WebM</a>).
     Six projects in one organization: real SBOMs from Syft, cyclonedx-npm, cyclonedx-py and
     cargo-cyclonedx, the dependency graph of a public repository, and a hand-written list of old
-    Java libraries. The findings come from the live OSV API and CISA KEV.
+    Java libraries. The findings come from the live OSV API and CISA KEV. The project shown is
+    <code>checkout-service</code>.
   </sub>
 </p>
 
@@ -210,20 +211,29 @@ ecosystem, or very large portfolios managed by a dedicated team. nanobom deliber
 ## Compared with Dependency-Track
 
 Measured on one `aarch64` machine, for an empty instance, nanobom 0.1.4 against Dependency-Track
-4.14.8 with PostgreSQL (the layout its documentation recommends for production):
+with PostgreSQL. Dependency-Track 4.14.8 is "the final release of Dependency-Track v4": version 4
+has reached end of life, and version 5 is the current one (the quickstart compose file pins
+5.2.1). Both are in the table.
 
-| | nanobom | Dependency-Track |
-| --- | --- | --- |
-| Containers | 1 | 3 (API server, frontend, PostgreSQL) |
-| Images, compressed download | 26.9 MB | 365.2 MB |
-| Time to ready | 1.0 to 4.5 s | 27.3 to 48.5 s |
-| Memory 60 s after ready | 5 to 18 MiB | 798 to 951 MiB |
-| External database | No (SQLite; PostgreSQL optional) | Yes |
+| | nanobom | Dependency-Track 5.2.1 | Dependency-Track 4.14.8 (final v4) |
+| --- | --- | --- | --- |
+| Containers | 1 | 3 (API server, frontend, PostgreSQL) | 3 (API server, frontend, PostgreSQL) |
+| Images, compressed download | 26.9 MB | 284.6 MB | 365.2 MB |
+| Images, unpacked | 72.5 MB | 546.6 MB | 755.5 MB |
+| Time to ready | 1.0 to 4.5 s | About 40 s (1 run) | 27.3 to 48.5 s |
+| Memory 60 s after ready | 5 to 18 MiB | Not measured | 798 to 951 MiB |
+| External database | No (SQLite; PostgreSQL optional) | Yes | Yes |
 
-The method, the versions, the figures that are not measured (Dependency-Track 5, memory under
-load, finding quality) and the commands to repeat it are in
+The machine was loaded (load average 9 to 16), so the times are upper bounds. Dependency-Track 4
+also ships a single-container image, `dependencytrack/bundled` (231.8 MB compressed), with an
+embedded H2 database that its documentation calls "not intended for production use". Version 5
+has no such image.
+
+The method, the versions, the compose files, the figures that are not measured (Dependency-Track
+5 memory, memory under load, finding quality) and the commands to repeat it are in
 [Compared with Dependency-Track](https://alixanneraud.github.io/nanobom/explanation/compared-with-dependency-track.html).
-Dependency-Track does much more than nanobom; see the section above.
+That page also lists what Dependency-Track does better. Dependency-Track does much more than
+nanobom; see the section above.
 
 ## Contributing
 
