@@ -524,6 +524,7 @@ async fn runs_interrupted_by_a_restart_are_closed_at_startup() {
         public_url: options.public_url.clone(),
         failure_webhook: options.failure_webhook_url.clone(),
         stale_after_days: options.stale_after_days,
+        support_notice_days: options.support_notice_days.clone(),
         exploitation_refresh_timeout: runner::EXPLOITATION_REFRESH_TIMEOUT,
     };
     runner::close_interrupted_runs(&server.database, &settings).await;
@@ -703,6 +704,80 @@ async fn scheduled_runs_notify_stale_projects_once() {
     assert_eq!(payload["organization"]["slug"], "acme");
     assert_eq!(payload["projects"][0]["project"], "web");
     assert!(payload["projects"][0]["last_upload_at"].is_string());
+
+    server.runner.request(scheduled);
+    server.runner.wait_until_idle().await;
+    assert_eq!(receiver.received_requests().await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn scheduled_runs_announce_the_end_of_support_of_versions_once() {
+    let receiver = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/support"))
+        .respond_with(ResponseTemplate::new(200))
+        .mount(&receiver)
+        .await;
+    let server = server(&["--support-notice-days", "30,7"]).await;
+    let owner = user(&server.database, "owner").await;
+    let organization = organizations::create(&server.database, &owner, "acme", "Acme")
+        .await
+        .unwrap();
+    notifications::set(
+        &server.database,
+        &owner,
+        organization.id,
+        &notifications::Webhook {
+            url: format!("{}/support", receiver.uri()),
+            minimum_severity: Severity::Critical,
+            enabled: true,
+            exploited_only: true,
+            format: notifications::Format::Json,
+        },
+    )
+    .await
+    .unwrap();
+    let project = projects::create(&server.database, &owner, organization.id, "web", "Web")
+        .await
+        .unwrap();
+    let ends_on = (Utc::now() + chrono::Duration::days(20)).date_naive();
+    nanobom_domain::versions::set_support_end(
+        &server.database,
+        &owner,
+        project.id,
+        "",
+        Some(ends_on),
+    )
+    .await
+    .unwrap();
+
+    let scheduled = RunRequest {
+        trigger: Trigger::Scheduled,
+        scope: Scope::All,
+        triggered_by: None,
+    };
+    // A manual run does not announce.
+    server.runner.request(RunRequest {
+        trigger: Trigger::Manual,
+        ..scheduled
+    });
+    server.runner.wait_until_idle().await;
+    assert!(receiver.received_requests().await.unwrap().is_empty());
+
+    server.runner.request(scheduled);
+    server.runner.wait_until_idle().await;
+    let requests = receiver.received_requests().await.unwrap();
+    assert_eq!(requests.len(), 1);
+    let payload: serde_json::Value = serde_json::from_slice(&requests[0].body).unwrap();
+    assert_eq!(payload["event"], "versions.support_ending");
+    assert_eq!(payload["organization"]["slug"], "acme");
+    assert_eq!(payload["versions"][0]["project"], "web");
+    assert_eq!(payload["versions"][0]["version"], "");
+    assert_eq!(
+        payload["versions"][0]["support_ends_on"],
+        ends_on.to_string()
+    );
+    assert_eq!(payload["versions"][0]["days_left"], 20);
 
     server.runner.request(scheduled);
     server.runner.wait_until_idle().await;

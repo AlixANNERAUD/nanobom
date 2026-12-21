@@ -260,6 +260,17 @@ pub struct ServeOptions {
     #[arg(long, env = "NANOBOM_STALE_AFTER_DAYS", default_value_t = 30)]
     pub stale_after_days: u32,
 
+    /// Advance notice steps, in days, before the end of support of a project version: each
+    /// organization's destinations are told when a version's end of support comes within a step
+    /// (separated by commas, for example `90,30,7`). `0` turns the notices off.
+    #[arg(
+        long,
+        env = "NANOBOM_SUPPORT_NOTICE_DAYS",
+        value_delimiter = ',',
+        default_value = "30"
+    )]
+    pub support_notice_days: Vec<u32>,
+
     /// Address of CISA's Known Exploited Vulnerabilities catalog (JSON).
     #[arg(
         long,

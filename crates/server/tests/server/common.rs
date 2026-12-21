@@ -101,6 +101,7 @@ async fn build(
             public_url: options.public_url.clone(),
             failure_webhook: options.failure_webhook_url.clone(),
             stale_after_days: options.stale_after_days,
+            support_notice_days: options.support_notice_days.clone(),
             exploitation_refresh_timeout,
         },
         feeds,

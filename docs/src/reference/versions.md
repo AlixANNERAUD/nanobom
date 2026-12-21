@@ -53,6 +53,11 @@ findings are the exception: they are announced for every active version, support
 Everything else about an active version out of support stays as it is: runs evaluate it, and its
 findings are counted and shown.
 
+A scheduled run announces a version whose end of support is near
+([`versions.support_ending`](webhooks.md#versionssupport_ending), steps set by
+`NANOBOM_SUPPORT_NOTICE_DAYS`). Changing the date, or clearing it, starts the notices over for the
+new date.
+
 Two ways set the date:
 
 - an [upload](upload-api.md#query-parameters) with the `support_ends_on` parameter changes the date

@@ -7,6 +7,7 @@ as a message for Slack or Microsoft Teams, and emails them to an organization's 
 | --- | --- | --- |
 | `findings.new` | the organization's webhook and email recipients | after a successful run that opened or reopened findings worth reporting, or found open findings newly known exploited |
 | `projects.stale` | the organization's webhook and email recipients | after a successful scheduled run, when projects became stale |
+| `versions.support_ending` | the organization's webhook and email recipients | after a successful scheduled run, when the end of support of versions comes within an advance notice step |
 | `run.failed` | `NANOBOM_FAILURE_WEBHOOK_URL` (instance) | when a run fails |
 
 An organization's webhook is configured in **Settings → Webhook** (URL, format, minimum severity,
@@ -17,8 +18,8 @@ filters: each gets the findings that pass its own.
 
 ## Formats
 
-The **Format** of an organization's webhook says what its `findings.new` and `projects.stale`
-events are posted as:
+The **Format** of an organization's webhook says what its `findings.new`, `projects.stale` and
+`versions.support_ending` events are posted as:
 
 | Format | Posted as | For |
 | --- | --- | --- |
@@ -52,6 +53,11 @@ whatever the language of the interface, since nanobom does not know the readers'
 `projects.stale`: a `header` (`Acme: 2 projects stopped sending SBOMs`), one `section` per project
 at most 10 (`*<project page\|slug>* - last SBOM 2026-09-30 14:21 UTC`, or `never received an SBOM`)
 and the same `context`.
+
+`versions.support_ending`: a `header` (`Acme: the support of 2 versions ends soon`), one `section`
+per version at most 10 (`*<version page\|project slug>*`, the version name in code, `unnamed
+version` for the unnamed one, then `supported until 2027-06-30 (20 days left)`) and the same
+`context`.
 
 The tags after the identifier are the severity, `reopened` for a reopened finding, and `known
 exploited` (`newly known exploited` for an open finding that CISA KEV or the ENISA EUVD listed
@@ -115,8 +121,8 @@ history).
 ## Emails
 
 When the instance has an SMTP server (`NANOBOM_SMTP_URL`, see
-[configuration](configuration.md#email)), an organization's `findings.new` and `projects.stale`
-events are also emailed to its recipients:
+[configuration](configuration.md#email)), an organization's `findings.new`, `projects.stale` and
+`versions.support_ending` events are also emailed to its recipients:
 
 - **One message per event and organization**, sent to each recipient separately: the SMTP
   envelope of each copy holds one recipient, so an address the SMTP server refuses fails alone
@@ -353,6 +359,51 @@ A project is notified once per stale period: again only if it receives an SBOM a
 stale again. Projects of an organization without an enabled webhook or email recipients are not
 marked as notified, so configuring either sends the currently stale projects after the next
 scheduled run.
+
+## `versions.support_ending`
+
+After a **successful scheduled** run (and unless `NANOBOM_SUPPORT_NOTICE_DAYS` is `0`), each
+organization with an enabled webhook or email recipients receives the versions whose
+[end of support](versions.md#support-period) came within an advance notice step since they were
+last announced, whatever the minimum severity and the known exploited option:
+
+```json
+{
+  "event": "versions.support_ending",
+  "organization": {
+    "slug": "acme",
+    "name": "Acme",
+    "url": "https://nanobom.example.org/organizations/acme"
+  },
+  "versions": [
+    {
+      "project": "web",
+      "version": "1.0",
+      "support_ends_on": "2027-06-30",
+      "days_left": 20,
+      "url": "https://nanobom.example.org/organizations/acme/projects/web?version=1.0"
+    }
+  ]
+}
+```
+
+| Field | |
+| --- | --- |
+| `organization` | Slug, display name and page of the organization |
+| `versions[].project` | Project slug |
+| `versions[].version` | The version name; `""` for the unnamed version |
+| `versions[].support_ends_on` | The last supported day, in UTC |
+| `versions[].days_left` | Days from the day the run sent the document to `support_ends_on`; `0` on the last supported day |
+| `versions[].url` | The page of the version |
+
+A version is **due** for the step `N` of `NANOBOM_SUPPORT_NOTICE_DAYS` when it is active, its end
+of support is at most `N` days away (the last supported day included, a past day never), and it
+was not announced for a step that small already. The smallest due step is announced and
+recorded, and it covers the larger ones: with steps `90,30,7`, a version whose end of support
+is first seen 3 days away is announced once. The document is sent once per step. Changing the
+end of support of a version, or clearing it, starts its notices over. Inactive versions are not
+announced. Versions of an organization without an enabled webhook or email recipients are not
+recorded, so configuring either announces the versions that are due after the next scheduled run.
 
 ## `run.failed`
 

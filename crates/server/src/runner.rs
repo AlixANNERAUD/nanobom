@@ -72,6 +72,9 @@ pub struct NotificationSettings {
     pub failure_webhook: Option<Url>,
     /// Days without an SBOM after which a project is stale (0: never).
     pub stale_after_days: u32,
+    /// Advance notice steps before the end of support of a version, in days (empty or only
+    /// zeros: no notice).
+    pub support_notice_days: Vec<u32>,
     /// Longest refresh of the exploitation data after a run (`EXPLOITATION_REFRESH_TIMEOUT`);
     /// a refresh taking longer is abandoned and counts as failed.
     pub exploitation_refresh_timeout: Duration,
@@ -428,6 +431,19 @@ async fn notify(
             {
                 Ok(ids) => queued.extend(ids),
                 Err(error) => tracing::error!(%error, "preparing stale project deliveries failed"),
+            }
+            match notifications::queue_support_ending(
+                database,
+                &settings.support_notice_days,
+                &settings.public_url,
+                email,
+            )
+            .await
+            {
+                Ok(ids) => queued.extend(ids),
+                Err(error) => {
+                    tracing::error!(%error, "preparing end of support deliveries failed");
+                }
             }
         }
     } else if let Some(delivery) = failure_delivery(settings, outcome) {
