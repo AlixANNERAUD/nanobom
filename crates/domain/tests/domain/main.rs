@@ -22,6 +22,7 @@ mod project_tokens;
 mod project_versions;
 mod public_pages;
 mod quality;
+mod quality_cyclonedx;
 mod report;
 mod reporting;
 mod staleness;
