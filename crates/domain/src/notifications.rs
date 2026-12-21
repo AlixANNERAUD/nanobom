@@ -22,22 +22,22 @@
 //! by the run worker after a run, with no actor; isolation then rests on grouping: a
 //! `findings.new`, `projects.stale` or `versions.support_ending` document is built per
 //! organization from that organization's projects only, and goes to that organization's webhook
-//! and email recipients only. `run.failed`,
-//! whose error may name packages of any organization, goes to the instance's failure webhook,
-//! configured by the operator, never to an organization.
+//! and email recipients only. `run.failed`, whose error may name packages of any organization,
+//! goes to the instance's failure webhook, configured by the operator, never to an organization.
 //!
 //! Preparing a document and marking what it reports as notified (findings that became known
 //! exploited, stale projects, announced end of support) happen in one transaction with the
 //! enqueueing ([`queue_new_findings`], [`queue_stale`], [`queue_support_ending`]): a crash
-//! cannot lose a notification nor send it twice. Findings are marked even in organizations without an enabled webhook or email, so
-//! enabling one later does not replay old findings; stale projects are marked only when a
-//! document reports them, so a webhook enabled later still hears about projects that are
-//! already stale.
+//! cannot lose a notification nor send it twice. Findings are marked even in organizations
+//! without an enabled webhook or email, so enabling one later does not replay old findings;
+//! stale projects are marked only when a document reports them, so a webhook enabled later
+//! still hears about projects that are already stale.
 //!
 //! An organization's webhook has a [`Format`]: the generic JSON documents above, or a message
 //! for Slack or Microsoft Teams ([`crate::chat`]) that says the same thing. The format applies to
 //! `findings.new`, `projects.stale` and `versions.support_ending`; `run.failed` is always JSON.
-//! The body is rendered when the delivery is queued ([`Payload::render`]), so retries resend it unchanged.
+//! The body is rendered when the delivery is queued ([`Payload::render`]), so retries resend it
+//! unchanged.
 //!
 //! Webhook addresses are not restricted to public hosts: an organization admin can make the
 //! server post to any address it reaches. Only the status of the answer is kept, never its
