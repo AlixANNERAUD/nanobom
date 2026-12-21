@@ -173,8 +173,11 @@ without the UTF-8 byte order mark that some clients add. A document that is refu
 | Digest | The SHA-256 digest of the bytes received, in lower-case hexadecimal |
 
 The digest proves what nanobom received. Uploads made before nanobom kept documents have no
-document. A project version that is deleted, or a project that is deleted, takes its documents
-with it. How much space the documents use is explained in
+document. With `NANOBOM_DOCUMENT_RETENTION_DAYS` above 0, nanobom removes the content of the
+document of an upload older than that many days, once a day. It keeps the media type, the size,
+the digest and the time of the removal, and it never removes the document of the latest upload
+of a project version. A project version that is deleted, or a project that is deleted, takes
+its documents with it. How much space the documents use is explained in
 [Architecture](../explanation/architecture.md#resources).
 
 ### Download a stored document

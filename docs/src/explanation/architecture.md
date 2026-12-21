@@ -130,7 +130,8 @@ time. What makes it grow:
   backup. JSON SBOMs usually compress to between one fifth and one tenth of their size. For
   example, a project that uploads an SBOM of 500 KiB 100 times a day adds about 50 KiB per
   upload, which is about 5 MiB a day and 1.7 GiB a year. Measure your own SBOMs: the ratio
-  depends on how repetitive they are.
+  depends on how repetitive they are. `NANOBOM_DOCUMENT_RETENTION_DAYS` removes the content of
+  old documents ([how to](../how-to/document-retention.md)); by default, nanobom keeps them all.
 - **Run duration** depends on the number of distinct package URLs (one OSV request per 1,000) and
   on how many vulnerability records are new or modified (fetched 8 at a time). The first run of a
   large instance takes the longest; later ones reuse the cache. Watch

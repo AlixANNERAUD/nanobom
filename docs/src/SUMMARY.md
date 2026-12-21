@@ -21,6 +21,7 @@
 - [Exchange VEX statements](how-to/vex.md)
 - [Share a vulnerability report](how-to/share-report.md)
 - [Export an audit archive](how-to/audit-archive.md)
+- [Limit the storage of SBOM documents](how-to/document-retention.md)
 - [Export findings to a spreadsheet](how-to/export-findings.md)
 - [Query nanobom from an assistant (MCP)](how-to/assistant.md)
 - [Show a badge in a README](how-to/badge.md)
