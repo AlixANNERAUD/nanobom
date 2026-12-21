@@ -55,7 +55,9 @@ Give the whole ZIP file. Before you send it, check that:
 - the version in `manifest.json` is the release the auditor asks about;
 - `report.html` and `vex.cdx.json` show the findings you accept to share: they include the
   reasons of the ignores that members recorded, and the usernames in `finding-history.json`.
-  Remove or redact what you do not want to disclose, and say so in your answer;
+  If you remove or change a file to hide something, its digest in `manifest.json` no longer
+  matches and `sha256sum -c` reports it. Name the files you changed in your answer, so the
+  auditor does not read the mismatch as damage;
 - the uploads in `manifest.json` cover the build of the release. The commit and the image tag
   of each upload are in the manifest.
 
