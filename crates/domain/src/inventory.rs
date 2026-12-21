@@ -30,7 +30,7 @@ use std::{
     str::FromStr,
 };
 
-use chrono::Utc;
+use chrono::{NaiveDate, Utc};
 use cyclonedx_bom::{
     models::{
         bom::SpecVersion,
@@ -656,6 +656,10 @@ pub struct UploadSource {
     /// creates from becoming the latest. `None`: a created version becomes the latest, an
     /// existing one keeps its flag.
     pub latest: Option<bool>,
+    /// Sets the end of support of the version uploaded to
+    /// ([`crate::versions::set_support_end`]). `None` leaves it as it is: an upload cannot
+    /// clear it.
+    pub support_ends_on: Option<NaiveDate>,
 }
 
 /// The result of an upload, returned to CI.
@@ -828,7 +832,12 @@ async fn store(
         .await?;
     }
     let version_created = project_created || prepared.created;
-    let version = prepared.version;
+    let version = match source.support_ends_on {
+        Some(date) => {
+            crate::versions::apply_support_end(&transaction, prepared.version, Some(date)).await?
+        }
+        None => prepared.version,
+    };
     // Before the components, which the edges reference.
     component_dependencies::Entity::delete_many()
         .filter(component_dependencies::Column::VersionId.eq(version.id))

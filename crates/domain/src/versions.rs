@@ -16,6 +16,11 @@
 //! versions inactive and active again ([`set_active`]), mark one latest ([`set_latest`]) and
 //! delete them ([`delete`]). The latest version is always active.
 //!
+//! A version has an optional **end of support**: the last day it is supported, as a date in UTC
+//! ([`set_support_end`], or the upload's `support_ends_on`). A version is **supported** while it
+//! is active and its end of support is not in the past ([`is_supported`]). A past end of support
+//! does not change the `active` flag: it is a separate state that readers show next to it.
+//!
 //! A version an upload creates **inherits** the open and ignored findings of the latest version
 //! (`inherit`), so a release branch does not have to be triaged again; the run that follows
 //! the upload then updates them like any findings, and they are never announced as new.
@@ -27,7 +32,7 @@
 
 use std::collections::HashMap;
 
-use chrono::{DateTime, FixedOffset};
+use chrono::{DateTime, FixedOffset, NaiveDate};
 use nanobom_entity::{
     component_dependencies, components, finding_events, findings, project_versions, projects,
     sbom_uploads,
@@ -429,6 +434,19 @@ pub(crate) fn active_ids() -> SelectStatement {
         .to_owned()
 }
 
+/// Whether a version is supported on `today` (a date in UTC): it is active, and it has no end
+/// of support or that day is `today` or later. The end of support is the last supported day,
+/// inclusive.
+///
+/// This is the one place that decides it. A version made inactive is not supported whatever its
+/// date says, because nothing evaluates or announces inactive versions.
+pub fn is_supported(version: &project_versions::Model, today: NaiveDate) -> bool {
+    version.active
+        && version
+            .support_ends_on
+            .is_none_or(|ends_on| ends_on >= today)
+}
+
 /// Records an upload on a version: when it happened and whether its graph lost links.
 pub(crate) async fn record_upload(
     database: &impl ConnectionTrait,
@@ -592,6 +610,25 @@ pub async fn list(
         .collect())
 }
 
+/// Sets the end of support of a version, or clears it with `None`, in the caller's transaction,
+/// and returns the version. Nothing is written when the date does not change.
+///
+/// The record of the advance notice already sent (`support_notice_days`) belongs to one date:
+/// a new date resets it, so that the new date is announced again.
+pub(crate) async fn apply_support_end(
+    database: &impl ConnectionTrait,
+    version: project_versions::Model,
+    support_ends_on: Option<NaiveDate>,
+) -> Result<project_versions::Model> {
+    if version.support_ends_on == support_ends_on {
+        return Ok(version);
+    }
+    let mut version: project_versions::ActiveModel = version.into();
+    version.support_ends_on = Set(support_ends_on);
+    version.support_notice_days = Set(None);
+    Ok(version.update(database).await?)
+}
+
 /// Takes the write lock on a project's row for the rest of the transaction, as uploads do by
 /// updating it first: on PostgreSQL, changes to a project's versions then wait for one another
 /// and for uploads, so the cap and the latest flag hold. SQLite already serializes writers.
@@ -667,6 +704,32 @@ pub async fn set_active(
         user = actor.user_id,
         "version activity changed"
     );
+    Ok(version)
+}
+
+/// Sets the last day a version is supported, or clears it with `None`. Requires
+/// [`Permission::ManageProjects`]. Any date is accepted, a past one included: it records a
+/// version that is already out of support. See [`is_supported`] for what the date means.
+pub async fn set_support_end(
+    database: &(impl ConnectionTrait + TransactionTrait),
+    actor: &Actor,
+    project_id: i64,
+    name: &str,
+    support_ends_on: Option<NaiveDate>,
+) -> Result<project_versions::Model> {
+    let (transaction, version) = begin_change(database, actor, project_id, name).await?;
+    let changed = version.support_ends_on != support_ends_on;
+    let version = apply_support_end(&transaction, version, support_ends_on).await?;
+    transaction.commit().await?;
+    if changed {
+        tracing::info!(
+            project_id,
+            version = %version.name,
+            support_ends_on = ?version.support_ends_on,
+            user = actor.user_id,
+            "end of support of a version changed"
+        );
+    }
     Ok(version)
 }
 
