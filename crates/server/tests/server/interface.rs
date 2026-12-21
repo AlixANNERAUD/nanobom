@@ -3682,3 +3682,96 @@ async fn the_components_page_lists_a_version_page_by_page() {
     let carol = Browser::sign_in(&server, "carol").await;
     assert_eq!(carol.get(base).await.status(), StatusCode::NOT_FOUND);
 }
+
+/// An exploited vulnerability in `web` (KEV and EUVD) makes a reporting candidate once the owner
+/// turns reporting on; the candidate page shows the evidence and the reports to copy, and stays
+/// hidden from other organizations.
+#[tokio::test]
+async fn reporting_candidates_are_listed_and_shown() {
+    use nanobom_domain::reporting;
+    let server = server(&[]).await;
+    server.source.publish(
+        json!({
+            "id": "GHSA-35jh-r3h4-6jhm",
+            "modified": "2024-01-01T00:00:00Z",
+            "aliases": ["CVE-2021-23337"],
+            "summary": "Command Injection in lodash",
+            "affected": [{"package": {"ecosystem": "npm", "name": "lodash"},
+                "ranges": [{"type": "SEMVER", "events": [{"introduced": "0"}, {"fixed": "4.17.21"}]}]}]
+        }),
+        &["pkg:npm/lodash@4.17.20"],
+    );
+    let owner = local_user(&server.database, "alice", PASSWORD).await;
+    local_user(&server.database, "mallory", PASSWORD).await;
+    let organization = organizations::create(&server.database, &owner, "acme", "Acme")
+        .await
+        .unwrap();
+    let secret = tokens::create(&server.database, &owner, organization.id, None, "CI")
+        .await
+        .unwrap()
+        .secret;
+    server
+        .send(
+            Request::put("/api/organizations/acme/projects/web/sbom")
+                .header(header::AUTHORIZATION, format!("Bearer {secret}"))
+                .body(Body::from(sbom_document("cyclonedx-npm.json")))
+                .unwrap(),
+        )
+        .await;
+    server.runner.wait_until_idle().await;
+    nanobom_entity::exploitation::ActiveModel {
+        cve_id: Set("CVE-2021-23337".to_owned()),
+        known_exploited: Set(true),
+        kev_date_added: Set(Some("2022-03-01".to_owned())),
+        euvd_exploited: Set(true),
+        euvd_id: Set(Some("EUVD-2021-9696".to_owned())),
+        euvd_date_added: Set(Some("2022-03-05".to_owned())),
+        ..Default::default()
+    }
+    .insert(&server.database)
+    .await
+    .unwrap();
+    let alice = Browser::sign_in(&server, "alice").await;
+
+    let html = alice.page("/organizations/acme").await;
+    assert!(html.contains("href=\"/organizations/acme/reporting\""));
+    let page = "/organizations/acme/reporting";
+    let html = alice.page(page).await;
+    assert!(html.contains("Reporting is off"));
+    assert!(html.contains("No reporting candidates"));
+
+    let response = alice
+        .submit(page, "set_reporting", "organization=acme&enabled=true")
+        .await;
+    assert_eq!(response.status(), StatusCode::FOUND);
+    assert!(
+        location(&response).contains("1%20candidate%20detected"),
+        "{}",
+        location(&response)
+    );
+    let html = alice.page(page).await;
+    assert!(html.contains("Reporting is on"));
+    assert!(html.contains("Turn reporting off"));
+    let candidate = reporting::list(&server.database, &owner, organization.id)
+        .await
+        .unwrap()
+        .remove(0);
+    assert_eq!(candidate.vulnerability_id, "CVE-2021-23337");
+    let candidate_page = format!("/organizations/acme/reporting/{}", candidate.id);
+    assert!(html.contains(&format!("href=\"{candidate_page}\"")));
+    assert!(html.contains("To decide"));
+    assert!(html.contains("provisional"));
+
+    let html = alice.page(&candidate_page).await;
+    assert!(html.contains("CISA KEV"));
+    assert!(html.contains("ENISA EUVD") && html.contains("EUVD-2021-9696"));
+    assert!(html.contains("pkg:npm/lodash@4.17.20"), "the finding");
+    assert!(html.contains("Reports to copy"));
+    assert!(html.contains("Vulnerability notification"));
+
+    let mallory = Browser::sign_in(&server, "mallory").await;
+    for path in [page, candidate_page.as_str()] {
+        let response = mallory.get(path).await;
+        assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");
+    }
+}

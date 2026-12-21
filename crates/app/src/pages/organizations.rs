@@ -355,6 +355,14 @@ pub fn OrganizationPage() -> impl IntoView {
                             }
                         }
                     });
+                    let reporting = {
+                        let href = format!("/organizations/{slug}/reporting");
+                        view! {
+                            <LinkButton href variant=ButtonVariant::Secondary>
+                                {t!("organization.reporting")}
+                            </LinkButton>
+                        }
+                    };
                     let settings = organization.role.can_manage().then({
                         let href = format!("/organizations/{slug}/settings");
                         move || {
@@ -532,6 +540,7 @@ pub fn OrganizationPage() -> impl IntoView {
                         <PageTitle text=organization.name.clone() />
                         <Heading title=organization.name.clone() subtitle>
                             {check_now}
+                            {reporting}
                             {settings}
                         </Heading>
                         {projects}

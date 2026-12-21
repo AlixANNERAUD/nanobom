@@ -589,6 +589,34 @@ pub fn license_violations(value: nanobom_domain::licenses::Violations) -> model:
     }
 }
 
+/// A reporting candidate, with which of its deadlines passed at the time of the request.
+pub fn reporting_candidate(
+    value: nanobom_domain::reporting::Candidate,
+) -> model::ReportingCandidateRow {
+    let now = chrono::Utc::now();
+    model::ReportingCandidateRow {
+        id: value.id,
+        project_slug: value.project_slug,
+        project_name: value.project_name,
+        vulnerability_id: value.vulnerability_id,
+        state: value.state.as_str().to_owned(),
+        detected_at: value.detected_at,
+        aware_at: value.aware_at,
+        measure_available_at: value.measure_available_at,
+        deadlines: value
+            .deadlines
+            .into_iter()
+            .map(|deadline| model::ReportingDeadline {
+                step: deadline.step.as_str().to_owned(),
+                due_at: deadline.due_at,
+                provisional: deadline.provisional,
+                sent_at: deadline.sent_at,
+                overdue: deadline.is_overdue(now),
+            })
+            .collect(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::local_referer_path;
