@@ -7,6 +7,7 @@ use nanobom_domain::{
     chat::MAX_ITEMS,
     deliveries::{self, Channel, Outcome, State},
     evaluation::{NewFinding, RunOutcome, Scope, Trigger},
+    exploitation::ExploitationSource,
     notifications::{
         self, Format, NewFindingsPayload, Payload, PayloadFinding, PayloadOrganization, PayloadRun,
         PayloadStaleProject, StaleProjectsPayload, Webhook,
@@ -35,6 +36,8 @@ fn finding(id: &str) -> PayloadFinding {
         reopened: false,
         reason: "new".to_owned(),
         known_exploited: false,
+        exploited_sources: Vec::new(),
+        euvd_id: None,
         kev_due_date: None,
         epss: None,
         epss_percentile: None,
@@ -670,4 +673,24 @@ async fn changing_the_format_abandons_the_pending_deliveries() {
         .await
         .unwrap();
     assert_eq!(recent[0].state, State::Cancelled);
+}
+
+#[test]
+fn a_message_names_the_lists_that_say_a_finding_is_exploited() {
+    let mut both = finding("CVE-2021-23337");
+    both.known_exploited = true;
+    both.exploited_sources = vec![ExploitationSource::Kev, ExploitationSource::Euvd];
+    let mut only_euvd = finding("CVE-2021-44906");
+    only_euvd.known_exploited = true;
+    only_euvd.reason = "exploited".to_owned();
+    only_euvd.exploited_sources = vec![ExploitationSource::Euvd];
+    // A payload stored before the EUVD existed names no list.
+    let mut legacy = finding("GHSA-legacy");
+    legacy.known_exploited = true;
+    let message = rendered(&payload(vec![both, only_euvd, legacy]), Format::Slack);
+    let blocks = message["blocks"].as_array().unwrap();
+    let first_line = |block: &Value| block_text(block).lines().next().unwrap().to_owned();
+    assert!(first_line(&blocks[1]).ends_with("- high - known exploited (KEV, EUVD)"));
+    assert!(first_line(&blocks[2]).ends_with("- high - newly known exploited (EUVD)"));
+    assert!(first_line(&blocks[3]).ends_with("- high - known exploited"));
 }

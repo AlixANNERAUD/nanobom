@@ -47,7 +47,7 @@ use nanobom_domain::{
     access::{Actor, Reader, Role},
     dependencies::{ComponentRef, DependencyPaths},
     evaluation::{self, RunSummary},
-    exploitation::Exploitation,
+    exploitation::{Exploitation, ExploitationSource},
     findings::{
         self, EventKind, Filter, Finding, FindingDetail, Justification, Status, VersionStatus,
     },
@@ -488,6 +488,9 @@ impl From<ComponentRef> for ComponentRefBody {
 #[derive(Serialize)]
 struct ExploitationBody {
     known_exploited: bool,
+    exploited_sources: Vec<ExploitationSource>,
+    euvd_id: Option<String>,
+    euvd_date_added: Option<NaiveDate>,
     kev_date_added: Option<NaiveDate>,
     kev_due_date: Option<NaiveDate>,
     kev_ransomware: bool,
@@ -500,6 +503,9 @@ impl From<Exploitation> for ExploitationBody {
     fn from(exploitation: Exploitation) -> Self {
         Self {
             known_exploited: exploitation.known_exploited,
+            exploited_sources: exploitation.sources(),
+            euvd_id: exploitation.euvd_id,
+            euvd_date_added: exploitation.euvd_date_added,
             kev_date_added: exploitation.kev_date_added,
             kev_due_date: exploitation.kev_due_date,
             kev_ransomware: exploitation.kev_ransomware,

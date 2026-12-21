@@ -370,6 +370,9 @@ impl Exploited {
             kev_date_added: Set(Some("2022-03-01".to_owned())),
             kev_due_date: Set(Some("2022-03-22".to_owned())),
             kev_ransomware: Set(false),
+            euvd_exploited: Set(true),
+            euvd_id: Set(Some("EUVD-2021-9696".to_owned())),
+            euvd_date_added: Set(Some("2022-03-05".to_owned())),
             epss_score: Set(Some(0.75)),
             epss_percentile: Set(Some(0.98)),
             ..Default::default()
@@ -647,10 +650,17 @@ async fn payloads_carry_exploitation_data() {
     assert_eq!(first["reason"], "new");
     assert_eq!(first["known_exploited"], true);
     assert_eq!(first["kev_due_date"], "2022-03-22");
+    assert_eq!(
+        first["exploited_sources"],
+        serde_json::json!(["kev", "euvd"])
+    );
+    assert_eq!(first["euvd_id"], "EUVD-2021-9696");
     assert_eq!(first["epss"], 0.75);
     assert_eq!(first["epss_percentile"], 0.98);
     let second = &body["findings"][1];
     assert_eq!(second["known_exploited"], false);
+    assert_eq!(second["exploited_sources"], serde_json::json!([]));
+    assert!(second["euvd_id"].is_null());
     assert!(second["kev_due_date"].is_null());
     assert!(second["epss"].is_null() && second["epss_percentile"].is_null());
 }
@@ -685,4 +695,28 @@ async fn exploitation_data_follows_its_finding_when_new_and_open_findings_mix() 
     assert_eq!(exploited["epss"], 0.75);
     assert!(fixture.notified(existing).await);
     assert!(!fixture.notified(plain).await);
+}
+
+#[test]
+fn a_payload_stored_before_the_euvd_existed_is_still_read() {
+    let stored = serde_json::json!({
+        "project": "web",
+        "component": "pkg:npm/lodash@4.17.20",
+        "vulnerability": "GHSA-35jh-r3h4-6jhm",
+        "aliases": ["CVE-2021-23337"],
+        "severity": "high",
+        "cvss_score": 7.2,
+        "summary": null,
+        "reopened": false,
+        "reason": "new",
+        "known_exploited": true,
+        "kev_due_date": "2022-03-22",
+        "epss": null,
+        "epss_percentile": null,
+        "introduced_via": [],
+        "url": "https://nanobom.example.org/findings/7"
+    });
+    let finding: notifications::PayloadFinding = serde_json::from_value(stored).unwrap();
+    assert!(finding.known_exploited);
+    assert!(finding.exploited_sources.is_empty() && finding.euvd_id.is_none());
 }

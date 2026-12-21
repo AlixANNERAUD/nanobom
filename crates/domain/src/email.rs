@@ -387,15 +387,20 @@ fn severity(severity: Severity, locale: Locale) -> &'static str {
 
 /// The words that follow a finding's identifier.
 fn tags(finding: &PayloadFinding, locale: Locale) -> String {
-    let mut tags = vec![severity(finding.severity, locale)];
+    let mut tags = vec![severity(finding.severity, locale).to_owned()];
     if finding.reopened {
-        tags.push(t!("email.tags.reopened", locale = locale));
+        tags.push(t!("email.tags.reopened", locale = locale).to_owned());
     }
     if finding.known_exploited {
-        tags.push(if finding.reason == "exploited" {
+        let tag = if finding.reason == "exploited" {
             t!("email.tags.newly_known_exploited", locale = locale)
         } else {
             t!("email.tags.known_exploited", locale = locale)
+        };
+        // Names the lists that say so; a payload stored before the EUVD existed names none.
+        tags.push(match finding.exploited_by().as_str() {
+            "" => tag.to_owned(),
+            sources => format!("{tag} ({sources})"),
         });
     }
     tags.join(", ")

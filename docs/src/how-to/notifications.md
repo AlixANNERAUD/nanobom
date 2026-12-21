@@ -54,8 +54,8 @@ nanobom posts to a Slack [Incoming Webhook](https://docs.slack.dev/messaging/sen
 
 The next run that opens findings posts a message with a header (organization, number of
 findings, highest severity), then up to 10 findings: the vulnerability identifier linking to its
-page in nanobom, the component, the severity, whether it is known exploited and which direct
-dependency introduces it. A last line counts the findings left out and links to the
+page in nanobom, the component, the severity, whether it is known exploited (and which lists say
+so) and which direct dependency introduces it. A last line counts the findings left out and links to the
 organization. Messages are in English whatever the language of the interface; what they contain
 is in the [webhook reference](../reference/webhooks.md#slack-messages).
 

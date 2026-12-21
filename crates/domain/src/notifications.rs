@@ -66,7 +66,7 @@ use crate::{
     email::{self, Language, Mailer},
     error::{Error, Result},
     evaluation::{self, RunOutcome, Scope},
-    exploitation::{self, Exploitation, QUERY_CHUNK},
+    exploitation::{self, Exploitation, ExploitationSource, QUERY_CHUNK},
     problem::Problem,
     staleness,
 };
@@ -244,6 +244,18 @@ pub struct PayloadRun {
     pub started_at: DateTime<FixedOffset>,
 }
 
+impl PayloadFinding {
+    /// The short names of the sources that list the finding as exploited, as `KEV, EUVD`; empty
+    /// when none is named.
+    pub(crate) fn exploited_by(&self) -> String {
+        self.exploited_sources
+            .iter()
+            .map(|source| source.label())
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PayloadFinding {
     pub project: String,
@@ -258,7 +270,15 @@ pub struct PayloadFinding {
     /// Why the finding is delivered: `new`, `reopened` or `exploited` (an open finding that
     /// became known exploited).
     pub reason: String,
+    /// Any source lists a CVE of the finding as exploited.
     pub known_exploited: bool,
+    /// The sources that list it, in the order `kev`, `euvd`. Payloads stored before the EUVD
+    /// existed have none; they are delivered as they were.
+    #[serde(default)]
+    pub exploited_sources: Vec<ExploitationSource>,
+    /// The EUVD identifier of a CVE of the finding that the EUVD lists as exploited.
+    #[serde(default)]
+    pub euvd_id: Option<String>,
     pub kev_due_date: Option<NaiveDate>,
     pub epss: Option<f64>,
     pub epss_percentile: Option<f64>,
@@ -875,6 +895,8 @@ pub async fn new_findings_deliveries(
                     reopened: entry.reason == Reason::Reopened,
                     reason: entry.reason.as_str().to_owned(),
                     known_exploited: entry.exploitation.known_exploited,
+                    exploited_sources: entry.exploitation.sources(),
+                    euvd_id: entry.exploitation.euvd_id.clone(),
                     kev_due_date: entry.exploitation.kev_due_date,
                     epss: entry.exploitation.epss_score,
                     epss_percentile: entry.exploitation.epss_percentile,

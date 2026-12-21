@@ -198,7 +198,7 @@
                 "false"
               ]
             },
-            "description": "`true` for findings with a known exploited CVE only."
+            "description": "`true` for findings with a CVE that the CISA KEV catalog or the ENISA EUVD lists as exploited only."
           },
           {
             "name": "ecosystem",
@@ -924,7 +924,7 @@
           "known_exploited": {
             "type": "integer",
             "minimum": 0,
-            "description": "Open issues with a CVE in the CISA KEV catalog, counted like `open`."
+            "description": "Open issues with a CVE that the CISA KEV catalog or the ENISA EUVD lists as exploited, counted like `open`."
           },
           "url": {
             "type": "string",
@@ -1062,7 +1062,33 @@
         "properties": {
           "known_exploited": {
             "type": "boolean",
-            "description": "A CVE of the finding is in the CISA KEV catalog."
+            "description": "A CVE of the finding is listed as exploited by any source: the CISA KEV catalog or the ENISA EUVD."
+          },
+          "exploited_sources": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "kev",
+                "euvd"
+              ]
+            },
+            "description": "The sources that list a CVE of the finding as exploited: `kev` (CISA), `euvd` (ENISA). More lists can be added later: ignore values you do not know. Empty when `known_exploited` is false."
+          },
+          "euvd_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The EUVD identifier (`EUVD-YYYY-NNNNN`) of a CVE that the EUVD lists as exploited."
+          },
+          "euvd_date_added": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "The day the EUVD list first named a CVE of the finding."
           },
           "kev_date_added": {
             "type": [
@@ -1109,6 +1135,9 @@
         },
         "required": [
           "known_exploited",
+          "exploited_sources",
+          "euvd_id",
+          "euvd_date_added",
           "kev_date_added",
           "kev_due_date",
           "kev_ransomware",

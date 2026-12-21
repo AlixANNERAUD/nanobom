@@ -422,6 +422,11 @@ async fn fail_on_exploited_fails_uploads_with_known_exploited_findings() {
     assert_eq!(body["error"], "1 open finding is known exploited");
     assert_eq!(body["evaluation"]["known_exploited"], 1);
     assert_eq!(body["evaluation"]["findings"][0]["known_exploited"], true);
+    assert_eq!(
+        body["evaluation"]["findings"][0]["exploited_sources"],
+        json!(["kev"])
+    );
+    assert!(body["evaluation"]["findings"][0]["euvd_id"].is_null());
 }
 
 /// Sets the license policy of `acme`, created by [`acme_token`]: the given action for MIT,
