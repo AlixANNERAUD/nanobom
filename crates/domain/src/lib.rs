@@ -84,6 +84,7 @@ pub mod chat;
 pub mod database;
 pub mod deliveries;
 pub mod dependencies;
+pub mod documents;
 pub mod email;
 pub mod error;
 pub mod evaluation;

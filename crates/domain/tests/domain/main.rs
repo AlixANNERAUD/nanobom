@@ -6,6 +6,7 @@ mod components;
 mod database;
 mod deliveries;
 mod dependencies;
+mod documents;
 mod email;
 mod exploitation;
 mod findings;

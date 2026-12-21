@@ -3235,6 +3235,7 @@ dependencies = [
  "chrono",
  "cyclonedx-bom",
  "embedded-i18n",
+ "flate2",
  "getrandom 0.4.3",
  "lettre",
  "nanobom-domain",

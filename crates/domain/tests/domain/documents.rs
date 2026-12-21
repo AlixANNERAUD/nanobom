@@ -1,0 +1,390 @@
+//! The SBOM documents kept with uploads: stored as received, read back with the authorization of
+//! the project's other data.
+
+use std::io::Read;
+
+use nanobom_domain::{
+    Error,
+    access::{Actor, Reader},
+    documents::{self, CYCLONEDX_MEDIA_TYPE, SPDX_MEDIA_TYPE},
+    inventory::{self, UploadSource},
+    organizations, projects, testing,
+    tokens::{self, Scope},
+    users::{self, NewUser},
+    versions,
+};
+use nanobom_entity::{sbom_documents, upload_tokens};
+use sea_orm::{DatabaseConnection, EntityTrait, PaginatorTrait};
+use sha2::{Digest, Sha256};
+
+fn sbom(name: &str) -> Vec<u8> {
+    let path = format!("{}/tests/fixtures/sboms/{name}", env!("CARGO_MANIFEST_DIR"));
+    std::fs::read(path).expect("the fixture")
+}
+
+fn hexadecimal(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+async fn user(database: &DatabaseConnection, username: &str) -> Actor {
+    let user = users::create(
+        database,
+        NewUser {
+            username: username.to_owned(),
+            ..NewUser::default()
+        },
+        false,
+    )
+    .await
+    .unwrap();
+    Actor::from_user(&user)
+}
+
+struct Fixture {
+    database: DatabaseConnection,
+    owner: Actor,
+    organization: i64,
+    web: i64,
+    token: upload_tokens::Model,
+}
+
+async fn fixture_with_project() -> Fixture {
+    let database = testing::database().await;
+    let owner = user(&database, "owner").await;
+    let acme = organizations::create(&database, &owner, "acme", "Acme")
+        .await
+        .unwrap();
+    let web = projects::create(&database, &owner, acme.id, "web", "Web")
+        .await
+        .unwrap();
+    let created = tokens::create(&database, &owner, acme.id, None, "CI")
+        .await
+        .unwrap();
+    let token = tokens::authenticate(&database, &created.secret)
+        .await
+        .unwrap()
+        .unwrap();
+    Fixture {
+        database,
+        owner,
+        organization: acme.id,
+        web: web.id,
+        token,
+    }
+}
+
+impl Fixture {
+    async fn upload(&self, document: &[u8], version: Option<&str>) -> i64 {
+        inventory::ingest(
+            &self.database,
+            &self.token,
+            "acme",
+            "web",
+            inventory::parse(document).unwrap(),
+            UploadSource {
+                version: version.map(str::to_owned),
+                ..UploadSource::default()
+            },
+        )
+        .await
+        .unwrap()
+        .upload_id
+    }
+}
+
+fn read_all(mut document: documents::Document) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    document.take_reader().read_to_end(&mut bytes).unwrap();
+    bytes
+}
+
+#[tokio::test]
+async fn a_document_is_stored_as_received_with_its_digest() {
+    let fixture = fixture_with_project().await;
+    // Not minified: the bytes of the upload are kept, whitespace included.
+    let received = sbom("cyclonedx-npm.json");
+    let upload = fixture.upload(&received, None).await;
+
+    let document = documents::of_upload(&fixture.database, &fixture.owner, "acme", "web", upload)
+        .await
+        .unwrap();
+    assert_eq!(document.media_type, CYCLONEDX_MEDIA_TYPE);
+    assert_eq!(document.extension(), "cdx.json");
+    assert_eq!(document.size, received.len() as u64);
+    assert_eq!(document.digest, hexadecimal(&received));
+    assert_eq!(document.upload.id, upload);
+    assert_eq!(document.organization_slug, "acme");
+    assert_eq!(document.project_slug, "web");
+    assert_eq!(read_all(document), received);
+}
+
+#[tokio::test]
+async fn an_spdx_document_has_the_spdx_media_type() {
+    let fixture = fixture_with_project().await;
+    let received = sbom("syft-spdx.json");
+    let upload = fixture.upload(&received, None).await;
+
+    let document = documents::of_upload(&fixture.database, &fixture.owner, "acme", "web", upload)
+        .await
+        .unwrap();
+    assert_eq!(document.media_type, SPDX_MEDIA_TYPE);
+    assert_eq!(document.extension(), "spdx.json");
+    assert_eq!(read_all(document), received);
+}
+
+#[tokio::test]
+async fn the_document_is_stored_compressed() {
+    let fixture = fixture_with_project().await;
+    let received = sbom("syft.json");
+    fixture.upload(&received, None).await;
+
+    let row = sbom_documents::Entity::find()
+        .one(&fixture.database)
+        .await
+        .unwrap()
+        .unwrap();
+    let stored = row.content.expect("the content");
+    assert!(
+        stored.len() < received.len() / 2,
+        "{} stored bytes for {} received",
+        stored.len(),
+        received.len()
+    );
+}
+
+#[tokio::test]
+async fn a_rejected_document_stores_nothing() {
+    let fixture = fixture_with_project().await;
+    assert!(inventory::parse(b"not json").is_err());
+    // A valid document that the upload refuses: the version name is not valid.
+    let outcome = inventory::ingest(
+        &fixture.database,
+        &fixture.token,
+        "acme",
+        "web",
+        inventory::parse(&sbom("cyclonedx-npm.json")).unwrap(),
+        UploadSource {
+            version: Some("not valid".to_owned()),
+            ..UploadSource::default()
+        },
+    )
+    .await;
+    assert!(matches!(outcome, Err(Error::Invalid(_))), "{outcome:?}");
+    assert_eq!(
+        sbom_documents::Entity::find()
+            .count(&fixture.database)
+            .await
+            .unwrap(),
+        0
+    );
+}
+
+#[tokio::test]
+async fn every_upload_keeps_its_document_and_the_latest_of_a_version_is_the_newest() {
+    let fixture = fixture_with_project().await;
+    let first = sbom("cyclonedx-npm.json");
+    let second = sbom("cyclonedx-py.json");
+    let other_version = sbom("syft.json");
+    let first_upload = fixture.upload(&first, Some("1.0")).await;
+    let second_upload = fixture.upload(&second, Some("1.0")).await;
+    fixture.upload(&other_version, Some("2.0")).await;
+
+    let old = documents::of_upload(
+        &fixture.database,
+        &fixture.owner,
+        "acme",
+        "web",
+        first_upload,
+    )
+    .await
+    .unwrap();
+    assert_eq!(old.version, "1.0");
+    assert_eq!(read_all(old), first);
+
+    let latest = documents::latest_of_version(
+        &fixture.database,
+        &fixture.owner,
+        "acme",
+        "web",
+        Some("1.0"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(latest.upload.id, second_upload);
+    assert_eq!(read_all(latest), second);
+
+    // `None` is the project's latest version, the one created last.
+    let latest =
+        documents::latest_of_version(&fixture.database, &fixture.owner, "acme", "web", None)
+            .await
+            .unwrap();
+    assert_eq!(latest.version, "2.0");
+    assert_eq!(read_all(latest), other_version);
+
+    assert!(matches!(
+        documents::latest_of_version(
+            &fixture.database,
+            &fixture.owner,
+            "acme",
+            "web",
+            Some("9.9")
+        )
+        .await,
+        Err(Error::NotFound)
+    ));
+}
+
+#[tokio::test]
+async fn an_upload_without_a_document_is_not_found() {
+    let fixture = fixture_with_project().await;
+    let upload = fixture.upload(&sbom("syft.json"), None).await;
+    // What an upload made before nanobom kept documents looks like.
+    sbom_documents::Entity::delete_by_id(upload)
+        .exec(&fixture.database)
+        .await
+        .unwrap();
+
+    assert!(matches!(
+        documents::of_upload(&fixture.database, &fixture.owner, "acme", "web", upload).await,
+        Err(Error::NotFound)
+    ));
+    assert!(matches!(
+        documents::latest_of_version(&fixture.database, &fixture.owner, "acme", "web", None).await,
+        Err(Error::NotFound)
+    ));
+}
+
+#[tokio::test]
+async fn deleting_a_version_or_a_project_deletes_its_documents() {
+    let fixture = fixture_with_project().await;
+    fixture
+        .upload(&sbom("cyclonedx-npm.json"), Some("1.0"))
+        .await;
+    fixture.upload(&sbom("syft.json"), Some("2.0")).await;
+    let count = || async {
+        sbom_documents::Entity::find()
+            .count(&fixture.database)
+            .await
+            .unwrap()
+    };
+    assert_eq!(count().await, 2);
+
+    versions::delete(&fixture.database, &fixture.owner, fixture.web, "1.0")
+        .await
+        .unwrap();
+    assert_eq!(count().await, 1);
+
+    projects::delete(&fixture.database, &fixture.owner, fixture.web)
+        .await
+        .unwrap();
+    assert_eq!(count().await, 0);
+}
+
+#[tokio::test]
+async fn reading_a_document_needs_access_to_the_project() {
+    let fixture = fixture_with_project().await;
+    let upload = fixture.upload(&sbom("syft.json"), None).await;
+
+    // Another organization's owner, and a user in no organization: not found, never forbidden.
+    let stranger = user(&fixture.database, "stranger").await;
+    let globex = organizations::create(&fixture.database, &stranger, "globex", "Globex")
+        .await
+        .unwrap();
+    let outsider = user(&fixture.database, "outsider").await;
+    for reader in [&stranger, &outsider] {
+        assert!(matches!(
+            documents::of_upload(&fixture.database, reader, "acme", "web", upload).await,
+            Err(Error::NotFound)
+        ));
+        assert!(matches!(
+            documents::latest_of_version(&fixture.database, reader, "acme", "web", None).await,
+            Err(Error::NotFound)
+        ));
+    }
+
+    // The upload id is no way around the project: it must belong to the project in the path.
+    projects::create(&fixture.database, &stranger, globex.id, "other", "Other")
+        .await
+        .unwrap();
+    assert!(matches!(
+        documents::of_upload(&fixture.database, &stranger, "globex", "other", upload).await,
+        Err(Error::NotFound)
+    ));
+}
+
+#[tokio::test]
+async fn tokens_read_documents_within_their_reach() {
+    let fixture = fixture_with_project().await;
+    let upload = fixture.upload(&sbom("syft.json"), None).await;
+    projects::create(
+        &fixture.database,
+        &fixture.owner,
+        fixture.organization,
+        "api",
+        "API",
+    )
+    .await
+    .unwrap();
+
+    let mut readers = Vec::new();
+    for (project, scope) in [
+        (None, Scope::Read),
+        (Some("web"), Scope::Read),
+        (Some("api"), Scope::Read),
+    ] {
+        let created = tokens::create_with_scope(
+            &fixture.database,
+            &fixture.owner,
+            fixture.organization,
+            project,
+            "reader",
+            scope,
+        )
+        .await
+        .unwrap();
+        readers.push(
+            tokens::authenticate(&fixture.database, &created.secret)
+                .await
+                .unwrap()
+                .unwrap(),
+        );
+    }
+    // An upload token reads too, as it does everywhere else.
+    for token in [&readers[0], &readers[1], &fixture.token] {
+        documents::of_upload(
+            &fixture.database,
+            Reader::from(token),
+            "acme",
+            "web",
+            upload,
+        )
+        .await
+        .unwrap();
+    }
+    // A token of another project of the organization does not reach this one.
+    assert!(matches!(
+        documents::of_upload(
+            &fixture.database,
+            Reader::from(&readers[2]),
+            "acme",
+            "web",
+            upload
+        )
+        .await,
+        Err(Error::NotFound)
+    ));
+    assert!(matches!(
+        documents::latest_of_version(
+            &fixture.database,
+            Reader::from(&readers[2]),
+            "acme",
+            "web",
+            None
+        )
+        .await,
+        Err(Error::NotFound)
+    ));
+}
