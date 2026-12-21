@@ -1,7 +1,7 @@
 //! Uploads to named project versions: creation, the latest flag, the cap, inheritance of the
 //! latest version's triage, notifications and counts across versions.
 
-use std::sync::Arc;
+use std::{future::Future, sync::Arc};
 
 use chrono::{Duration, NaiveDate, Utc};
 use nanobom_domain::{
@@ -2058,4 +2058,232 @@ async fn known_exploited_findings_of_unsupported_versions_are_still_announced() 
     end_support(&fixture, project, "1.0", Some("2999-12-31")).await;
     let run = fixture.run().await;
     assert_eq!(run_deliveries(&fixture, &run).await.len(), 0);
+}
+
+/// A version of the project, read back by name.
+async fn stored(fixture: &Fixture, name: &str) -> project_versions::Model {
+    fixture
+        .versions()
+        .await
+        .into_iter()
+        .find(|version| version.name == name)
+        .unwrap()
+}
+
+/// The date `days` days from today, as text.
+fn in_days(days: i64) -> String {
+    (Utc::now().date_naive() + Duration::days(days)).to_string()
+}
+
+fn announcements(
+    fixture: &Fixture,
+    steps: &[u32],
+    email: bool,
+) -> impl Future<Output = Vec<notifications::Delivery<notifications::SupportEndingPayload>>> {
+    let database = fixture.database.clone();
+    let steps = steps.to_vec();
+    async move {
+        notifications::support_ending_deliveries(
+            &database,
+            &steps,
+            &"https://nanobom.example.org/".parse().unwrap(),
+            email,
+        )
+        .await
+        .unwrap()
+    }
+}
+
+#[tokio::test]
+async fn the_notice_step_is_the_smallest_one_not_yet_announced() {
+    let fixture = Fixture::new().await;
+    fixture.upload(Some("1.0"), None, &[EXPRESS]).await;
+    let mut version = stored(&fixture, "1.0").await;
+    let today = date("2027-03-15");
+    let steps = [90, 30, 7];
+    let step = |version: &project_versions::Model| versions::notice_step(version, &steps, today);
+
+    // Nothing declared, or too far away.
+    assert_eq!(step(&version), None);
+    version.support_ends_on = Some(date("2027-08-01"));
+    assert_eq!(step(&version), None, "139 days away");
+    // The nearest step wins, and covers the larger ones.
+    version.support_ends_on = Some(date("2027-05-20"));
+    assert_eq!(step(&version), Some(90), "66 days away");
+    version.support_ends_on = Some(date("2027-04-10"));
+    assert_eq!(step(&version), Some(30), "26 days away");
+    version.support_ends_on = Some(date("2027-03-18"));
+    assert_eq!(
+        step(&version),
+        Some(7),
+        "3 days away: one notice, not three"
+    );
+    // The boundaries: a step is reached exactly N days before, and the last day counts.
+    version.support_ends_on = Some(date("2027-06-13"));
+    assert_eq!(step(&version), Some(90), "90 days away");
+    version.support_ends_on = Some(date("2027-03-15"));
+    assert_eq!(step(&version), Some(7), "the last supported day");
+    version.support_ends_on = Some(date("2027-03-14"));
+    assert_eq!(step(&version), None, "yesterday");
+    // Steps already announced do not come back; the next smaller one does.
+    version.support_ends_on = Some(date("2027-04-10"));
+    version.support_notice_days = Some(30);
+    assert_eq!(step(&version), None);
+    version.support_ends_on = Some(date("2027-03-18"));
+    assert_eq!(step(&version), Some(7));
+    version.support_notice_days = Some(7);
+    assert_eq!(step(&version), None);
+    // Inactive versions are not announced, and a step of zero is ignored.
+    version.support_notice_days = None;
+    version.active = false;
+    assert_eq!(step(&version), None);
+    version.active = true;
+    assert_eq!(versions::notice_step(&version, &[0], today), None);
+    assert_eq!(versions::notice_step(&version, &[], today), None);
+}
+
+#[tokio::test]
+async fn a_version_near_its_end_of_support_is_announced_once_per_step() {
+    let fixture = Fixture::new().await;
+    webhook(&fixture).await;
+    let project = fixture
+        .upload(Some("1.0"), None, &[EXPRESS])
+        .await
+        .project_id;
+    fixture.upload(Some("2.0"), None, &[EXPRESS]).await;
+    end_support(&fixture, project, "1.0", Some(&in_days(20))).await;
+    // Far away: not announced. Past and undeclared ends are covered by other tests.
+    end_support(&fixture, project, "2.0", Some(&in_days(200))).await;
+
+    let deliveries = announcements(&fixture, &[30, 7], false).await;
+    assert_eq!(deliveries.len(), 1);
+    let payload = &deliveries[0].payload;
+    assert_eq!(payload.event, "versions.support_ending");
+    assert_eq!(payload.organization.slug, "acme");
+    assert_eq!(payload.versions.len(), 1);
+    let listed = &payload.versions[0];
+    assert_eq!(listed.project, "web");
+    assert_eq!(listed.version, "1.0");
+    assert_eq!(listed.support_ends_on.to_string(), in_days(20));
+    assert_eq!(listed.days_left, 20);
+    assert_eq!(
+        listed.url,
+        "https://nanobom.example.org/organizations/acme/projects/web?version=1.0"
+    );
+    assert_eq!(stored(&fixture, "1.0").await.support_notice_days, Some(30));
+    assert_eq!(stored(&fixture, "2.0").await.support_notice_days, None);
+
+    // The step is recorded: the next call has nothing to announce.
+    assert_eq!(announcements(&fixture, &[30, 7], false).await.len(), 0);
+
+    // Time passes: the version comes within the next step.
+    let mut version: project_versions::ActiveModel = stored(&fixture, "1.0").await.into();
+    version.support_ends_on = Set(Some(date(&in_days(5))));
+    version.update(&fixture.database).await.unwrap();
+    let deliveries = announcements(&fixture, &[30, 7], false).await;
+    assert_eq!(deliveries.len(), 1);
+    assert_eq!(deliveries[0].payload.versions[0].days_left, 5);
+    assert_eq!(stored(&fixture, "1.0").await.support_notice_days, Some(7));
+    assert_eq!(announcements(&fixture, &[30, 7], false).await.len(), 0);
+
+    // A new end of support is announced again.
+    end_support(&fixture, project, "1.0", Some(&in_days(10))).await;
+    assert_eq!(announcements(&fixture, &[30, 7], false).await.len(), 1);
+    // No steps, or only zero: the feature is off.
+    end_support(&fixture, project, "1.0", Some(&in_days(3))).await;
+    assert_eq!(announcements(&fixture, &[], false).await.len(), 0);
+    assert_eq!(announcements(&fixture, &[0], false).await.len(), 0);
+}
+
+#[tokio::test]
+async fn announcements_follow_the_destinations_and_the_states_of_versions() {
+    let fixture = Fixture::new().await;
+    let project = fixture
+        .upload(Some("1.0"), None, &[EXPRESS])
+        .await
+        .project_id;
+    fixture.upload(Some("2.0"), None, &[EXPRESS]).await;
+    end_support(&fixture, project, "1.0", Some(&in_days(10))).await;
+
+    // No destination: nothing is sent and nothing is recorded, so a destination enabled later
+    // still hears about it.
+    assert_eq!(announcements(&fixture, &[30], false).await.len(), 0);
+    assert_eq!(stored(&fixture, "1.0").await.support_notice_days, None);
+    // A webhook that wants known exploited findings of high severity only still gets it:
+    // this is not a finding.
+    notifications::set(
+        &fixture.database,
+        &fixture.owner,
+        fixture.organization,
+        &Webhook {
+            url: "https://hooks.example.org/nanobom".to_owned(),
+            minimum_severity: Severity::Critical,
+            enabled: true,
+            exploited_only: true,
+            format: Format::Json,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(announcements(&fixture, &[30], false).await.len(), 1);
+
+    // An inactive version, and a version already out of support, are not announced.
+    end_support(&fixture, project, "1.0", Some(&in_days(10))).await;
+    versions::set_active(&fixture.database, &fixture.owner, project, "1.0", false)
+        .await
+        .unwrap();
+    assert_eq!(announcements(&fixture, &[30], false).await.len(), 0);
+    versions::set_active(&fixture.database, &fixture.owner, project, "1.0", true)
+        .await
+        .unwrap();
+    end_support(&fixture, project, "1.0", Some(&in_days(-1))).await;
+    assert_eq!(announcements(&fixture, &[30], false).await.len(), 0);
+}
+
+#[tokio::test]
+async fn announcements_are_rendered_for_every_destination() {
+    let fixture = Fixture::new().await;
+    webhook(&fixture).await;
+    let project = fixture.upload(None, None, &[EXPRESS]).await.project_id;
+    end_support(&fixture, project, "", Some(&in_days(0))).await;
+    let deliveries = announcements(&fixture, &[30], false).await;
+    let payload = &deliveries[0].payload;
+
+    let json: serde_json::Value = serde_json::from_str(&payload.render(Format::Json)).unwrap();
+    assert_eq!(json["event"], "versions.support_ending");
+    assert_eq!(json["versions"][0]["version"], "");
+    assert_eq!(json["versions"][0]["days_left"], 0);
+    assert_eq!(json["versions"][0]["support_ends_on"], in_days(0));
+    let slack: serde_json::Value = serde_json::from_str(&payload.render(Format::Slack)).unwrap();
+    assert_eq!(slack["text"], "Acme: the support of 1 version ends soon");
+    let section = slack["blocks"].to_string();
+    assert!(section.contains("`unnamed version`"), "{section}");
+    assert!(section.contains("last supported day is today"), "{section}");
+    let teams = payload.render(Format::Teams);
+    assert!(
+        teams.contains("the support of 1 version ends soon"),
+        "{teams}"
+    );
+    assert!(teams.contains("unnamed version"), "{teams}");
+
+    let english = payload
+        .email(nanobom_domain::email::Language::English)
+        .unwrap();
+    assert_eq!(
+        english.subject,
+        "nanobom: the support of 1 version ends soon"
+    );
+    assert!(
+        english.text.contains("last supported day is today"),
+        "{}",
+        english.text
+    );
+    let french = payload
+        .email(nanobom_domain::email::Language::French)
+        .unwrap();
+    assert_eq!(
+        french.subject,
+        "nanobom : le support de 1 version se termine bientôt"
+    );
+    assert!(french.text.contains("version sans nom"), "{}", french.text);
 }

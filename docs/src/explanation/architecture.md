@@ -54,7 +54,7 @@ run request (upload, schedule, manual)
         └─► if it succeeded: exploitation data (KEV, EUVD, EPSS) refreshed for the scope (≤ 60 s)
         └─► uploads waiting for this run are answered
         └─► gauges updated; webhook documents and emails queued and sent (findings.new;
-            projects.stale after scheduled runs), or run.failed to the failure webhook
+            projects.stale and versions.support_ending after scheduled runs), or run.failed to the failure webhook
 
 delivery retry loop (every 30 s): due webhook posts and emails sent again, a few at a time;
   delivered and abandoned ones deleted after 30 days

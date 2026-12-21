@@ -54,6 +54,7 @@ See [Run on PostgreSQL](../how-to/postgresql.md).
 | `NANOBOM_OSV_URL` | `--osv-url` | `https://api.osv.dev/` | The OSV API, or a compatible mirror offering `/v1/querybatch` and `/v1/vulns/{id}`. |
 | `NANOBOM_MAXIMUM_SBOM_SIZE` | `--maximum-sbom-size` | `16` | Largest accepted SBOM, in MiB. Parsing takes a few times this much memory. |
 | `NANOBOM_STALE_AFTER_DAYS` | `--stale-after-days` | `30` | Days without an SBOM after which a project is stale; `0` turns the feature off. |
+| `NANOBOM_SUPPORT_NOTICE_DAYS` | `--support-notice-days` | `30` | Advance notice steps, in days, before the end of support of a version, separated by commas (`90,30,7`). Each step is announced once, as a [`versions.support_ending`](webhooks.md#versionssupport_ending) document, after a scheduled run: `NANOBOM_SCHEDULE=off` turns the notices off too, and a schedule on weekdays announces a step at the next weekday. Each step is at most `3650` days. `0` turns the notices off. |
 | `NANOBOM_FAILURE_WEBHOOK_URL` | `--failure-webhook-url` | | Receives a [`run.failed`](webhooks.md#runfailed) document when a run fails. |
 
 ## Email

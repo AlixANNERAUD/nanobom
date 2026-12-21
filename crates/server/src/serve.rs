@@ -163,6 +163,7 @@ pub async fn run(
         public_url: options.public_url.clone(),
         failure_webhook: options.failure_webhook_url.clone(),
         stale_after_days: options.stale_after_days,
+        support_notice_days: options.support_notice_days.clone(),
         exploitation_refresh_timeout: runner::EXPLOITATION_REFRESH_TIMEOUT,
     };
     deliveries::cancel_outdated_failures(&database, settings.failure_webhook.as_ref()).await;

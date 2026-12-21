@@ -20,24 +20,24 @@
 //!
 //! Only the webhook settings ([`get`], [`set`], [`delete`]) take an actor. The rest is called
 //! by the run worker after a run, with no actor; isolation then rests on grouping: a
-//! `findings.new`, `projects.stale` or `versions.support_ending` document is built per organization from that
-//! organization's projects only, and goes to that organization's webhook and email recipients
-//! only. `run.failed`,
-//! whose error may name packages of any organization, goes to the instance's failure webhook,
-//! configured by the operator, never to an organization.
+//! `findings.new`, `projects.stale` or `versions.support_ending` document is built per
+//! organization from that organization's projects only, and goes to that organization's webhook
+//! and email recipients only. `run.failed`, whose error may name packages of any organization,
+//! goes to the instance's failure webhook, configured by the operator, never to an organization.
 //!
 //! Preparing a document and marking what it reports as notified (findings that became known
 //! exploited, stale projects, announced end of support) happen in one transaction with the
-//! enqueueing ([`queue_new_findings`], [`queue_stale`], [`queue_support_ending`]): a crash cannot lose a notification nor send it
-//! twice. Findings are marked even in organizations without an enabled webhook or email, so
-//! enabling one later does not replay old findings; stale projects are marked only when a
-//! document reports them, so a webhook enabled later still hears about projects that are
-//! already stale.
+//! enqueueing ([`queue_new_findings`], [`queue_stale`], [`queue_support_ending`]): a crash
+//! cannot lose a notification nor send it twice. Findings are marked even in organizations
+//! without an enabled webhook or email, so enabling one later does not replay old findings;
+//! stale projects are marked only when a document reports them, so a webhook enabled later
+//! still hears about projects that are already stale.
 //!
 //! An organization's webhook has a [`Format`]: the generic JSON documents above, or a message
 //! for Slack or Microsoft Teams ([`crate::chat`]) that says the same thing. The format applies to
-//! `findings.new`, `projects.stale` and `versions.support_ending`; `run.failed` is always JSON. The body is rendered when
-//! the delivery is queued ([`Payload::render`]), so retries resend it unchanged.
+//! `findings.new`, `projects.stale` and `versions.support_ending`; `run.failed` is always JSON.
+//! The body is rendered when the delivery is queued ([`Payload::render`]), so retries resend it
+//! unchanged.
 //!
 //! Webhook addresses are not restricted to public hosts: an organization admin can make the
 //! server post to any address it reaches. Only the status of the answer is kept, never its
@@ -1075,9 +1075,10 @@ fn version_link(public_url: &Url, organization: &str, project: &str, version: &s
 /// The `versions.support_ending` deliveries to make: one per organization and destination (an
 /// enabled webhook, email recipients when `email` is on) for the versions due for an advance
 /// notice ([`crate::versions::notice_step`] with `steps`), whatever the destination's minimum
-/// severity and `exploited_only`. The step announced is recorded on each version, so that the
-/// next call announces only the next step, and a new end of support starts over
-/// ([`crate::versions::set_support_end`]).
+/// severity and `exploited_only`. The step announced is recorded on each version
+/// (`versions::claim_notice`), so that the next call announces only the next step, and
+/// a new end of support starts over ([`crate::versions::set_support_end`]). A version changed
+/// since it was read is left to the next call.
 ///
 /// An organization without a destination records nothing: a destination enabled later still
 /// hears about versions whose end of support is near.
@@ -1110,7 +1111,6 @@ pub async fn support_ending_deliveries(
         }
     }
     let mut deliveries = Vec::new();
-    let mut recorded = Vec::new();
     for (organization_id, mut listed) in by_organization {
         let destinations = destinations(database, organization_id, email).await?;
         if destinations.is_empty() {
@@ -1122,18 +1122,28 @@ pub async fn support_ending_deliveries(
         else {
             continue;
         };
+        // Claimed before the document is built: a version changed or announced since it was
+        // read is not the caller's to announce.
+        let mut claimed = Vec::with_capacity(listed.len());
+        for entry in listed.drain(..) {
+            if crate::versions::claim_notice(database, entry.1, entry.2).await? {
+                claimed.push(entry);
+            }
+        }
+        if claimed.is_empty() {
+            continue;
+        }
         // The nearest end first, then a stable order.
-        listed.sort_by(|(left_project, left, _), (right_project, right, _)| {
+        claimed.sort_by(|(left_project, left, _), (right_project, right, _)| {
             (left.support_ends_on, &left_project.slug, &left.name).cmp(&(
                 right.support_ends_on,
                 &right_project.slug,
                 &right.name,
             ))
         });
-        recorded.extend(listed.iter().map(|(_, version, step)| (version.id, *step)));
         let payload = SupportEndingPayload {
             event: "versions.support_ending".to_owned(),
-            versions: listed
+            versions: claimed
                 .into_iter()
                 .filter_map(|(project, version, _)| {
                     let ends_on = version.support_ends_on?;
@@ -1165,7 +1175,6 @@ pub async fn support_ending_deliveries(
             });
         }
     }
-    crate::versions::record_notices(database, &recorded).await?;
     Ok(deliveries)
 }
 

@@ -511,7 +511,12 @@ pub(crate) async fn due_for_notice(
     let Some(longest) = steps.iter().copied().max().filter(|step| *step > 0) else {
         return Ok(Vec::new());
     };
-    let until = today + chrono::Days::new(u64::from(longest));
+    // A huge step must not panic the run worker, and dates past the year 9999 do not compare
+    // as text on SQLite: clamp to the last year with four digits. Everything is within it.
+    let last = NaiveDate::from_ymd_opt(9999, 12, 31).expect("a valid date");
+    let until = today
+        .checked_add_days(chrono::Days::new(u64::from(longest)))
+        .map_or(last, |until| until.min(last));
     let candidates = project_versions::Entity::find()
         .filter(project_versions::Column::Active.eq(true))
         .filter(project_versions::Column::SupportEndsOn.gte(today))
@@ -528,22 +533,36 @@ pub(crate) async fn due_for_notice(
         .collect())
 }
 
-/// Records the advance notice steps that were announced: `support_notice_days` of each version.
-pub(crate) async fn record_notices(
+/// Claims the advance notice `step` of a version that [`due_for_notice`] returned, and reports
+/// whether it is the caller's: the update holds only while the version still has the end of
+/// support and the notice record that were read, and is active. A date changed, a notice sent,
+/// or a version made inactive in between ends it with no row changed, and the caller leaves
+/// the version out of its document: the next scheduled run decides again with the new state.
+///
+/// This is a compare-and-set in the `WHERE` clause, which holds on SQLite and on PostgreSQL
+/// (at `READ COMMITTED`, a concurrent writer makes this statement wait for its row, then check
+/// the condition again). Two processes cannot both claim the same step.
+pub(crate) async fn claim_notice(
     database: &impl ConnectionTrait,
-    notices: &[(i64, u32)],
-) -> Result<()> {
-    for (id, step) in notices {
-        project_versions::Entity::update_many()
-            .col_expr(
-                project_versions::Column::SupportNoticeDays,
-                Expr::value(i64::from(*step)),
-            )
-            .filter(project_versions::Column::Id.eq(*id))
-            .exec(database)
-            .await?;
-    }
-    Ok(())
+    version: &project_versions::Model,
+    step: u32,
+) -> Result<bool> {
+    let Some(ends_on) = version.support_ends_on else {
+        return Ok(false);
+    };
+    let mut update = project_versions::Entity::update_many()
+        .col_expr(
+            project_versions::Column::SupportNoticeDays,
+            Expr::value(i64::from(step)),
+        )
+        .filter(project_versions::Column::Id.eq(version.id))
+        .filter(project_versions::Column::Active.eq(true))
+        .filter(project_versions::Column::SupportEndsOn.eq(ends_on));
+    update = match version.support_notice_days {
+        Some(sent) => update.filter(project_versions::Column::SupportNoticeDays.eq(sent)),
+        None => update.filter(project_versions::Column::SupportNoticeDays.is_null()),
+    };
+    Ok(update.exec(database).await?.rows_affected == 1)
 }
 
 /// The versions among `ids` that are not supported on `today` ([`is_supported`]), without
@@ -951,4 +970,117 @@ pub async fn delete(
     transaction.commit().await?;
     tracing::info!(project_id, version = %version.name, user = actor.user_id, "version deleted");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::{Duration, NaiveDate, Utc};
+    use nanobom_entity::project_versions;
+    use sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait};
+
+    use super::{claim_notice, due_for_notice, set_support_end};
+    use crate::{
+        access::Actor,
+        organizations, projects, testing,
+        users::{self, NewUser},
+    };
+
+    /// A project with its unnamed version, ending its support in 20 days.
+    async fn fixture() -> (sea_orm::DatabaseConnection, Actor, i64, NaiveDate) {
+        let database = testing::database().await;
+        let owner = users::create(
+            &database,
+            NewUser {
+                username: "owner".to_owned(),
+                ..NewUser::default()
+            },
+            false,
+        )
+        .await
+        .unwrap();
+        let owner = Actor::from_user(&owner);
+        let organization = organizations::create(&database, &owner, "acme", "Acme")
+            .await
+            .unwrap();
+        let project = projects::create(&database, &owner, organization.id, "web", "Web")
+            .await
+            .unwrap();
+        let ends_on = Utc::now().date_naive() + Duration::days(20);
+        set_support_end(&database, &owner, project.id, "", Some(ends_on))
+            .await
+            .unwrap();
+        (database, owner, project.id, ends_on)
+    }
+
+    async fn only_due(database: &sea_orm::DatabaseConnection) -> (project_versions::Model, u32) {
+        let mut due = due_for_notice(database, &[30], Utc::now().date_naive())
+            .await
+            .unwrap();
+        assert_eq!(due.len(), 1);
+        due.remove(0)
+    }
+
+    /// A date changed between the read and the claim, as another process can do on PostgreSQL
+    /// at `READ COMMITTED`, makes the claim fail: the new date is not recorded as announced.
+    #[tokio::test]
+    async fn a_claim_fails_when_the_end_of_support_changed_since_it_was_read() {
+        let (database, owner, project, _) = fixture().await;
+        let (version, step) = only_due(&database).await;
+        set_support_end(
+            &database,
+            &owner,
+            project,
+            "",
+            Some(Utc::now().date_naive() + Duration::days(200)),
+        )
+        .await
+        .unwrap();
+
+        assert!(!claim_notice(&database, &version, step).await.unwrap());
+        let stored = project_versions::Entity::find_by_id(version.id)
+            .one(&database)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(stored.support_notice_days, None);
+    }
+
+    /// Two claims of the same step, from two reads of the same state: one wins.
+    #[tokio::test]
+    async fn only_one_claim_of_a_step_succeeds() {
+        let (database, _, _, _) = fixture().await;
+        let (first, step) = only_due(&database).await;
+        let (second, _) = only_due(&database).await;
+
+        assert!(claim_notice(&database, &first, step).await.unwrap());
+        assert!(!claim_notice(&database, &second, step).await.unwrap());
+        let stored = project_versions::Entity::find_by_id(first.id)
+            .one(&database)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(stored.support_notice_days, Some(30));
+    }
+
+    /// A version made inactive between the read and the claim is not announced.
+    #[tokio::test]
+    async fn a_claim_fails_when_the_version_became_inactive() {
+        let (database, _, _, _) = fixture().await;
+        let (version, step) = only_due(&database).await;
+        let mut inactive: project_versions::ActiveModel = version.clone().into();
+        inactive.active = Set(false);
+        inactive.update(&database).await.unwrap();
+
+        assert!(!claim_notice(&database, &version, step).await.unwrap());
+    }
+
+    /// A step far beyond the last date of the calendar does not panic.
+    #[tokio::test]
+    async fn a_huge_step_is_accepted() {
+        let (database, _, _, _) = fixture().await;
+        let due = due_for_notice(&database, &[u32::MAX], Utc::now().date_naive())
+            .await
+            .unwrap();
+        assert_eq!(due.len(), 1);
+    }
 }

@@ -128,3 +128,34 @@ async fn project_commands_print_the_project_token() {
     drop(connection);
     std::fs::remove_dir_all(&directory).ok();
 }
+
+/// The advance notice steps are a list of days, and a step beyond ten years is refused.
+#[test]
+fn support_notice_steps_are_a_bounded_list() {
+    use clap::Parser;
+    use nanobom::command_line::ServeOptions;
+
+    #[derive(Parser)]
+    struct Options {
+        #[command(flatten)]
+        serve: ServeOptions,
+    }
+
+    let steps = |argument: &str| {
+        Options::try_parse_from(["nanobom", "--support-notice-days", argument])
+            .map(|options| options.serve.support_notice_days)
+    };
+    assert_eq!(steps("90,30,7").unwrap(), [90, 30, 7]);
+    assert_eq!(steps("0").unwrap(), [0]);
+    assert_eq!(steps("3650").unwrap(), [3650]);
+    assert!(steps("3651").is_err());
+    assert!(steps("soon").is_err());
+    assert!(steps("-1").is_err());
+    assert_eq!(
+        Options::try_parse_from(["nanobom"])
+            .unwrap()
+            .serve
+            .support_notice_days,
+        [30]
+    );
+}
