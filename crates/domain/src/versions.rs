@@ -471,6 +471,81 @@ pub fn is_supported(version: &project_versions::Model, today: NaiveDate) -> bool
             .is_none_or(|ends_on| ends_on >= today)
 }
 
+/// The advance notice step a version is due for on `today`, in days, or `None`.
+///
+/// A version is due for step `N` when it is active, its end of support is `N` days away or
+/// closer (the last supported day counts as 0 days away, a past one never), and it has not been
+/// announced for a step that small already (`support_notice_days`). Of the steps a version is
+/// due for, the smallest is returned: announcing it covers the larger ones, so a version first
+/// seen close to its end is announced once, not once for each step.
+///
+/// Steps of 0 are ignored.
+pub fn notice_step(
+    version: &project_versions::Model,
+    steps: &[u32],
+    today: NaiveDate,
+) -> Option<u32> {
+    let days_left = (version.support_ends_on? - today).num_days();
+    if !version.active || days_left < 0 {
+        return None;
+    }
+    steps
+        .iter()
+        .copied()
+        .filter(|step| *step > 0 && days_left <= i64::from(*step))
+        .filter(|step| {
+            version
+                .support_notice_days
+                .is_none_or(|sent| i64::from(*step) < sent)
+        })
+        .min()
+}
+
+/// The active versions due for an advance notice on `today` ([`notice_step`]), with their
+/// step, without authorization, in creation order.
+pub(crate) async fn due_for_notice(
+    database: &impl ConnectionTrait,
+    steps: &[u32],
+    today: NaiveDate,
+) -> Result<Vec<(project_versions::Model, u32)>> {
+    let Some(longest) = steps.iter().copied().max().filter(|step| *step > 0) else {
+        return Ok(Vec::new());
+    };
+    let until = today + chrono::Days::new(u64::from(longest));
+    let candidates = project_versions::Entity::find()
+        .filter(project_versions::Column::Active.eq(true))
+        .filter(project_versions::Column::SupportEndsOn.gte(today))
+        .filter(project_versions::Column::SupportEndsOn.lte(until))
+        .order_by_asc(project_versions::Column::Id)
+        .all(database)
+        .await?;
+    Ok(candidates
+        .into_iter()
+        .filter_map(|version| {
+            let step = notice_step(&version, steps, today)?;
+            Some((version, step))
+        })
+        .collect())
+}
+
+/// Records the advance notice steps that were announced: `support_notice_days` of each version.
+pub(crate) async fn record_notices(
+    database: &impl ConnectionTrait,
+    notices: &[(i64, u32)],
+) -> Result<()> {
+    for (id, step) in notices {
+        project_versions::Entity::update_many()
+            .col_expr(
+                project_versions::Column::SupportNoticeDays,
+                Expr::value(i64::from(*step)),
+            )
+            .filter(project_versions::Column::Id.eq(*id))
+            .exec(database)
+            .await?;
+    }
+    Ok(())
+}
+
 /// The versions among `ids` that are not supported on `today` ([`is_supported`]), without
 /// authorization: notifications call it to leave them out.
 pub(crate) async fn unsupported_among(
