@@ -119,7 +119,7 @@
       "one": "{organization} : le support de {count} version se termine bientôt",
       "other": "{organization} : le support de {count} versions se termine bientôt"
     },
-    "support_until": "pris en charge jusqu’au {date} ({days})",
+    "support_until": "support assuré jusqu’au {date} ({days})",
     "support_last_day": "dernier jour de support aujourd’hui",
     "support_days_left": {
       "one": "{count} jour restant",

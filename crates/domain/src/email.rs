@@ -1,6 +1,5 @@
 //! Email notifications: each organization can have its `findings.new`, `projects.stale` and
-//! `versions.support_ending`
-//! notifications sent by email, through the SMTP server of the instance.
+//! `versions.support_ending` notifications sent by email, through the SMTP server of the instance.
 //!
 //! The settings of an organization ([`get`], [`set`], [`delete`]) are a list of recipients (at
 //! most [`MAX_RECIPIENTS`]), the language of the emails and the same filters as the webhook

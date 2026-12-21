@@ -218,7 +218,7 @@ class Receiver(BaseHTTPRequestHandler):
 HTTPServer(("0.0.0.0", 9000), Receiver).serve_forever()
 ```
 
-Ignore fields you do not know rather than rejecting the request: later versions may add some.
+Ignore fields you do not know rather than rejecting the request: later versions may add some. Check `event` too, and ignore the events you do not handle: `versions.support_ending` is sent to the same webhook as `findings.new`.
 
 ## Be told about stale projects
 

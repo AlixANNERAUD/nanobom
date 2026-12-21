@@ -16,6 +16,9 @@ notifications** (recipients, language, minimum severity, only known exploited vu
 see [Get notified](../how-to/notifications.md). The webhook and the email apply their own
 filters: each gets the findings that pass its own.
 
+A webhook receives every event of its organization, so a receiver must check `event`:
+`versions.support_ending` documents have a different shape from `findings.new`.
+
 ## Formats
 
 The **Format** of an organization's webhook says what its `findings.new`, `projects.stale` and
@@ -104,9 +107,12 @@ in May 2026:
 ```
 
 The `body` has the same content as the Slack message, in English: a bold title, then one
-container per finding or project (at most 10) with the vulnerability identifier linking to its
-page, its tags, the component and project, the `Versions:` line, the summary and the `Introduced via` line, and a last
-line counting what was left out. Known exploited findings are in the card's attention color. The
+container per finding, project or version (at most 10). A finding container has the vulnerability
+identifier linking to its page, its tags, the component and project, the `Versions:` line, the
+summary and the `Introduced via` line. A project container has its name linking to its page and
+its last SBOM. A version container has the project name linking to the version's page, the
+version name, the last supported day and the days left. A last line counts what was left
+out. Known exploited findings are in the card's attention color. The
 button opens the organization's page.
 
 Texts are Markdown, as Adaptive Cards allow in a `TextBlock`; `\`, `*`, `_`, `[`, `]`, `` ` ``,
@@ -393,7 +399,7 @@ last announced, whatever the minimum severity and the known exploited option:
 | `versions[].project` | Project slug |
 | `versions[].version` | The version name; `""` for the unnamed version |
 | `versions[].support_ends_on` | The last supported day, in UTC |
-| `versions[].days_left` | Days from the day the run sent the document to `support_ends_on`; `0` on the last supported day |
+| `versions[].days_left` | Days from the day the document was prepared to `support_ends_on`; `0` on the last supported day. A retry sends the same value |
 | `versions[].url` | The page of the version |
 
 A version is **due** for the step `N` of `NANOBOM_SUPPORT_NOTICE_DAYS` when it is active, its end
