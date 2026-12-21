@@ -123,9 +123,14 @@ time. What makes it grow:
   a few times its size, with two SBOMs parsed at a time at most. Raise
   `NANOBOM_MAXIMUM_SBOM_SIZE` with that in mind.
 - **Disk** holds the components of each project's latest SBOM, the findings and their history,
-  and the cached vulnerability records. Old uploads only keep their metadata (date, commit, tag,
-  counts), not their components, so the database grows with the number of projects and findings,
-  not with the number of uploads.
+  the cached vulnerability records, and the document of every upload. Old uploads keep their
+  metadata (date, commit, tag, counts) and their document, but not their components. The
+  database therefore grows with the number of uploads, by the compressed size of each document.
+  A document is stored compressed with gzip in a table of its own, and it is part of every
+  backup. JSON SBOMs usually compress to between one fifth and one tenth of their size. For
+  example, a project that uploads an SBOM of 500 KiB 100 times a day adds about 50 KiB per
+  upload, which is about 5 MiB a day and 1.7 GiB a year. Measure your own SBOMs: the ratio
+  depends on how repetitive they are.
 - **Run duration** depends on the number of distinct package URLs (one OSV request per 1,000) and
   on how many vulnerability records are new or modified (fetched 8 at a time). The first run of a
   large instance takes the longest; later ones reuse the cache. Watch
