@@ -10,6 +10,7 @@
 //! digest of the bytes received. The digest proves what was received, and it stays after the
 //! retention removes the content.
 //!
+//! [`summaries`] lists what is kept for given uploads of a project without loading any content.
 //! [`of_upload`] and [`latest_of_version`] read a document back, with the authorization of the
 //! project's other data ([`crate::access::Permission::View`]); a document that is not kept is
 //! [`Error::NotFound`], like a document of another organization. Uploads made before nanobom
@@ -21,18 +22,21 @@
 //! the document for JSON, and [`DocumentReader`] inflates it a chunk at a time: the memory used
 //! does not grow with the inflated size.
 
-use std::io::{Cursor, Read, Write};
+use std::{
+    collections::HashMap,
+    io::{Cursor, Read, Write},
+};
 
 use flate2::{Compression, read::GzDecoder, write::GzEncoder};
 use nanobom_entity::{sbom_documents, sbom_uploads};
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter,
-    QueryOrder,
+    QueryOrder, QuerySelect, sea_query::Expr,
 };
 use sha2::{Digest, Sha256};
 
 use crate::{
-    access::Reader,
+    access::{Permission, Reader},
     error::{Error, Result},
 };
 
@@ -147,6 +151,90 @@ impl Read for DocumentReader {
     }
 }
 
+/// Uploads whose documents one query reads, to stay under the limit of bound parameters.
+const UPLOADS_PER_QUERY: usize = 500;
+
+/// What is kept for the document of an upload, without the content.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Summary {
+    pub media_type: String,
+    /// The size of the document as received, in bytes.
+    pub size: u64,
+    /// The SHA-256 digest of the document as received, in lower-case hexadecimal.
+    pub digest: String,
+    /// When the retention removed the content; the size and the digest remain.
+    pub removed_at: Option<chrono::DateTime<chrono::FixedOffset>>,
+    /// The size of the compressed content in bytes; `None` once the retention removed it.
+    pub stored_size: Option<u64>,
+}
+
+impl Summary {
+    /// Whether the document can still be downloaded. The only source of this answer is the
+    /// content itself, the same one [`of_upload`] reads, so that a link and its route agree.
+    pub fn available(&self) -> bool {
+        self.stored_size.is_some()
+    }
+}
+
+/// What is kept for the documents of the uploads `upload_ids` of a project, by upload number.
+/// An upload without a document, or of another project, is not in the result. Requires
+/// [`Permission::View`]. It never reads the content, only its length.
+pub async fn summaries(
+    database: &impl ConnectionTrait,
+    reader: impl Into<Reader>,
+    project_id: i64,
+    upload_ids: &[i64],
+) -> Result<HashMap<i64, Summary>> {
+    crate::projects::authorize(database, reader, project_id, Permission::View).await?;
+    type Row = (
+        i64,
+        String,
+        i64,
+        String,
+        Option<chrono::DateTime<chrono::FixedOffset>>,
+        Option<i64>,
+    );
+    let mut summaries = HashMap::with_capacity(upload_ids.len());
+    for chunk in upload_ids.chunks(UPLOADS_PER_QUERY) {
+        // The cast gives a 64-bit integer on SQLite and on PostgreSQL, whose `length` is 32-bit.
+        let rows: Vec<Row> = sbom_documents::Entity::find()
+            .select_only()
+            .columns([
+                sbom_documents::Column::UploadId,
+                sbom_documents::Column::MediaType,
+                sbom_documents::Column::Size,
+                sbom_documents::Column::Digest,
+                sbom_documents::Column::RemovedAt,
+            ])
+            .expr(Expr::cust(
+                "CAST(LENGTH(\"sbom_documents\".\"content\") AS BIGINT)",
+            ))
+            .inner_join(sbom_uploads::Entity)
+            .filter(sbom_uploads::Column::ProjectId.eq(project_id))
+            .filter(sbom_documents::Column::UploadId.is_in(chunk.iter().copied()))
+            .order_by_asc(sbom_documents::Column::UploadId)
+            .into_tuple()
+            .all(database)
+            .await?;
+        summaries.extend(rows.into_iter().map(
+            |(upload_id, media_type, size, digest, removed_at, stored_size)| {
+                (
+                    upload_id,
+                    Summary {
+                        media_type,
+                        size: u64::try_from(size).unwrap_or_default(),
+                        digest,
+                        removed_at,
+                        stored_size: stored_size
+                            .map(|size| u64::try_from(size).unwrap_or_default()),
+                    },
+                )
+            },
+        ));
+    }
+    Ok(summaries)
+}
+
 /// The document of one upload of a project, found by the slugs of its organization and project.
 /// Requires the permission to view the project. An upload of another project, an upload
 /// without a document and a document the retention removed are all [`Error::NotFound`].
@@ -181,11 +269,7 @@ pub async fn latest_of_version(
     let (organization, project) =
         find_project(database, reader.into(), organization_slug, project_slug).await?;
     let version = crate::versions::select(database, project.id, version).await?;
-    let upload = sbom_uploads::Entity::find()
-        .filter(sbom_uploads::Column::VersionId.eq(version.id))
-        .order_by_desc(sbom_uploads::Column::UploadedAt)
-        .order_by_desc(sbom_uploads::Column::Id)
-        .one(database)
+    let upload = crate::inventory::latest_upload_of_version(database, version.id)
         .await?
         .ok_or(Error::NotFound)?;
     load(database, upload, organization, project).await

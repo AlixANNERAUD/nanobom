@@ -46,6 +46,7 @@ use nanobom_authentication::AuthenticationSession;
 use nanobom_domain::{
     access::{Actor, Reader, Role},
     dependencies::{ComponentRef, DependencyPaths},
+    documents,
     evaluation::{self, RunSummary},
     exploitation::{Exploitation, ExploitationSource},
     findings::{
@@ -75,7 +76,7 @@ const DEFAULT_RUNS: u64 = 20;
 const MAXIMUM_RUNS: u64 = 100;
 
 /// Every path of the read API, as routed and as described in [`OPENAPI`].
-pub const PATHS: [&str; 11] = [
+pub const PATHS: [&str; 12] = [
     "/api/openapi.json",
     "/api/organizations",
     "/api/organizations/{organization}/projects",
@@ -87,6 +88,7 @@ pub const PATHS: [&str; 11] = [
     "/api/organizations/{organization}/license-policy",
     "/api/organizations/{organization}/projects/{project}/license-violations",
     "/api/organizations/{organization}/projects/{project}/versions",
+    "/api/organizations/{organization}/projects/{project}/uploads",
 ];
 
 pub fn router() -> Router<AppState> {
@@ -102,6 +104,7 @@ pub fn router() -> Router<AppState> {
         .route(PATHS[8], get(license_policy))
         .route(PATHS[9], get(list_license_violations))
         .route(PATHS[10], get(list_versions))
+        .route(PATHS[11], get(list_uploads))
         .layer(middleware::map_response(private_response))
 }
 
@@ -1176,4 +1179,97 @@ async fn list_versions(
         })
         .collect();
     Ok(respond(&headers, &Items { items }))
+}
+
+#[derive(Serialize)]
+struct UploadDocumentBody {
+    media_type: String,
+    /// The size of the document as received, in bytes.
+    size: u64,
+    /// The SHA-256 digest of the document as received, in lower-case hexadecimal.
+    digest: String,
+    /// `false` once the retention removed the content; the size and the digest remain.
+    available: bool,
+    removed_at: Option<DateTime<FixedOffset>>,
+}
+
+#[derive(Serialize)]
+struct UploadBody {
+    id: i64,
+    /// Empty for the unnamed version.
+    version: String,
+    uploaded_at: DateTime<FixedOffset>,
+    specification_version: String,
+    serial_number: Option<String>,
+    source_commit: Option<String>,
+    image_tag: Option<String>,
+    component_count: i64,
+    components_without_purl: i64,
+    /// `null` for an upload made before nanobom kept documents.
+    document: Option<UploadDocumentBody>,
+}
+
+/// `GET /api/organizations/{organization}/projects/{project}/uploads`: the upload history of the
+/// project, every version included, newest first, with what is kept of each document.
+async fn list_uploads(
+    State(state): State<AppState>,
+    ApiPath((organization, project_slug)): ApiPath<(String, String)>,
+    parameters: Result<Query<Pagination>, QueryRejection>,
+    headers: HeaderMap,
+    session: AuthenticationSession,
+) -> Result<Response, ApiError> {
+    let Query(pagination) = parameters.map_err(query_error)?;
+    // Checked before any query, like the other paginated lists.
+    let (limit, offset) = pagination.bounds()?;
+    let reader = reader(&state, &headers, &session).await?;
+    let project = project(&state, reader, &organization, &project_slug).await?;
+    // The database pages the history: a project that uploads at every build has a long one.
+    let page = inventory::uploads_page(
+        &state.database,
+        reader,
+        project.id,
+        limit as u64,
+        offset as u64,
+    )
+    .await?;
+    let ids: Vec<i64> = page.uploads.iter().map(|upload| upload.id).collect();
+    let mut documents = documents::summaries(&state.database, reader, project.id, &ids).await?;
+    let names = page.version_names;
+    let items = page
+        .uploads
+        .into_iter()
+        .map(|upload| UploadBody {
+            id: upload.id,
+            version: upload
+                .version_id
+                .and_then(|id| names.get(&id).cloned())
+                .unwrap_or_default(),
+            uploaded_at: upload.uploaded_at,
+            specification_version: upload.specification_version,
+            serial_number: upload.serial_number,
+            source_commit: upload.source_commit,
+            image_tag: upload.image_tag,
+            component_count: upload.component_count,
+            components_without_purl: upload.components_without_purl,
+            document: documents
+                .remove(&upload.id)
+                .map(|summary| UploadDocumentBody {
+                    available: summary.available(),
+                    media_type: summary.media_type,
+                    size: summary.size,
+                    digest: summary.digest,
+                    removed_at: summary.removed_at,
+                }),
+        })
+        .collect();
+    let total = usize::try_from(page.total).unwrap_or(usize::MAX);
+    Ok(respond(
+        &headers,
+        &Page {
+            items,
+            total,
+            limit,
+            offset,
+        },
+    ))
 }

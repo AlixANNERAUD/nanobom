@@ -697,6 +697,23 @@ async fn findings_are_shown_and_ignored_from_the_interface() {
     assert!(html.contains("lodash"));
     // The VEX export is a link that works with the session.
     assert!(html.contains("href=\"/api/organizations/acme/projects/web/vex\""));
+    // So are the downloads of the SBOM, of the version and of each upload.
+    assert!(html.contains("href=\"/api/organizations/acme/projects/web/sbom\""));
+    let upload = nanobom_entity::sbom_uploads::Entity::find()
+        .one(&server.database)
+        .await
+        .unwrap()
+        .expect("the upload");
+    assert!(html.contains(&format!(
+        "/api/organizations/acme/projects/web/uploads/{}/sbom",
+        upload.id
+    )));
+    let response = alice.get("/api/organizations/acme/projects/web/sbom").await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    assert_eq!(bytes.as_ref(), sbom_document("cyclonedx-npm.json"));
     let response = alice.get("/api/organizations/acme/projects/web/vex").await;
     assert_eq!(response.status(), StatusCode::OK);
     let document = crate::common::body_json(response).await;

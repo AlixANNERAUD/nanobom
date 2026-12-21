@@ -150,7 +150,11 @@ pub async fn load_project(
     project: String,
     filter: FindingFilter,
 ) -> Result<ProjectData, ServerFnError> {
-    use nanobom_domain::{findings, inventory, organizations, projects, versions};
+    use nanobom_domain::{
+        documents::Summary, findings, inventory, organizations, projects, versions,
+    };
+    /// The uploads the history of the page lists.
+    const SHOWN_UPLOADS: u64 = 10;
     use std::collections::HashMap;
     let actor = actor().await?;
     let database = &context()?.database;
@@ -199,33 +203,55 @@ pub async fn load_project(
         .iter()
         .map(|summary| (summary.id, summary.name.clone()))
         .collect();
-    let uploads: Vec<(Option<i64>, Upload)> = inventory::uploads(database, &actor, model.id)
+    // Only the uploads the page shows are read: the history of a project that uploads at every
+    // build is long. The latest upload of the version shown replaced its components, so its count
+    // is theirs; it may be older than the uploads shown.
+    let page = inventory::uploads_page(database, &actor, model.id, SHOWN_UPLOADS, 0)
         .await
-        .map_err(failure)?
+        .map_err(failure)?;
+    let latest = inventory::latest_upload(database, &actor, model.id, selected_id)
+        .await
+        .map_err(failure)?;
+    let has_latest = latest.is_some();
+    let documents = nanobom_domain::documents::summaries(
+        database,
+        &actor,
+        model.id,
+        &page
+            .uploads
+            .iter()
+            .map(|upload| upload.id)
+            .chain(latest.as_ref().map(|upload| upload.id))
+            .collect::<Vec<_>>(),
+    )
+    .await
+    .map_err(failure)?;
+    // The latest upload of the version goes last, to be taken apart below.
+    let mut entries: Vec<UploadEntry> = page
+        .uploads
         .into_iter()
-        .map(|upload| {
-            (
-                upload.version_id,
-                Upload {
-                    version: upload
-                        .version_id
-                        .and_then(|id| names.get(&id).cloned())
-                        .unwrap_or_default(),
-                    uploaded_at: upload.uploaded_at,
-                    specification_version: upload.specification_version,
-                    source_commit: upload.source_commit,
-                    image_tag: upload.image_tag,
-                    component_count: upload.component_count,
-                    components_without_purl: upload.components_without_purl,
-                },
-            )
+        .chain(latest)
+        .map(|upload| UploadEntry {
+            id: upload.id,
+            document: documents.get(&upload.id).is_some_and(Summary::available),
+            upload: Upload {
+                version: upload
+                    .version_id
+                    .and_then(|id| names.get(&id).cloned())
+                    .unwrap_or_default(),
+                uploaded_at: upload.uploaded_at,
+                specification_version: upload.specification_version,
+                source_commit: upload.source_commit,
+                image_tag: upload.image_tag,
+                component_count: upload.component_count,
+                components_without_purl: upload.components_without_purl,
+            },
         })
         .collect();
-    // The latest upload of a version replaced its components, so its count is theirs.
-    let version_upload = uploads
-        .iter()
-        .find(|(version_id, _)| *version_id == Some(selected_id))
-        .map(|(_, upload)| upload.clone());
+    let version_entry = if has_latest { entries.pop() } else { None };
+    let uploads = entries;
+    let version_document = version_entry.as_ref().is_some_and(|entry| entry.document);
+    let version_upload = version_entry.map(|entry| entry.upload);
     let component_count = version_upload.as_ref().map_or(0, |upload| {
         usize::try_from(upload.component_count).unwrap_or_default()
     });
@@ -315,14 +341,11 @@ pub async fn load_project(
         name: model.name,
         findings: list.into_iter().map(crate::server::finding).collect(),
         ecosystems,
-        uploads: uploads
-            .into_iter()
-            .take(10)
-            .map(|(_, upload)| upload)
-            .collect(),
+        uploads,
         versions: summaries.iter().map(version_option).collect(),
         version: selected_version,
         version_upload,
+        version_document,
         component_count,
         licenses,
         counts: crate::server::counts(summary.counts),
