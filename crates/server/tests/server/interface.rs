@@ -3780,3 +3780,148 @@ async fn reporting_candidates_are_listed_and_shown() {
         assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");
     }
 }
+
+/// Members decide on a candidate with plain forms: confirm with the time of awareness, record a
+/// report, and dismiss only with a reason. A viewer sees no form.
+#[tokio::test]
+async fn reporting_candidates_are_decided_from_the_interface() {
+    use nanobom_domain::{
+        access::Role,
+        memberships,
+        reporting::{self, State},
+    };
+    let server = server(&[]).await;
+    server.source.publish(
+        json!({
+            "id": "CVE-2021-23337",
+            "modified": "2024-01-01T00:00:00Z",
+            "summary": "Command Injection in lodash",
+            "affected": [{"package": {"ecosystem": "npm", "name": "lodash"},
+                "ranges": [{"type": "SEMVER", "events": [{"introduced": "0"}, {"fixed": "4.17.21"}]}]}]
+        }),
+        &["pkg:npm/lodash@4.17.20"],
+    );
+    let owner = local_user(&server.database, "alice", PASSWORD).await;
+    local_user(&server.database, "victor", PASSWORD).await;
+    let organization = organizations::create(&server.database, &owner, "acme", "Acme")
+        .await
+        .unwrap();
+    memberships::add(
+        &server.database,
+        &owner,
+        organization.id,
+        "victor",
+        Role::Viewer,
+    )
+    .await
+    .unwrap();
+    let secret = tokens::create(&server.database, &owner, organization.id, None, "CI")
+        .await
+        .unwrap()
+        .secret;
+    server
+        .send(
+            Request::put("/api/organizations/acme/projects/web/sbom")
+                .header(header::AUTHORIZATION, format!("Bearer {secret}"))
+                .body(Body::from(sbom_document("cyclonedx-npm.json")))
+                .unwrap(),
+        )
+        .await;
+    server.runner.wait_until_idle().await;
+    nanobom_entity::exploitation::ActiveModel {
+        cve_id: Set("CVE-2021-23337".to_owned()),
+        known_exploited: Set(true),
+        ..Default::default()
+    }
+    .insert(&server.database)
+    .await
+    .unwrap();
+    reporting::set_enabled(&server.database, &owner, organization.id, true)
+        .await
+        .unwrap();
+    let candidate = reporting::list(&server.database, &owner, organization.id)
+        .await
+        .unwrap()
+        .remove(0)
+        .id;
+    let page = format!("/organizations/acme/reporting/{candidate}");
+
+    let victor = Browser::sign_in(&server, "victor").await;
+    let html = victor.page(&page).await;
+    assert!(html.contains("Reports to copy"));
+    assert!(!html.contains("confirm_reporting_candidate"), "no form");
+
+    let alice = Browser::sign_in(&server, "alice").await;
+    let html = alice.page(&page).await;
+    assert!(html.contains("action=\"/api/confirm_reporting_candidate\""));
+    assert!(html.contains("action=\"/api/dismiss_reporting_candidate\""));
+
+    let response = alice
+        .submit(
+            &page,
+            "confirm_reporting_candidate",
+            &format!("candidate={candidate}&aware_at=2026-12-20T08%3A30&reason="),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::FOUND);
+    assert!(
+        location(&response).contains("notice="),
+        "{}",
+        location(&response)
+    );
+    let detail = reporting::detail(&server.database, &owner, candidate)
+        .await
+        .unwrap();
+    assert_eq!(detail.candidate.state, State::Confirmed);
+    assert_eq!(
+        detail.candidate.aware_at.map(|time| time.to_rfc3339()),
+        Some("2026-12-20T08:30:00+00:00".to_owned())
+    );
+
+    let response = alice
+        .submit(
+            &page,
+            "record_reporting_report",
+            &format!(
+                "candidate={candidate}&step=early_warning&sent_at=2026-12-20T20%3A00&note=REF-1"
+            ),
+        )
+        .await;
+    assert!(
+        location(&response).contains("notice="),
+        "{}",
+        location(&response)
+    );
+    let html = alice.page(&page).await;
+    assert!(html.contains("REF-1"), "the note in the history");
+
+    // A time that is not one is refused, and so is a dismissal without a reason.
+    let response = alice
+        .submit(
+            &page,
+            "change_reporting_awareness",
+            &format!("candidate={candidate}&aware_at=yesterday&reason=Earlier"),
+        )
+        .await;
+    assert!(
+        location(&response).contains("error="),
+        "{}",
+        location(&response)
+    );
+    let response = alice
+        .submit(
+            &page,
+            "dismiss_reporting_candidate",
+            &format!("candidate={candidate}&reason="),
+        )
+        .await;
+    assert!(
+        location(&response).contains("error="),
+        "{}",
+        location(&response)
+    );
+    let detail = reporting::detail(&server.database, &owner, candidate)
+        .await
+        .unwrap();
+    assert_eq!(detail.candidate.state, State::Confirmed);
+}
