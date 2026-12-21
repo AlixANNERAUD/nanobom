@@ -1,0 +1,67 @@
+# Dependency-Track 4.14.8 with PostgreSQL 17: the setup that
+# docs/src/explanation/compared-with-dependency-track.md measures. It is a reconstruction. The file
+# that produced the measurements of that page was not kept, so this file was written from the
+# documentation of Dependency-Track v4 and its numbers were not produced with it.
+#
+# Start it, then open http://localhost:8080 (the interface) or http://localhost:8081 (the API):
+#
+#   docker compose -f examples/comparison/compose-dependency-track-4.yaml up -d
+#
+# 4.14.8 is the final release of Dependency-Track v4, which has reached end of life: see its change
+# log. Its documentation asks for 2 GB of memory for the API server as a minimum and 8 GB as a
+# recommendation. The limit below is the minimum. The Java virtual machine sizes its heap from
+# the limit, so a higher limit changes the memory that the API server uses. The first sign-in is
+# `admin` with the password `admin`, which the interface asks you to change.
+name: dependency-track-4
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: dtrack
+      POSTGRES_USER: dtrack
+      POSTGRES_PASSWORD: dtrack
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 3
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    restart: unless-stopped
+
+  apiserver:
+    image: dependencytrack/apiserver:4.14.8
+    depends_on:
+      postgres:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          memory: 2g
+    environment:
+      ALPINE_DATABASE_MODE: external
+      ALPINE_DATABASE_URL: jdbc:postgresql://postgres:5432/dtrack
+      ALPINE_DATABASE_DRIVER: org.postgresql.Driver
+      ALPINE_DATABASE_USERNAME: dtrack
+      ALPINE_DATABASE_PASSWORD: dtrack
+    ports:
+      - "8081:8080"
+    volumes:
+      - dependency-track:/data
+    restart: unless-stopped
+
+  frontend:
+    image: dependencytrack/frontend:4.14.8
+    depends_on:
+      - apiserver
+    environment:
+      # Must be reachable by the browser, because the frontend only serves static files.
+      API_BASE_URL: http://localhost:8081
+    ports:
+      - "8080:8080"
+    restart: unless-stopped
+
+volumes:
+  postgres-data:
+  dependency-track:
