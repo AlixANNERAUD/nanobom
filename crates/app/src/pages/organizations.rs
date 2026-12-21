@@ -508,11 +508,11 @@ pub fn OrganizationPage() -> impl IntoView {
                                         // what the tooltip says.
                                         <th
                                             scope="col"
-                                            class=format!("{TABLE_HEAD} w-16 text-right")
+                                            class=format!("{TABLE_HEAD} w-24 text-right")
                                             title=t!("organization.known_exploited")
                                         >
                                             <span class="sr-only">{t!("organization.known_exploited")}</span>
-                                            <span aria-hidden="true">{t!("project.known_exploited_tag")}</span>
+                                            <span aria-hidden="true">{t!("organization.known_exploited_tag")}</span>
                                         </th>
                                         <th scope="col" class=format!("{TABLE_HEAD} w-24 text-right")>{t!("organization.ignored")}</th>
                                         <th scope="col" class=format!("{TABLE_HEAD} w-32")>{t!("organization.last_upload")}</th>

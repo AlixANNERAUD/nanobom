@@ -356,6 +356,10 @@ pub fn finding(value: nanobom_domain::findings::Finding) -> model::FindingRow {
 pub fn exploitation(value: nanobom_domain::exploitation::Exploitation) -> model::Exploitation {
     model::Exploitation {
         known_exploited: value.known_exploited,
+        kev_listed: value.kev_listed,
+        euvd_listed: value.euvd_listed,
+        euvd_id: value.euvd_id,
+        euvd_date_added: value.euvd_date_added,
         kev_date_added: value.kev_date_added,
         kev_due_date: value.kev_due_date,
         kev_ransomware: value.kev_ransomware,
@@ -465,6 +469,7 @@ pub fn report(
         project_created_at: value.project_created_at,
         last_evaluation: value.last_evaluation,
         kev_checked_at: value.kev_checked_at,
+        euvd_checked_at: value.euvd_checked_at,
         epss_checked_at: value.epss_checked_at,
         counts: counts(value.summary.open),
         known_exploited: value.summary.known_exploited,
@@ -527,6 +532,7 @@ pub fn public_page(
         components_without_purl: value.components_without_purl,
         last_evaluation: value.last_evaluation,
         kev_checked_at: value.kev_checked_at,
+        euvd_checked_at: value.euvd_checked_at,
         epss_checked_at: value.epss_checked_at,
         stale: value.stale,
         counts: counts(value.summary.open),

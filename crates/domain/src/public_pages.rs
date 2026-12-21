@@ -54,6 +54,8 @@ pub struct PublicPage {
     pub last_evaluation: Option<DateTime<FixedOffset>>,
     /// When nanobom last read the CISA KEV catalog, for any CVE.
     pub kev_checked_at: Option<DateTime<FixedOffset>>,
+    /// When nanobom last read the ENISA EUVD list, for any CVE.
+    pub euvd_checked_at: Option<DateTime<FixedOffset>>,
     /// When nanobom last read FIRST EPSS scores, for any CVE.
     pub epss_checked_at: Option<DateTime<FixedOffset>>,
     /// The project received no SBOM for longer than the instance's stale threshold.
@@ -262,6 +264,7 @@ pub async fn page(
         components_without_purl,
         last_evaluation: contents.last_evaluation,
         kev_checked_at: contents.kev_checked_at,
+        euvd_checked_at: contents.euvd_checked_at,
         epss_checked_at: contents.epss_checked_at,
         stale: contents.stale,
         summary: Summary {

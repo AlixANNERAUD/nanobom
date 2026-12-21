@@ -22,8 +22,8 @@ The container image is about 20 MB.
   reason and an expiry date. Identifiers of the same vulnerability in different databases (a
   GHSA and its CVE, for instance) are merged into one finding.
 - **Helps you prioritize.** Findings carry a severity from their CVSS scores, and two
-  exploitation signals: whether CISA lists the vulnerability as exploited in the wild (KEV), and
-  the EPSS probability of exploitation. Known exploited findings come first.
+  exploitation signals: whether CISA (KEV) or ENISA (EUVD) lists the vulnerability as exploited
+  in the wild, and the EPSS probability of exploitation. Known exploited findings come first.
 - **Gates CI.** An upload can wait for its evaluation and fail the pipeline when open findings
   reach a severity, or are known exploited.
 - **Notifies you.** Each organization can send new findings and projects whose SBOM stopped

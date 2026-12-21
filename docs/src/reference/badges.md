@@ -31,7 +31,7 @@ fixed findings do not count. The colour is that of the worst open finding.
 | Open findings | Message | Colour |
 | --- | --- | --- |
 | None | `none` | green `#1f883d` |
-| Some known exploited ([CISA KEV](../explanation/prioritization.md)) | `N exploited`, then the counts below | red `#cf222e` |
+| Some known exploited ([CISA KEV or ENISA EUVD](../explanation/prioritization.md)) | `N exploited`, then the counts below | red `#cf222e` |
 | Worst is critical | the counts, e.g. `1 critical, 2 high` | red `#cf222e` |
 | Worst is high | e.g. `2 high, 3 medium` | orange `#bc4c00` |
 | Worst is medium | e.g. `3 medium` | yellow `#d4a72c`, dark text |

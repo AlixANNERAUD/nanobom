@@ -100,6 +100,7 @@ fn provenance(page: PublicPageData) -> impl IntoView + use<> {
                     )}
                     {fact(t!("report.last_evaluation").to_owned(), last_evaluation)}
                     {fact(t!("report.kev_checked").to_owned(), time_or_never(page.kev_checked_at))}
+                    {fact(t!("report.euvd_checked").to_owned(), time_or_never(page.euvd_checked_at))}
                     {fact(t!("report.epss_checked").to_owned(), time_or_never(page.epss_checked_at))}
                 </dl>
             </CardContent>
@@ -167,7 +168,16 @@ fn component(component: &PublicComponent) -> impl IntoView + use<> {
 
 fn open_row(finding: PublicOpenFinding) -> impl IntoView {
     let exploited = if finding.exploitation.known_exploited {
-        view! { <Badge variant=BadgeVariant::Destructive>{t!("report.yes")}</Badge> }.into_any()
+        view! {
+            <Badge variant=BadgeVariant::Destructive>{t!("report.yes")}</Badge>
+            <span
+                class="text-muted-foreground block pt-1 text-xs"
+                title=finding.exploitation.source_names()
+            >
+                {finding.exploitation.source_tag()}
+            </span>
+        }
+        .into_any()
     } else {
         view! { <span class="text-muted-foreground">{t!("report.no")}</span> }.into_any()
     };
@@ -386,6 +396,7 @@ mod tests {
             components_without_purl: 1,
             last_evaluation: Some(now),
             kev_checked_at: None,
+            euvd_checked_at: None,
             epss_checked_at: None,
             stale: false,
             counts: SeverityCounts {
@@ -409,6 +420,7 @@ mod tests {
                 fixed_versions: vec!["2.17.1".to_owned()],
                 exploitation: Exploitation {
                     known_exploited: true,
+                    kev_listed: true,
                     epss_percentile: Some(0.97),
                     ..Exploitation::default()
                 },

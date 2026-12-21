@@ -94,6 +94,10 @@ makes one finding per group:
   opening another;
 - the finding page and webhooks list the other identifiers as aliases.
 
+The finding page also lists the EUVD identifier (`EUVD-YYYY-NNNNN`) of a vulnerability that the
+EUVD lists as exploited among the aliases, linked to the EUVD site. This identifier comes
+from the EUVD list, not from OSV, so nanobom does not use it to group findings.
+
 ## Severity
 
 The severity of each record comes from its CVSS vectors, scored by nanobom:

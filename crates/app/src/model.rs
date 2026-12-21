@@ -324,10 +324,17 @@ pub struct OrganizationData {
     pub runs: Vec<Run>,
 }
 
-/// Exploitation data (CISA KEV and FIRST EPSS) of a finding.
+/// Exploitation data (CISA KEV, ENISA EUVD and FIRST EPSS) of a finding.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Exploitation {
+    /// Any source lists the finding as exploited.
     pub known_exploited: bool,
+    /// CISA's KEV catalog lists it.
+    pub kev_listed: bool,
+    /// The ENISA EUVD lists it.
+    pub euvd_listed: bool,
+    pub euvd_id: Option<String>,
+    pub euvd_date_added: Option<NaiveDate>,
     pub kev_date_added: Option<NaiveDate>,
     pub kev_due_date: Option<NaiveDate>,
     pub kev_ransomware: bool,
@@ -336,6 +343,36 @@ pub struct Exploitation {
     /// Share of scored CVEs with a lower score, from 0 to 1.
     pub epss_percentile: Option<f64>,
     pub epss_date: Option<NaiveDate>,
+}
+
+impl Exploitation {
+    /// The short names of the sources that list the finding, for a tag.
+    pub fn source_tag(&self) -> String {
+        self.source_list(&["KEV", "EUVD"])
+    }
+
+    /// The full names of the sources that list the finding, for a tooltip or a screen reader.
+    pub fn source_names(&self) -> String {
+        self.source_list(&["CISA KEV", "ENISA EUVD"])
+    }
+
+    fn source_list(&self, names: &[&str; 2]) -> String {
+        [(self.kev_listed, names[0]), (self.euvd_listed, names[1])]
+            .into_iter()
+            .filter_map(|(listed, name)| listed.then_some(name))
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
+    /// The page of the EUVD that describes the vulnerability. The identifier comes from a
+    /// download, so it is used in an address only when it has the form of an EUVD identifier.
+    pub fn euvd_address(&self) -> Option<String> {
+        let id = self.euvd_id.as_deref()?;
+        let valid = id.strip_prefix("EUVD-").is_some_and(|rest| {
+            !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit() || c == '-')
+        });
+        valid.then(|| format!("https://euvd.enisa.europa.eu/vulnerability/{id}"))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -870,6 +907,7 @@ pub struct AboutData {
     /// their projects.
     pub osv_read_at: Option<DateTime<FixedOffset>>,
     pub kev_checked_at: Option<DateTime<FixedOffset>>,
+    pub euvd_checked_at: Option<DateTime<FixedOffset>>,
     pub epss_checked_at: Option<DateTime<FixedOffset>>,
 }
 
@@ -900,6 +938,7 @@ pub struct ReportData {
     pub project_created_at: DateTime<FixedOffset>,
     pub last_evaluation: Option<DateTime<FixedOffset>>,
     pub kev_checked_at: Option<DateTime<FixedOffset>>,
+    pub euvd_checked_at: Option<DateTime<FixedOffset>>,
     pub epss_checked_at: Option<DateTime<FixedOffset>>,
     /// Open findings by severity, all of them.
     pub counts: SeverityCounts,
@@ -949,6 +988,7 @@ pub struct PublicPageData {
     pub components_without_purl: u64,
     pub last_evaluation: Option<DateTime<FixedOffset>>,
     pub kev_checked_at: Option<DateTime<FixedOffset>>,
+    pub euvd_checked_at: Option<DateTime<FixedOffset>>,
     pub epss_checked_at: Option<DateTime<FixedOffset>>,
     pub stale: bool,
     /// Open findings by severity, all of them.

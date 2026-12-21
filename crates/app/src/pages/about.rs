@@ -139,6 +139,13 @@ pub fn AboutBody(data: AboutData) -> impl IntoView {
                         read=time_or_never(data.kev_checked_at)
                     />
                     <Source
+                        name=t!("about.euvd_name").to_owned()
+                        href="https://euvd.enisa.europa.eu"
+                        purpose=t!("about.euvd_use").to_owned()
+                        terms=t!("about.euvd_terms").into_any()
+                        read=time_or_never(data.euvd_checked_at)
+                    />
+                    <Source
                         name=t!("about.epss_name").to_owned()
                         href="https://www.first.org/epss/"
                         purpose=t!("about.epss_use").to_owned()
@@ -232,6 +239,7 @@ mod tests {
                 <AboutBody data=AboutData {
                     osv_read_at: Some(now),
                     kev_checked_at: None,
+                    euvd_checked_at: None,
                     epss_checked_at: Some(now),
                 } />
             }
@@ -260,6 +268,7 @@ mod tests {
             "href=\"https://osv.dev\"",
             "href=\"https://google.github.io/osv.dev/data/\"",
             "href=\"https://www.cisa.gov/known-exploited-vulnerabilities-catalog\"",
+            "href=\"https://euvd.enisa.europa.eu\"",
             "href=\"https://www.first.org/epss/\"",
             "EPSS scores by FIRST.org",
             "Last read: 2026-11-07 18:04 UTC",
@@ -286,6 +295,7 @@ mod tests {
             "Sources de données",
             "Dernière lecture : 2026-11-07 18:04 UTC",
             "Scores EPSS par FIRST.org",
+            "Base de données européenne des vulnérabilités de l’ENISA (EUVD)",
             "Alix ANNERAUD",
         ] {
             assert!(html.contains(expected), "{expected} missing from {html}");

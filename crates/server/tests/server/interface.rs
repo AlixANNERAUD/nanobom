@@ -1197,12 +1197,13 @@ async fn exploitation_signals_are_shown_and_filtered() {
         "{exploited}"
     );
     assert!(
-        exploited
-            .contains("<span class=\"sr-only\">Known exploited · CISA due date: 2022-03-22</span>"),
+        exploited.contains(
+            "<span class=\"sr-only\">Known exploited (CISA KEV) · CISA due date: 2022-03-22</span>"
+        ),
         "{exploited}"
     );
     assert!(
-        exploited.contains("title=\"Known exploited · CISA due date: 2022-03-22\""),
+        exploited.contains("title=\"Known exploited (CISA KEV) · CISA due date: 2022-03-22\""),
         "{exploited}"
     );
     assert_eq!(
@@ -1243,8 +1244,8 @@ async fn exploitation_signals_are_shown_and_filtered() {
     .await
     .unwrap();
     let html = alice.page(project_page).await;
-    assert!(html.contains("<span class=\"sr-only\">Known exploited</span>"));
-    assert!(html.contains("title=\"Known exploited\""));
+    assert!(html.contains("<span class=\"sr-only\">Known exploited (CISA KEV)</span>"));
+    assert!(html.contains("title=\"Known exploited (CISA KEV)\""));
     assert!(!html.contains("CISA due date"));
     assert!(
         !html.contains("title=\"\""),
@@ -1260,6 +1261,67 @@ async fn exploitation_signals_are_shown_and_filtered() {
         .unwrap();
     let html = alice.page(&format!("{project_page}?exploited=1")).await;
     assert!(html.contains("No finding matches"));
+
+    // The EUVD lists the lodash CVE too, and alone lists the minimist CVE.
+    nanobom_entity::exploitation::ActiveModel {
+        cve_id: Set("CVE-2021-23337".to_owned()),
+        known_exploited: Set(true),
+        kev_due_date: Set(Some("2022-03-22".to_owned())),
+        euvd_exploited: Set(true),
+        euvd_id: Set(Some("EUVD-2021-9696".to_owned())),
+        euvd_date_added: Set(Some("2022-03-05".to_owned())),
+        ..Default::default()
+    }
+    .insert(&server.database)
+    .await
+    .unwrap();
+    nanobom_entity::exploitation::ActiveModel {
+        cve_id: Set("CVE-2021-44906".to_owned()),
+        euvd_exploited: Set(true),
+        euvd_id: Set(Some("EUVD-2021-1234".to_owned())),
+        euvd_date_added: Set(Some("2024-08-27".to_owned())),
+        ..Default::default()
+    }
+    .update(&server.database)
+    .await
+    .unwrap();
+    let html = alice.page(project_page).await;
+    let both = table_row(&html, "GHSA-35jh-r3h4-6jhm");
+    assert!(
+        both.contains("<span aria-hidden=\"true\">KEV, EUVD</span>"),
+        "{both}"
+    );
+    assert!(both.contains("Known exploited (CISA KEV, ENISA EUVD) · CISA due date: 2022-03-22"));
+    let only_euvd = table_row(&html, "GHSA-xvch-5gv4-984h");
+    assert!(
+        only_euvd.contains("<span aria-hidden=\"true\">EUVD</span>"),
+        "{only_euvd}"
+    );
+    assert!(only_euvd.contains("title=\"Known exploited (ENISA EUVD)\""));
+    assert!(!only_euvd.contains("CISA due date"), "{only_euvd}");
+    let html = alice.page(&format!("{project_page}?exploited=1")).await;
+    assert!(html.contains("GHSA-xvch-5gv4-984h"), "any source counts");
+
+    let sibling_finding = findings::list(&server.database, &owner, project.id, &Filter::default())
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|finding| finding.vulnerability_id == "GHSA-xvch-5gv4-984h")
+        .expect("the minimist finding")
+        .id;
+    let html = alice.page(&format!("/findings/{sibling_finding}")).await;
+    assert!(html.contains("Added to the ENISA list"));
+    assert!(html.contains("2024-08-27"));
+    // The identifier is among the aliases, linked to the EUVD.
+    assert!(html.contains("href=\"https://euvd.enisa.europa.eu/vulnerability/EUVD-2021-1234\""));
+    assert!(html.contains("https://euvd.enisa.europa.eu\""));
+    // Nothing of KEV is shown for a vulnerability that only the EUVD lists.
+    assert!(!html.contains("Ransomware campaigns"), "{html}");
+    assert!(!html.contains("CISA due date"));
+    let html = alice.page(&finding_page).await;
+    assert!(html.contains("Added to the CISA catalog"));
+    assert!(html.contains("2022-03-05"));
+    assert!(html.contains("EUVD-2021-9696"));
 }
 
 #[tokio::test]
