@@ -183,6 +183,9 @@ pub(crate) async fn setup() -> Setup {
         kev_date_added: Set(Some("2021-11-03".to_owned())),
         kev_due_date: Set(None),
         kev_ransomware: Set(false),
+        euvd_exploited: Set(true),
+        euvd_id: Set(Some("EUVD-2021-9696".to_owned())),
+        euvd_date_added: Set(Some("2022-03-05".to_owned())),
         epss_score: Set(Some(0.5)),
         epss_percentile: Set(Some(0.9)),
         epss_date: Set(Some("2024-01-01".to_owned())),
@@ -453,6 +456,12 @@ async fn every_endpoint_answers_as_described() {
     assert_eq!(first["severity"], "high");
     assert_eq!(first["status"], "open");
     assert_eq!(first["exploitation"]["known_exploited"], true);
+    assert_eq!(
+        first["exploitation"]["exploited_sources"],
+        json!(["kev", "euvd"])
+    );
+    assert_eq!(first["exploitation"]["euvd_id"], "EUVD-2021-9696");
+    assert_eq!(first["exploitation"]["euvd_date_added"], "2022-03-05");
     assert_eq!(first["exploitation"]["epss_score"], 0.5);
     assert_eq!(first["ignore"], Value::Null);
     assert_eq!(

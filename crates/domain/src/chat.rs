@@ -86,16 +86,21 @@ pub(crate) fn utc(time: chrono::DateTime<chrono::FixedOffset>) -> String {
 }
 
 /// The words that follow a finding's identifier.
-fn tags(finding: &PayloadFinding) -> Vec<&'static str> {
-    let mut tags = vec![finding.severity.as_str()];
+fn tags(finding: &PayloadFinding) -> Vec<String> {
+    let mut tags = vec![finding.severity.as_str().to_owned()];
     if finding.reopened {
-        tags.push("reopened");
+        tags.push("reopened".to_owned());
     }
     if finding.known_exploited {
-        tags.push(if finding.reason == "exploited" {
+        let tag = if finding.reason == "exploited" {
             "newly known exploited"
         } else {
             "known exploited"
+        };
+        // Names the lists that say so; a payload stored before the EUVD existed names none.
+        tags.push(match finding.exploited_by().as_str() {
+            "" => tag.to_owned(),
+            sources => format!("{tag} ({sources})"),
         });
     }
     tags

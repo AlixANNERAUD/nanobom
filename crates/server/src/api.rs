@@ -55,6 +55,7 @@ use axum::{
 use chrono::NaiveDate;
 use nanobom_domain::{
     evaluation::{Scope, Trigger},
+    exploitation::ExploitationSource,
     findings::{self, Finding},
     inventory::{self, ParsedSbom, UploadOutcome, UploadSource},
     licenses::{self, Action, Violations},
@@ -490,7 +491,12 @@ struct EvaluationFinding {
     vulnerability: String,
     component: String,
     severity: Severity,
+    /// Any source lists a CVE of the finding as exploited.
     known_exploited: bool,
+    /// The sources that list it: `kev`, `euvd`.
+    exploited_sources: Vec<ExploitationSource>,
+    /// The EUVD identifier of a CVE of the finding that the EUVD lists as exploited.
+    euvd_id: Option<String>,
     /// The names of the project's direct dependencies that lead to the component; empty when
     /// the SBOM's dependency graph does not say.
     introduced_via: Vec<String>,
@@ -537,6 +543,8 @@ fn evaluation(
                 component: finding.purl.clone(),
                 severity: finding.severity,
                 known_exploited: finding.exploitation.known_exploited,
+                exploited_sources: finding.exploitation.sources(),
+                euvd_id: finding.exploitation.euvd_id.clone(),
                 introduced_via: {
                     let mut names: Vec<String> = finding
                         .introduced_via
