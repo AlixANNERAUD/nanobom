@@ -39,6 +39,29 @@ these choices in exports:
   wrongly associated with a component. nanobom offers it alongside the justifications so an
   ignore can say it, and an import of `false_positive` round-trips.
 
+## CSAF
+
+CSAF 2.0 (Common Security Advisory Framework, an OASIS standard) is the format of security
+advisories that BSI, CERTs and many European vendors publish and read. Its VEX profile says the
+same as a CycloneDX VEX document, in an advisory: per vulnerability, which products are known
+affected, known not affected, fixed or under investigation. For the CRA, it answers the duty to publish information about fixed vulnerabilities in a
+form that machines read.
+
+nanobom writes CSAF from the same triage, with the same choices:
+
+- **The product is a version, the statement is about a component in it.** Each component with a
+  finding is joined to the version by a relationship, and the statuses name that pair. A
+  version is what a manufacturer ships, and a finding is about one of its components.
+- **Only a justification makes "known not affected"**, with the CSAF flag of the same meaning.
+  CSAF has five flags where CycloneDX has nine justifications: the document also states the
+  justification in words, with its CycloneDX name, so a reader loses nothing.
+- **"Known affected" is never stated**, for the reason open findings are not `exploitable`.
+  Open findings and ignores without a justification are "under investigation".
+- **One revision per day of changes.** nanobom keeps no copy of the documents it publishes, so
+  it derives their revision history from the history of the findings. The same findings always
+  give the same document, byte for byte, which lets a hash of it stay valid until the next
+  change.
+
 ## Importing statements
 
 Imports turn others' statements, or your own kept in a repository, into ignores, so the same
@@ -58,13 +81,14 @@ so fix the statement rather than the finding.
 
 ## Limits
 
-- **CycloneDX only.** OpenVEX, CSAF VEX and SPDX security information are not read or written.
-  OpenVEX describes the same idea with other justifications
-  (`vulnerable_code_not_in_execute_path`, `inline_mitigations_already_exist`…) that map only
-  partly onto CycloneDX's; nanobom is CycloneDX-native throughout, so it stays with one
-  vocabulary rather than translate lossily. Converters exist between the formats.
-- **The export describes the current state** of the project, with the findings of its latest
-  SBOM; nanobom keeps no history of exports or per-release VEX documents.
+- **CycloneDX in, CycloneDX and CSAF out.** Imports read CycloneDX only; OpenVEX, CSAF and
+  SPDX security information are not read. OpenVEX describes the same idea with the CSAF flags
+  (`vulnerable_code_not_in_execute_path`, `inline_mitigations_already_exist`…), which map only
+  partly onto CycloneDX's justifications; triage keeps the CycloneDX vocabulary, and the CSAF
+  export translates it (see below). Converters exist between the formats.
+- **The export describes the current state** of the project version, with the findings of its
+  latest SBOM; nanobom keeps no copy of the documents it exported. The revisions of a CSAF
+  document are derived from the findings, so a change to an OSV record alone makes none.
 - **References to elements of another document** (BOM-Links whose fragment is a `bom-ref` rather
   than a package URL) cannot be resolved, since nanobom does not keep the `bom-ref`s of uploaded
   SBOMs.

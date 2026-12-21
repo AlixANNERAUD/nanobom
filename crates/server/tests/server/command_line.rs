@@ -159,3 +159,36 @@ fn support_notice_steps_are_a_bounded_list() {
         [30]
     );
 }
+
+/// A blank CSAF publisher name and a namespace that is not an http or https URL stop the
+/// server at startup, not at the first document.
+#[test]
+fn csaf_publisher_options_are_checked_at_startup() {
+    use clap::Parser;
+    use nanobom::command_line::ServeOptions;
+
+    #[derive(Parser)]
+    struct Options {
+        #[command(flatten)]
+        serve: ServeOptions,
+    }
+
+    let parse = |option: &str, value: &str| Options::try_parse_from(["nanobom", option, value]);
+    assert!(parse("--csaf-publisher-name", "Acme PSIRT").is_ok());
+    assert!(parse("--csaf-publisher-name", "").is_err());
+    assert!(parse("--csaf-publisher-name", "   ").is_err());
+    assert!(
+        parse(
+            "--csaf-publisher-namespace",
+            "https://security.acme.example"
+        )
+        .is_ok()
+    );
+    assert!(parse("--csaf-publisher-namespace", "http://acme.example/psirt").is_ok());
+    for namespace in ["mailto:psirt@acme.example", "urn:acme:psirt", "not a URL"] {
+        assert!(
+            parse("--csaf-publisher-namespace", namespace).is_err(),
+            "{namespace}"
+        );
+    }
+}
