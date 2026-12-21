@@ -3,13 +3,14 @@
 use nanobom_domain::csaf;
 use serde_json::{Value, json};
 
-use crate::json_schema::Validator;
+use crate::{csaf_mandatory, json_schema::Validator};
 
 const SCHEMA: &str = include_str!("../fixtures/csaf/csaf_json_schema.json");
 
-/// Fails with every schema error of `document`.
+/// Fails with every schema error and every failed mandatory test of `document`.
 fn assert_valid(document: &Value) {
-    let errors = Validator::new(&[SCHEMA]).errors(document);
+    let mut errors = Validator::new(&[SCHEMA]).errors(document);
+    errors.extend(csaf_mandatory::errors(document));
     assert!(errors.is_empty(), "{errors:#?}\n{document:#}");
 }
 
@@ -163,6 +164,28 @@ fn the_validator_reports_schema_errors() {
         assert!(
             errors.iter().any(|error| error.starts_with(path)),
             "{path} in {errors:#?}"
+        );
+    }
+}
+
+#[test]
+fn the_mandatory_tests_report_errors() {
+    let mut document = serde_json::to_value(sample()).unwrap();
+    let vulnerability = &mut document["vulnerabilities"][0];
+    vulnerability["product_status"]["fixed"] = json!(["version:pkg:npm/lodash@4.17.20", "missing"]);
+    let score = vulnerability["scores"][0].clone();
+    vulnerability["scores"].as_array_mut().unwrap().push(score);
+    document["document"]["tracking"]["version"] = json!("2");
+    let errors = csaf_mandatory::errors(&document);
+    for error in [
+        "6.1.6: 0: version:pkg:npm/lodash@4.17.20 is fixed and known_not_affected",
+        "6.1.7: 0: version:pkg:npm/lodash@4.17.20 has two 3.1 scores",
+        "6.1.1: missing is not defined",
+        "6.1.16: the last revision is not the version of the document",
+    ] {
+        assert!(
+            errors.iter().any(|found| found == error),
+            "{error} in {errors:#?}"
         );
     }
 }

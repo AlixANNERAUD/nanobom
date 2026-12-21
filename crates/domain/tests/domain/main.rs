@@ -5,6 +5,7 @@ mod badges;
 mod chat;
 mod components;
 mod csaf;
+mod csaf_mandatory;
 mod database;
 mod deliveries;
 mod dependencies;

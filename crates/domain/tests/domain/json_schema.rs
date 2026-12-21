@@ -1,16 +1,17 @@
-//! A JSON Schema (draft 2020-12) validator for the keywords of the vendored CSAF 2.0 schemas
-//! in `tests/fixtures/csaf`, since no validator crate is a
-//! dependency.
+//! A JSON Schema (draft 2020-12) validator for the keywords of the vendored CSAF 2.0 schemas in
+//! `tests/fixtures/csaf`, since no validator crate is a dependency.
 //!
 //! It knows `type`, `required`, `properties`, `items`, `enum`, `pattern`, `format`
 //! (`date-time`, `uri`), `minLength`, `minItems`, `uniqueItems`, `minProperties`,
-//! `maxProperties`, `oneOf` and `$ref` to the schemas it holds. A `$ref` to another schema
-//! (the FIRST CVSS schemas) is not followed: the tests check those objects themselves. Any
-//! other keyword fails the validation, so a new schema cannot be checked by halves.
+//! `maxProperties`, `oneOf` and `$ref` to the schemas it holds. A `$ref` to FIRST's CVSS
+//! schemas is not followed: the tests check those objects themselves. Any other unresolved
+//! `$ref` and any other keyword fail the test, so a new schema cannot be checked by halves.
 //!
 //! No regular expression crate is a dependency, so [`matches_pattern`] checks each `pattern` of
-//! the schemas by hand. Some checks accept less than the pattern (a subset is enough for what
-//! nanobom writes), never more; a pattern it does not know fails the test.
+//! the schemas by hand, with the ECMAScript meaning of `\s` and `.` that JSON Schema uses. Some
+//! checks accept less than the pattern (a subset is enough for what nanobom writes), never
+//! more; a pattern it does not know fails the test. The `uri` format is checked with the WHATWG
+//! URL parser, and ASCII spaces and control characters are refused, as RFC 3986 does.
 
 use chrono::DateTime;
 use serde_json::Value;
@@ -78,8 +79,11 @@ impl Validator {
             match keyword.as_str() {
                 keyword if ANNOTATIONS.contains(&keyword) || keyword == "$defs" => {}
                 "$ref" => {
-                    if let Some((base, target)) = self.resolve(base, value.as_str().unwrap()) {
-                        self.check(base, target, instance, path, errors);
+                    let reference = value.as_str().unwrap();
+                    match self.resolve(base, reference) {
+                        Some((base, target)) => self.check(base, target, instance, path, errors),
+                        None if external(reference) => {}
+                        None => panic!("the reference {reference} does not resolve"),
                     }
                 }
                 "type" => {
@@ -143,7 +147,11 @@ impl Validator {
                     if let Some(text) = instance.as_str() {
                         let valid = match value.as_str().unwrap() {
                             "date-time" => DateTime::parse_from_rfc3339(text).is_ok(),
-                            "uri" => reqwest::Url::parse(text).is_ok(),
+                            "uri" => {
+                                !text.chars().any(|character| {
+                                    character == ' ' || character.is_ascii_control()
+                                }) && reqwest::Url::parse(text).is_ok()
+                            }
                             other => panic!("unknown format {other}"),
                         };
                         if !valid {
@@ -193,7 +201,7 @@ impl Validator {
                     let followed = branches.iter().all(|branch| {
                         branch["$ref"]
                             .as_str()
-                            .is_none_or(|reference| self.resolve(base, reference).is_some())
+                            .is_none_or(|reference| !external(reference))
                     });
                     if followed {
                         let matching = branches
@@ -215,20 +223,58 @@ impl Validator {
     }
 }
 
+/// Whether a `$ref` names one of FIRST's CVSS schemas, which are not vendored.
+fn external(reference: &str) -> bool {
+    reference.starts_with("https://www.first.org/")
+}
+
+/// `\s` of ECMAScript: its white space and line terminators.
+fn space(character: char) -> bool {
+    matches!(
+        character,
+        '\t' | '\n' | '\u{0B}' | '\u{0C}' | '\r' | ' ' | '\u{A0}' | '\u{1680}' | '\u{2000}'
+            ..='\u{200A}'
+                | '\u{2028}'
+                | '\u{2029}'
+                | '\u{202F}'
+                | '\u{205F}'
+                | '\u{3000}'
+                | '\u{FEFF}'
+    )
+}
+
+/// The characters that `.` of ECMAScript does not match.
+fn line_terminator(character: char) -> bool {
+    matches!(character, '\n' | '\r' | '\u{2028}' | '\u{2029}')
+}
+
+/// `^[e](.*[e])?$` where `[e]` matches the characters that `edge` accepts, none of which is a
+/// line terminator.
+fn trimmed(text: &str, edge: impl Fn(char) -> bool) -> bool {
+    !text.is_empty()
+        && text.chars().next().is_some_and(&edge)
+        && text.chars().next_back().is_some_and(&edge)
+        && !text.chars().any(line_terminator)
+}
+
+const VERSION: &str = r"^(0|[1-9][0-9]*)$|^((0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\+([0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?)$";
+const LANGUAGE: &str = r"^(([A-Za-z]{2,3}(-[A-Za-z]{3}(-[A-Za-z]{3}){0,2})?|[A-Za-z]{4,8})(-[A-Za-z]{4})?(-([A-Za-z]{2}|[0-9]{3}))?(-([A-Za-z0-9]{5,8}|[0-9][A-Za-z0-9]{3}))*(-[A-WY-Za-wy-z0-9](-[A-Za-z0-9]{2,8})+)*(-[Xx](-[A-Za-z0-9]{1,8})+)?|[Xx](-[A-Za-z0-9]{1,8})+|[Ii]-[Dd][Ee][Ff][Aa][Uu][Ll][Tt]|[Ii]-[Mm][Ii][Nn][Gg][Oo])$";
+
 /// Whether `text` matches `pattern`, one of the patterns of the CSAF 2.0 schema. See the module
 /// documentation for the subsets.
 fn matches_pattern(pattern: &str, text: &str) -> bool {
     let digits = |text: &str| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
     match pattern {
         // The CVE identifier.
-        "^CVE-[0-9]{4}-[0-9]{4,}$" => text
+        r"^CVE-[0-9]{4}-[0-9]{4,}$" => text
             .strip_prefix("CVE-")
             .and_then(|rest| rest.split_once('-'))
             .is_some_and(|(year, number)| {
                 year.len() == 4 && digits(year) && number.len() >= 4 && digits(number)
             }),
-        // The package URL: `pkg:`, a type, a slash, then anything.
-        "^pkg:[A-Za-z\\.\\-\\+][A-Za-z0-9\\.\\-\\+]*/.+" => text
+        // The package URL: `pkg:`, a type, a slash, then at least one character other than a
+        // line terminator. The pattern has no `$`: anything may follow.
+        r"^pkg:[A-Za-z\.\-\+][A-Za-z0-9\.\-\+]*/.+" => text
             .strip_prefix("pkg:")
             .and_then(|rest| rest.split_once('/'))
             .is_some_and(|(kind, path)| {
@@ -239,24 +285,20 @@ fn matches_pattern(pattern: &str, text: &str) -> bool {
                     && characters.all(|character| {
                         character.is_ascii_alphanumeric() || ".-+".contains(character)
                     })
-                    && !path.is_empty()
+                    && path
+                        .chars()
+                        .next()
+                        .is_some_and(|first| !line_terminator(first))
             }),
         // No white space at either end. The second form also forbids `-`, `_` and `.` there.
-        "^[\\S](.*[\\S])?$" => {
-            !text.is_empty()
-                && !text.starts_with(char::is_whitespace)
-                && !text.ends_with(char::is_whitespace)
-        }
-        "^[^\\s\\-_\\.](.*[^\\s\\-_\\.])?$" => {
-            let edge = |character: char| character.is_whitespace() || "-_.".contains(character);
-            !text.is_empty() && !text.starts_with(edge) && !text.ends_with(edge)
-        }
+        r"^[\S](.*[\S])?$" => trimmed(text, |character| !space(character)),
+        r"^[^\s\-_\.](.*[^\s\-_\.])?$" => trimmed(text, |character| {
+            !space(character) && !"-_.".contains(character)
+        }),
         // A version: subset, the integer form only (no semantic versioning).
-        pattern if pattern.starts_with("^(0|[1-9][0-9]*)$|") => {
-            digits(text) && (text == "0" || !text.starts_with('0'))
-        }
+        VERSION => digits(text) && (text == "0" || !text.starts_with('0')),
         // A language tag: subset, a primary language subtag alone.
-        pattern if pattern.starts_with("^(([A-Za-z]{2,3}(-[A-Za-z]{3}") => {
+        LANGUAGE => {
             (2..=3).contains(&text.len()) && text.bytes().all(|byte| byte.is_ascii_alphabetic())
         }
         other => panic!("the validator does not know the pattern {other}"),
