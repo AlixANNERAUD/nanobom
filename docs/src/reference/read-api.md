@@ -326,3 +326,21 @@ documented enumerations only when the release notes say so. Clients must ignore 
 not know. Removing or renaming a field or an endpoint, or changing its meaning, is a breaking
 change: it is marked as such in the [release notes](https://github.com/AlixANNERAUD/nanobom/releases),
 and from version 1.0 on happens only in a major release.
+
+### Breaking changes
+
+**`known_exploited` counts the ENISA EUVD.** From the release that adds the ENISA EUVD as a
+source of exploited vulnerabilities, `known_exploited` means "listed as exploited by CISA KEV or
+by the EUVD". Before, it meant "listed by CISA KEV". The name of the field does not change. This
+applies to every place that uses the word, not only to this API:
+
+- the field `known_exploited` of the read API, of the upload response, of MCP and of the
+  `findings.new` webhook, and the `exploited` filter and the count of known exploited issues;
+- the `fail_on=exploited` gate of the upload API: it can now fail on a vulnerability that only
+  the EUVD lists;
+- the badge and the metric `nanobom_open_findings_known_exploited`, which count findings that
+  either list names.
+
+The first run after the upgrade sends one `exploited` notification for each open finding that
+only the EUVD lists. At the time of writing, about 30 of the roughly 1900 CVEs of the EUVD list
+are not in KEV, so few findings are affected.
