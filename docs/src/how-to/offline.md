@@ -1,6 +1,6 @@
 # Run without internet access
 
-nanobom makes outbound requests to three services: OSV during runs, and CISA and FIRST for
+nanobom makes outbound requests to four services: OSV during runs, and CISA, ENISA and FIRST for
 exploitation data after runs. On an instance behind a firewall or an outbound proxy, allow them,
 point nanobom at mirrors, or turn exploitation data off. The settings are in the
 [configuration reference](../reference/configuration.md#runs).
@@ -9,6 +9,7 @@ point nanobom at mirrors, or turn exploitation data off. The settings are in the
 | --- | --- | --- |
 | OSV | `NANOBOM_OSV_URL` | `https://api.osv.dev/` |
 | CISA KEV | `NANOBOM_KEV_URL` | `https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json` |
+| ENISA EUVD | `NANOBOM_EUVD_URL` | `https://euvdservices.enisa.europa.eu/api/kev/dump` |
 | FIRST EPSS | `NANOBOM_EPSS_URL` | `https://api.first.org/data/v1/epss` |
 
 ## Use an OSV mirror
@@ -22,12 +23,15 @@ NANOBOM_OSV_URL=https://osv-mirror.internal/
 
 ## Use exploitation data mirrors
 
-Point `NANOBOM_KEV_URL` and `NANOBOM_EPSS_URL` at them: the KEV mirror must serve the catalog's
-JSON as is, and the EPSS mirror must answer `GET <url>?cve=CVE-…,CVE-…` like FIRST's API.
+Point `NANOBOM_KEV_URL`, `NANOBOM_EUVD_URL` and `NANOBOM_EPSS_URL` at them. The KEV mirror must
+serve the catalog's JSON as is. The EUVD mirror must serve the JSON of ENISA's `/api/kev/dump`
+as is. The EPSS mirror must answer `GET <url>?cve=CVE-…,CVE-…` like FIRST's API.
+
+To keep CISA KEV and FIRST EPSS and stop only the EUVD requests, set `NANOBOM_EUVD_DATA=false`.
 
 ## Turn exploitation data off
 
-Without access to either service, set:
+Without access to any of the services, set:
 
 ```sh
 NANOBOM_EXPLOITATION_DATA=false
