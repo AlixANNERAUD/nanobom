@@ -110,6 +110,12 @@ pub enum Problem {
     LastVersion,
     AuditArchiveTooManyFiles { maximum: usize },
     AuditArchiveTooLarge,
+    ReportingReasonRequired,
+    TimeInFuture,
+    OnlyCandidateCanBeConfirmed,
+    AlreadyDismissed,
+    OnlyDismissedCanBeReopened,
+    OnlyConfirmedHasReports,
 }
 
 impl Problem {
@@ -462,6 +468,24 @@ impl Problem {
             ),
             P::AuditArchiveTooLarge => {
                 output.write_str(t!("problems.audit_archive_too_large", locale = locale))
+            }
+            P::ReportingReasonRequired => {
+                output.write_str(t!("problems.reporting_reason_required", locale = locale))
+            }
+            P::TimeInFuture => output.write_str(t!("problems.time_in_future", locale = locale)),
+            P::OnlyCandidateCanBeConfirmed => output.write_str(t!(
+                "problems.only_candidate_can_be_confirmed",
+                locale = locale
+            )),
+            P::AlreadyDismissed => {
+                output.write_str(t!("problems.already_dismissed", locale = locale))
+            }
+            P::OnlyDismissedCanBeReopened => output.write_str(t!(
+                "problems.only_dismissed_can_be_reopened",
+                locale = locale
+            )),
+            P::OnlyConfirmedHasReports => {
+                output.write_str(t!("problems.only_confirmed_has_reports", locale = locale))
             }
         }
     }

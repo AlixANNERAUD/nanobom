@@ -71,7 +71,13 @@
     "latest_version_deleted": "la dernière version ne peut pas être supprimée : marquez d'abord une autre version comme dernière",
     "last_version": "un projet garde au moins une version : supprimez plutôt le projet",
     "audit_archive_too_many_files": "l'archive d'audit de cette version contiendrait plus de {maximum} fichiers : demandez le dernier document seulement (documents=latest)",
-    "audit_archive_too_large": "l'archive d'audit de cette version dépasserait 4 Gio : demandez le dernier document seulement (documents=latest)"
+    "audit_archive_too_large": "l'archive d'audit de cette version dépasserait 4 Gio : demandez le dernier document seulement (documents=latest)",
+    "reporting_reason_required": "une raison est requise pour cette modification",
+    "time_in_future": "l'heure ne doit pas être dans le futur",
+    "only_candidate_can_be_confirmed": "seul un candidat au signalement non décidé peut être confirmé",
+    "already_dismissed": "le candidat au signalement est déjà écarté",
+    "only_dismissed_can_be_reopened": "seul un candidat au signalement écarté peut être rouvert",
+    "only_confirmed_has_reports": "seul un candidat au signalement confirmé a une heure de prise de connaissance, une mesure corrective et des rapports"
   },
   "email": {
     "new_findings_subject": {
