@@ -283,6 +283,19 @@ pub struct ServeOptions {
     )]
     pub document_retention_days: u32,
 
+    /// Publisher name of CSAF documents, not blank. Default: the host of the public URL.
+    #[arg(long, env = "NANOBOM_CSAF_PUBLISHER_NAME", value_parser = csaf_publisher_name)]
+    pub csaf_publisher_name: Option<String>,
+
+    /// Publisher namespace of CSAF documents: an http or https URL that identifies the
+    /// publisher, such as its website. Default: the public URL without its path.
+    #[arg(
+        long,
+        env = "NANOBOM_CSAF_PUBLISHER_NAMESPACE",
+        value_parser = csaf_publisher_namespace
+    )]
+    pub csaf_publisher_namespace: Option<reqwest::Url>,
+
     /// Address of CISA's Known Exploited Vulnerabilities catalog (JSON).
     #[arg(
         long,
@@ -419,4 +432,23 @@ pub struct OpenIdOptions {
         default_value = "Sign in with single sign-on"
     )]
     pub oidc_button_label: String,
+}
+
+/// Refuses a blank CSAF publisher name at startup: the schema wants a name.
+fn csaf_publisher_name(value: &str) -> Result<String, String> {
+    if value.trim().is_empty() {
+        Err("the publisher name is blank".to_owned())
+    } else {
+        Ok(value.to_owned())
+    }
+}
+
+/// Refuses a CSAF publisher namespace that is not an http or https URL at startup.
+fn csaf_publisher_namespace(value: &str) -> Result<reqwest::Url, String> {
+    let url = reqwest::Url::parse(value).map_err(|error| error.to_string())?;
+    if matches!(url.scheme(), "http" | "https") && url.has_host() {
+        Ok(url)
+    } else {
+        Err("the namespace is not an http or https URL".to_owned())
+    }
 }

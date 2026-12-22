@@ -12,6 +12,7 @@ it on, give it a new address and turn it off from the project page
 | --- | --- |
 | `GET /public/{key}` | The page, as a complete HTML document |
 | `GET /public/{key}/vex.json` | The findings of the same version as a CycloneDX 1.6 VEX document |
+| `GET /public/{key}/csaf.json` | The findings of the same version as a CSAF 2.0 document ([CSAF documents](csaf.md)) |
 
 `{key}` is 32 lowercase hexadecimal digits (128 random bits), drawn when the page is turned on
 and again for each new address. It is the page's own: a [badge](badges.md) has a different key,
@@ -38,13 +39,13 @@ Headers of a `200`:
 
 | Header | Value |
 | --- | --- |
-| `Content-Type` | `text/html; charset=utf-8` for the page, `application/vnd.cyclonedx+json` for the VEX document |
+| `Content-Type` | `text/html; charset=utf-8` for the page, `application/vnd.cyclonedx+json` for the VEX document, `application/json` for the CSAF document |
 | `Cache-Control` | `public, max-age=300`: browsers and proxies may show a page up to five minutes old, including after it is turned off |
 | `Vary` | Page only: `Accept-Language` |
 | `Referrer-Policy` | `no-referrer`: following a link from the page to an advisory does not send the page's address, and its key, to the advisory's site |
 | `X-Robots-Tag` | `noindex`: search engines that find the address do not list it |
 | `X-Content-Type-Options` | `nosniff` |
-| `Content-Security-Policy` | Page: `default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`, so it runs no script and cannot be framed. Document: `default-src 'none'; frame-ancestors 'none'` |
+| `Content-Security-Policy` | Page: `default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`, so it runs no script and cannot be framed. Documents: `default-src 'none'; frame-ancestors 'none'` |
 
 The page works without JavaScript and has none. Its stylesheet is inlined, as in the
 [vulnerability report](report.md); it also carries `<meta name="robots" content="noindex">` and
@@ -91,6 +92,12 @@ and fixed findings included, with two differences:
 - `metadata.component` has no `bom-ref`, which names the organization in the members' export;
   its `name` is the project's name and its `version` the version's name;
 - the nanobom entry of `metadata.tools` has no `version`.
+
+## The CSAF document
+
+`/public/{key}/csaf.json` is the [CSAF document](csaf.md) of the same version, for the
+public: labeled TLP:WHITE, without the reasons of ignores and without the nanobom
+release. It names neither the organization nor the project's slug. The page does not link it.
 
 ## Load
 

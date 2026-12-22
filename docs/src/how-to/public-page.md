@@ -52,6 +52,8 @@ The page links its VEX document, at the page's address followed by `/vex.json`. 
 scanner reads CycloneDX VEX documents can give it this one to hide what the maintainers assessed
 as not affecting the project.
 
+The same findings are also a CSAF document, at the page's address followed by `/csaf.json`.
+
 ## Change or revoke the address
 
 - **New address** gives the page another address; the old one stops working at once. Update the

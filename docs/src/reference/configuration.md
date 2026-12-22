@@ -81,6 +81,13 @@ emails still waiting for a retry.
 | `NANOBOM_EUVD_URL` | `--euvd-url` | `https://euvdservices.enisa.europa.eu/api/kev/dump` | The EUVD list of exploited vulnerabilities. A mirror must serve the JSON array of ENISA's `/api/kev/dump` as is: each element has `cveId`, `euvdId` and `dateAdded` (`YYYY-MM-DD`). |
 | `NANOBOM_EPSS_URL` | `--epss-url` | `https://api.first.org/data/v1/epss` | FIRST's EPSS API. A mirror must answer `GET <url>?cve=CVE-…,CVE-…` like FIRST's API. |
 
+## CSAF
+
+| Variable | Flag | Default | |
+| --- | --- | --- | --- |
+| `NANOBOM_CSAF_PUBLISHER_NAME` | `--csaf-publisher-name` | The host of `NANOBOM_PUBLIC_URL` | The publisher's name in [CSAF documents](csaf.md), such as the name of your company. A blank name stops the server at startup. |
+| `NANOBOM_CSAF_PUBLISHER_NAMESPACE` | `--csaf-publisher-namespace` | `NANOBOM_PUBLIC_URL` without its path | The publisher's namespace: an http or https URL that identifies the publisher, such as the company's website. Another URL stops the server at startup. Documents give it without a trailing slash. CSAF tools tell publishers apart by it: keep it once documents are published. |
+
 ## Accounts and sessions
 
 | Variable | Flag | Default | |

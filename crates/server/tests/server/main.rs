@@ -5,6 +5,7 @@ mod authentication;
 mod badges;
 mod command_line;
 mod common;
+mod csaf;
 mod dependency_track;
 mod documents;
 mod interface;

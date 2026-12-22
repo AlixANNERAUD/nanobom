@@ -1,6 +1,7 @@
 //! Public pages of projects ([`nanobom_domain::public_pages`]): `GET /public/{key}`, the HTML
-//! page, and `GET /public/{key}/vex.json`, its CycloneDX VEX document, both with an optional
-//! `?version=` (the latest version when absent).
+//! page, `GET /public/{key}/vex.json`, its CycloneDX VEX document, and
+//! `GET /public/{key}/csaf.json`, its CSAF document, each with an optional `?version=` (the
+//! latest version when absent).
 //!
 //! The key in the path is the only authorization. The routes sit outside the session layer, like
 //! the badges ([`crate::badges`]): the page never reads cookies, so being signed in changes
@@ -54,6 +55,7 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/public/{key}", get(page))
         .route("/public/{key}/vex.json", get(vex))
+        .route("/public/{key}/csaf.json", get(csaf))
         // One semaphore shared by the clones the router makes for each route.
         .layer(GlobalConcurrencyLimitLayer::new(CONCURRENT_PAGES))
 }
@@ -142,6 +144,30 @@ async fn vex(
         header::CONTENT_TYPE,
         HeaderValue::from_static(VEX_MEDIA_TYPE),
     );
+    public_headers(&mut response, DOCUMENT_POLICY);
+    response
+}
+
+/// `GET /public/{key}/csaf.json`.
+async fn csaf(
+    State(state): State<AppState>,
+    Path(key): Path<String>,
+    parameters: Result<Query<Parameters>, QueryRejection>,
+) -> Response {
+    let Ok(Query(parameters)) = parameters else {
+        return not_found();
+    };
+    let publisher = crate::csaf::publisher(&state.options);
+    let document =
+        match public_pages::csaf(&state.database, &key, version(&parameters), &publisher).await {
+            Ok(document) => document,
+            Err(Error::NotFound) => return not_found(),
+            Err(error) => {
+                tracing::error!(%error, "cannot read the CSAF document of a public page");
+                return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+            }
+        };
+    let mut response = Json(document).into_response();
     public_headers(&mut response, DOCUMENT_POLICY);
     response
 }

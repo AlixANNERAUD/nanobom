@@ -46,6 +46,7 @@
 - [Project versions](reference/versions.md)
 - [Components of a version](reference/components.md)
 - [VEX API](reference/vex-api.md)
+- [CSAF documents](reference/csaf.md)
 - [Read API](reference/read-api.md)
 - [MCP endpoint](reference/mcp.md)
 - [Vulnerability report](reference/report.md)
