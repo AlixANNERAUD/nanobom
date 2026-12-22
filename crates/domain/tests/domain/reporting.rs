@@ -619,19 +619,87 @@ async fn a_confirmed_candidate_counts_from_awareness_and_records_reports() {
     assert_eq!(report.actor.as_deref(), Some("member"));
     assert_eq!(detail.events[1].reason, None);
 
-    // Dismissed: no deadlines; reopened: undecided again, the clock back at detection.
+    // Dismissed: no deadlines, the times and reports stay; reopened: undecided again, and the
+    // clock still counts from the recorded awareness, also after a confirmation without a time.
     reporting::dismiss(database, member, id, "Not our code path")
         .await
         .unwrap();
     let detail = reporting::detail(database, member, id).await.unwrap();
     assert!(detail.candidate.deadlines.is_empty());
     assert!(detail.candidate.next_deadline().is_none());
+    assert_eq!(detail.candidate.aware_at, Some(earlier));
+    let refused = reporting::confirm(database, member, id, None, None).await;
+    assert!(matches!(refused, Err(Error::Conflict(_))));
     reporting::reopen(database, member, id, "New evidence")
         .await
         .unwrap();
     let detail = reporting::detail(database, member, id).await.unwrap();
     assert_eq!(detail.candidate.state, State::Candidate);
-    assert!(detail.candidate.deadlines[0].provisional);
+    let early_warning = &detail.candidate.deadlines[0];
+    assert!(!early_warning.provisional);
+    assert_eq!(early_warning.due_at, Some(earlier + TimeDelta::hours(24)));
+    assert_eq!(early_warning.sent_at, Some(sent_at));
+    reporting::confirm(database, member, id, None, None)
+        .await
+        .unwrap();
+    let detail = reporting::detail(database, member, id).await.unwrap();
+    assert_eq!(detail.candidate.aware_at, Some(earlier));
+}
+
+#[tokio::test]
+async fn later_and_replaced_times_need_a_reason() {
+    let (fixture, id) = with_candidate().await;
+    let database = &fixture.database;
+    let member = &fixture.member;
+    let mut row: reporting_candidates::ActiveModel = reporting_candidates::Entity::find_by_id(id)
+        .one(database)
+        .await
+        .unwrap()
+        .unwrap()
+        .into();
+    row.detected_at = Set(ago(TimeDelta::hours(3)));
+    row.update(database).await.unwrap();
+    let reason_required = |result: Result<(), Error>| {
+        matches!(
+            result,
+            Err(Error::Invalid(Problem::ReportingReasonRequired))
+        )
+    };
+
+    // Aware after detection: the deadlines would end later than nanobom's own.
+    let later = ago(TimeDelta::hours(1));
+    let result = reporting::confirm(database, member, id, Some(later), None).await;
+    assert!(reason_required(result));
+    reporting::confirm(database, member, id, Some(later), Some("Triage on call"))
+        .await
+        .unwrap();
+
+    // A second report or measure time replaces the first, so it needs a note.
+    let step = Step::EarlyWarning;
+    let first = ago(TimeDelta::minutes(30));
+    reporting::record_report(database, member, id, step, first, None)
+        .await
+        .unwrap();
+    let second = ago(TimeDelta::minutes(20));
+    let result = reporting::record_report(database, member, id, step, second, None).await;
+    assert!(reason_required(result));
+    reporting::record_report(database, member, id, step, second, Some("Resent, typo"))
+        .await
+        .unwrap();
+    reporting::record_measure(database, member, id, first, None)
+        .await
+        .unwrap();
+    let result = reporting::record_measure(database, member, id, second, None).await;
+    assert!(reason_required(result));
+
+    let detail = reporting::detail(database, member, id).await.unwrap();
+    assert_eq!(detail.candidate.deadlines[0].sent_at, Some(second));
+    let reports = detail
+        .events
+        .iter()
+        .filter(|event| event.kind == EventKind::ReportRecorded)
+        .count();
+    assert_eq!(reports, 2, "the history keeps both times");
 }
 
 #[tokio::test]
