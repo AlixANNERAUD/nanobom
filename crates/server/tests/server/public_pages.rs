@@ -316,6 +316,58 @@ async fn the_vex_document_has_no_reason_and_no_organization() {
 }
 
 #[tokio::test]
+async fn the_csaf_document_leaves_out_the_notes_of_members() {
+    let setup = setup().await;
+    let server = &setup.server;
+
+    let response = get(
+        server,
+        &format!("/public/{}/csaf.json", setup.key),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(header_value(&response, "content-type"), "application/json");
+    assert_eq!(
+        header_value(&response, "cache-control"),
+        "public, max-age=300"
+    );
+    assert_eq!(header_value(&response, "referrer-policy"), "no-referrer");
+    assert_eq!(header_value(&response, "x-robots-tag"), "noindex");
+    let document = body_json(response).await;
+    let text = document.to_string();
+    for absent in [REASON, "alice", "acme", env!("CARGO_PKG_VERSION")] {
+        assert!(!text.contains(absent), "{absent} in {text}");
+    }
+    assert_eq!(
+        document["document"]["distribution"]["tlp"]["label"],
+        "WHITE"
+    );
+    assert_eq!(
+        document["document"]["title"],
+        "Vulnerability status of web 1.0"
+    );
+    let minimist = document["vulnerabilities"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|vulnerability| vulnerability["cve"] == "CVE-2021-44906")
+        .expect("the minimist statement");
+    assert_eq!(
+        minimist["flags"][0]["label"],
+        "vulnerable_code_not_in_execute_path"
+    );
+
+    missing(server, "/public/0123456789abcdef0123456789abcdef/csaf.json").await;
+    missing(
+        server,
+        &format!("/public/{}/csaf.json?version=9.9", setup.key),
+    )
+    .await;
+}
+
+#[tokio::test]
 async fn a_version_is_chosen_by_name() {
     let setup = setup().await;
     let server = &setup.server;

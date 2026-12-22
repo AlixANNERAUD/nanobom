@@ -246,3 +246,8 @@ and [RELEASING.md](RELEASING.md).
 ## License
 
 [Apache-2.0](LICENSE).
+
+---
+
+Developed by [Alix ANNERAUD](https://alix.anneraud.fr).
+The [project page](https://alix.anneraud.fr/projects/nanobom) explains the design choices.

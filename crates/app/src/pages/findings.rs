@@ -13,12 +13,12 @@ use crate::{
     functions::{
         DeleteProject, DeleteVersion, DisableBadge, DisablePublicPage, EnableBadge,
         EnablePublicPage, IgnoreFinding, RenewProjectToken, RestoreFinding, SetLatestVersion,
-        SetVersionActive, TriggerRun, load_finding, load_project, search_components,
+        SetSupportEnd, SetVersionActive, TriggerRun, load_finding, load_project, search_components,
     },
     model::{
         ComponentMatch, DependencyComponent, DependencyPaths, FindingData, FindingFilter,
         FindingRow, LicenseAction, LicenseViolations, ProjectBadge, ProjectData, ProjectPublicPage,
-        ProjectUploadToken, Severity, Status, VersionFinding, VersionOption,
+        ProjectUploadToken, Severity, Status, UploadEntry, VersionFinding, VersionOption,
     },
     pages::{
         components::{ProjectView, project_views},
@@ -113,23 +113,28 @@ fn component_title(name: &str, version: Option<&str>, ecosystem: &str) -> String
     }
 }
 
-/// The tag of a known exploited finding. The row shows the short `KEV`; the full text, with
-/// CISA's due date when there is one, is what assistive technology reads and what the tooltip
-/// says.
+/// The tag of a known exploited finding. The row shows the short names of the sources that list
+/// it (`KEV`, `EUVD`); the full text, with CISA's due date when there is one, is what assistive
+/// technology reads and what the tooltip says.
 fn known_exploited_tag(finding: &FindingRow) -> Option<impl IntoView + use<>> {
     finding.exploitation.known_exploited.then(|| {
-        let text = match finding.exploitation.kev_due_date {
+        let exploitation = &finding.exploitation;
+        let by = tf!(
+            "project.known_exploited_by",
+            sources = exploitation.source_names()
+        );
+        let text = match exploitation.kev_due_date {
             Some(date) => format!(
-                "{} · {}",
-                t!("project.known_exploited"),
+                "{by} · {}",
                 tf!("project.known_exploited_due", date = date.to_string()),
             ),
-            None => t!("project.known_exploited").to_owned(),
+            None => by,
         };
+        let tag = exploitation.source_tag();
         view! {
             <Badge variant=BadgeVariant::Destructive title=text.clone()>
                 <span class="sr-only">{text.clone()}</span>
-                <span aria-hidden="true">{t!("project.known_exploited_tag")}</span>
+                <span aria-hidden="true">{tag}</span>
             </Badge>
         }
     })
@@ -487,6 +492,85 @@ fn version_actions(
         .into_any()
 }
 
+/// What a version says about its support, for the versions table.
+fn support_label(version: &VersionOption) -> AnyView {
+    match version.support_ends_on {
+        None => view! { <span class="text-muted-foreground">"-"</span> }.into_any(),
+        Some(date) if version.support_ended => view! {
+            <Badge variant=BadgeVariant::Muted>
+                {tf!("project.support_ended_short", date = date.to_string())}
+            </Badge>
+        }
+        .into_any(),
+        Some(date) => tf!("project.support_until_short", date = date.to_string()).into_any(),
+    }
+}
+
+/// The end of support of the version shown, for everyone; users who manage projects also get
+/// the form to set or clear it. A plain date field: the interface works without JavaScript.
+#[component]
+fn SupportPeriod(
+    organization: String,
+    project: String,
+    version: VersionOption,
+    manage: bool,
+) -> impl IntoView {
+    let status = match version.support_ends_on {
+        None => t!("project.support_none").to_owned(),
+        Some(date) if version.support_ended => {
+            tf!("project.support_ended", date = date.to_string())
+        }
+        Some(date) => tf!("project.support_until", date = date.to_string()),
+    };
+    let forms = manage.then(|| {
+        let current = version
+            .support_ends_on
+            .map(|date| date.to_string())
+            .unwrap_or_default();
+        let clear = version.support_ends_on.is_some().then(|| {
+            view! {
+                <form method="post" action={action::<SetSupportEnd>()}>
+                    {version_fields(&organization, &project, &version.name)}
+                    <input type="hidden" name="support_ends_on" value="" />
+                    <Button variant=ButtonVariant::Outline>{t!("project.support_clear")}</Button>
+                </form>
+            }
+        });
+        view! {
+            <div class="flex flex-wrap items-end gap-3">
+                <form method="post" action={action::<SetSupportEnd>()} class="flex flex-wrap items-end gap-3">
+                    {version_fields(&organization, &project, &version.name)}
+                    <Field label=t!("project.support_field") input_id="support-ends-on">
+                        <input
+                            id="support-ends-on"
+                            name="support_ends_on"
+                            type="date"
+                            value=current
+                            class=format!("{INPUT} w-fit")
+                        />
+                    </Field>
+                    <Button variant=ButtonVariant::Secondary>{t!("project.support_save")}</Button>
+                </form>
+                {clear}
+            </div>
+        }
+    });
+    view! {
+        <Card>
+            <CardHeader>
+                <CardTitle>{t!("project.support_title")}</CardTitle>
+                <CardDescription>{t!("project.support_description")}</CardDescription>
+            </CardHeader>
+            <CardContent>
+                <div class="grid gap-4">
+                    <p class="text-sm font-medium">{status}</p>
+                    {forms}
+                </div>
+            </CardContent>
+        </Card>
+    }
+}
+
 /// The project's versions with their open findings and, for users who manage projects, what can
 /// be done with them.
 #[component]
@@ -533,6 +617,7 @@ fn Versions(page: ProjectData) -> impl IntoView {
                             .last_upload_at
                             .map_or_else(|| t!("common.never").to_owned(), format_time)}
                     </td>
+                    <td class=TABLE_CELL>{support_label(version)}</td>
                     {severity_cells(version.open)}
                     {actions}
                 </tr>
@@ -552,6 +637,7 @@ fn Versions(page: ProjectData) -> impl IntoView {
                             <th scope="col" class=TABLE_HEAD>{t!("project.version")}</th>
                             <th scope="col" class=TABLE_HEAD>{t!("project.version_state")}</th>
                             <th scope="col" class=TABLE_HEAD>{t!("project.version_last_upload")}</th>
+                            <th scope="col" class=TABLE_HEAD>{t!("project.version_support")}</th>
                             {headers}
                             {manage.then(|| view! { <th scope="col" class=TABLE_HEAD>{t!("common.actions")}</th> })}
                         </tr>
@@ -599,6 +685,14 @@ pub fn ProjectPage() -> impl IntoView {
                     let latest = page.version_upload.clone();
                     let versioned = names_versions(&page.versions);
                     let versions = versioned.then(|| view! { <Versions page=page.clone() /> });
+                    let support = view! {
+                        <SupportPeriod
+                            organization=organization_slug.clone()
+                            project=project_slug.clone()
+                            version=page.version.clone()
+                            manage=organization.role.can_manage()
+                        />
+                    };
                     let inactive = (!page.version.active).then(|| {
                         view! {
                             <Alert variant=AlertVariant::Warning title=t!("project.inactive_title")>
@@ -702,7 +796,20 @@ pub fn ProjectPage() -> impl IntoView {
                         .uploads
                         .clone()
                         .into_iter()
-                        .map(|upload| {
+                        .map(|entry| {
+                            let UploadEntry { id, document, upload } = entry;
+                            let download = document.then(|| {
+                                let label = tf!("project.download_document_label", time = format_time(upload.uploaded_at));
+                                view! {
+                                    <a
+                                        class="text-foreground underline underline-offset-4"
+                                        href=format!("/api/organizations/{organization_slug}/projects/{project_slug}/uploads/{id}/sbom")
+                                        aria-label=label
+                                    >
+                                        {t!("project.download_document")}
+                                    </a>
+                                }
+                            });
                             view! {
                                 <li class="flex flex-wrap gap-x-2 wrap-anywhere">
                                     <span class="font-medium">{format_time(upload.uploaded_at)}</span>
@@ -721,6 +828,7 @@ pub fn ProjectPage() -> impl IntoView {
                                                 format!(" · {version}")
                                             })}
                                     </span>
+                                    {download}
                                 </li>
                             }
                         })
@@ -853,6 +961,22 @@ pub fn ProjectPage() -> impl IntoView {
                             >
                                 {t!("project.export_vex")}
                             </LinkButton>
+                            {(!never_uploaded).then(|| view! {
+                                <LinkButton
+                                    href=format!("/api/organizations/{organization_slug}/projects/{project_slug}/audit-archive{version_suffix}")
+                                    variant=ButtonVariant::Outline
+                                >
+                                    {t!("project.audit_archive")}
+                                </LinkButton>
+                            })}
+                            {page.version_document.then(|| view! {
+                                <LinkButton
+                                    href=format!("/api/organizations/{organization_slug}/projects/{project_slug}/sbom{version_suffix}")
+                                    variant=ButtonVariant::Outline
+                                >
+                                    {t!("project.download_sbom")}
+                                </LinkButton>
+                            })}
                             <LinkButton
                                 href=format!("/organizations/{organization_slug}/projects/{project_slug}/report{version_suffix}")
                                 variant=ButtonVariant::Outline
@@ -884,6 +1008,7 @@ pub fn ProjectPage() -> impl IntoView {
                                 </CardContent>
                             </Card>
                         })}
+                        {support}
                         {versions}
                         {upload_token}
                         {badge}
@@ -1455,7 +1580,7 @@ pub fn FindingPage() -> impl IntoView {
                         } else {
                             t!("finding.ransomware_unknown")
                         };
-                        let kev = known_exploited.then(|| {
+                        let kev = exploitation.kev_listed.then(|| {
                             view! {
                                 <dt class="text-muted-foreground">{t!("finding.kev_added")}</dt>
                                 <dd>{exploitation.kev_date_added.map(|date| date.to_string())}</dd>
@@ -1463,6 +1588,12 @@ pub fn FindingPage() -> impl IntoView {
                                 <dd>{exploitation.kev_due_date.map(|date| date.to_string())}</dd>
                                 <dt class="text-muted-foreground">{t!("finding.ransomware")}</dt>
                                 <dd>{ransomware}</dd>
+                            }
+                        });
+                        let euvd = exploitation.euvd_listed.then(|| {
+                            view! {
+                                <dt class="text-muted-foreground">{t!("finding.euvd_added")}</dt>
+                                <dd>{exploitation.euvd_date_added.map(|date| date.to_string())}</dd>
                             }
                         });
                         let epss = exploitation.epss_score.map(|score| {
@@ -1477,7 +1608,7 @@ pub fn FindingPage() -> impl IntoView {
                                 </dd>
                             }
                         });
-                        view! { <dl class="grid gap-2 text-sm">{kev}{epss}</dl> }.into_any()
+                        view! { <dl class="grid gap-2 text-sm">{kev}{euvd}{epss}</dl> }.into_any()
                     } else {
                         view! { <p class="text-muted-foreground text-sm">{t!("finding.exploitation_none")}</p> }
                             .into_any()
@@ -1556,6 +1687,13 @@ pub fn FindingPage() -> impl IntoView {
                                                 rel="noreferrer"
                                             >
                                                 {t!("finding.kev_link")}
+                                            </a>
+                                            <a
+                                                class="text-primary underline underline-offset-4"
+                                                href="https://euvd.enisa.europa.eu"
+                                                rel="noreferrer"
+                                            >
+                                                {t!("finding.euvd_link")}
                                             </a>
                                             <a
                                                 class="text-primary underline underline-offset-4"
@@ -1672,6 +1810,22 @@ pub fn FindingPage() -> impl IntoView {
                                                 .into_iter()
                                                 .map(|alias| view! { <li><Badge variant=BadgeVariant::Outline>{alias}</Badge></li> })
                                                 .collect_view()}
+                                            {finding
+                                                .exploitation
+                                                .euvd_id
+                                                .clone()
+                                                .filter(|_| finding.exploitation.euvd_listed)
+                                                .map(|id| {
+                                                    let badge = view! { <Badge variant=BadgeVariant::Outline>{id}</Badge> };
+                                                    let content = match finding.exploitation.euvd_address() {
+                                                        Some(address) => view! {
+                                                            <a href=address rel="noreferrer">{badge}</a>
+                                                        }
+                                                            .into_any(),
+                                                        None => badge.into_any(),
+                                                    };
+                                                    view! { <li>{content}</li> }
+                                                })}
                                             <li>
                                                 <a
                                                     class="text-primary text-sm underline underline-offset-4"

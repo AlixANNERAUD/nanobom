@@ -59,9 +59,9 @@ clients read from `tools/list`. Answers are JSON objects, as structured content 
 | Tool | Inputs | Answers |
 | --- | --- | --- |
 | `list_projects` | None | The projects the token reaches, by organization and slug: open issues of their active versions by severity (a vulnerability of a package counted once), `known_exploited`, `ignored`, `last_upload_at`, `stale`, `url` |
-| `list_versions` | `project` | The project's [versions](versions.md), newest first: `name` (`""` for the unnamed version), `latest`, `active`, `created_at`, `last_upload_at`, open findings by severity |
+| `list_versions` | `project` | The project's [versions](versions.md), newest first: `name` (`""` for the unnamed version), `latest`, `active`, `created_at`, `last_upload_at`, `support_ends_on` (`null` when none), `supported` ([support period](versions.md#support-period)), open findings by severity |
 | `list_findings` | `project`, `version`, `status`, `minimum_severity`, `known_exploited_only`, `component` | The findings of a version, most urgent first ([prioritization](../explanation/prioritization.md)), with `total`, the number matching the filters |
-| `get_finding` | `id` | One finding in full: identifiers and aliases, severity and CVSS vector, exploitation (KEV, EPSS), fixed versions, [dependency paths](../explanation/dependency-paths.md), triage, the status of each version of the project, and the advisory |
+| `get_finding` | `id` | One finding in full: identifiers and aliases, severity and CVSS vector, exploitation (KEV, EUVD, EPSS), fixed versions, [dependency paths](../explanation/dependency-paths.md), triage, the status of each version of the project, and the advisory |
 | `affected_by` | `vulnerability`, `any_status`, `include_inactive` | The findings of a vulnerability across the projects the token reaches, by project and version |
 | `search_components` | `name`, `license`, `include_inactive` | Components by name (and version prefix), license or both, one match per project version, as the [component search](read-api.md) |
 | `license_violations` | `project`, `version` | The components of a version that the [license policy](license-policy.md) forbids or warns about, forbidden first, with `policy_active` and the `forbidden` and `warned` counts |
@@ -74,7 +74,7 @@ clients read from `tools/list`. Answers are JSON objects, as structured content 
 | `version` | `list_findings`, `license_violations` | A version name, case-sensitive; `""` for the unnamed version | The latest version |
 | `status` | `list_findings` | `open`, `ignored` or `fixed` | `open` |
 | `minimum_severity` | `list_findings` | `critical`, `high`, `medium`, `low` or `unknown`: that severity and above (`unknown` is the lowest) | Every severity |
-| `known_exploited_only` | `list_findings` | Only vulnerabilities in CISA's KEV catalog | `false` |
+| `known_exploited_only` | `list_findings` | Only vulnerabilities that CISA's KEV catalog or the ENISA EUVD lists as exploited | `false` |
 | `component` | `list_findings` | Text the component name contains, ignoring case | Every component |
 | `id` | `get_finding` | A finding identifier, from `list_findings` or `affected_by` | Required |
 | `vulnerability` | `affected_by` | An identifier or alias, ignoring case: `CVE-2021-23337` also finds findings filed under `GHSA-35jh-r3h4-6jhm`, which lists it as an alias | Required |

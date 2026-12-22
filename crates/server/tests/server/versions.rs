@@ -59,6 +59,91 @@ async fn upload(
     (status, body_json(response).await)
 }
 
+/// The end of support stored for a version of `acme/web`.
+async fn support_end(server: &TestServer, name: &str) -> Option<String> {
+    nanobom_entity::project_versions::Entity::find()
+        .filter(nanobom_entity::project_versions::Column::Name.eq(name))
+        .one(&server.database)
+        .await
+        .unwrap()
+        .unwrap()
+        .support_ends_on
+        .map(|date| date.to_string())
+}
+
+#[tokio::test]
+async fn an_upload_sets_the_end_of_support_of_its_version() {
+    let (server, token) = setup().await;
+    let (status, body) = upload(
+        &server,
+        &token,
+        "cyclonedx-npm.json",
+        "?version=1.0&support_ends_on=2027-06-30",
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert_eq!(
+        support_end(&server, "1.0").await.as_deref(),
+        Some("2027-06-30")
+    );
+
+    // Absent: unchanged. Spaces around the date are ignored.
+    let (status, body) = upload(&server, &token, "cyclonedx-npm.json", "?version=1.0").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        support_end(&server, "1.0").await.as_deref(),
+        Some("2027-06-30")
+    );
+    let (status, body) = upload(
+        &server,
+        &token,
+        "cyclonedx-npm.json",
+        "?version=1.0&support_ends_on=%202028-01-31%20",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        support_end(&server, "1.0").await.as_deref(),
+        Some("2028-01-31")
+    );
+
+    // A value that is not a date is refused before anything is stored, and so is a blank one:
+    // an upload cannot clear the date.
+    let uploads = nanobom_entity::sbom_uploads::Entity::find()
+        .count(&server.database)
+        .await
+        .unwrap();
+    for value in ["2027-02-30", "30-06-2027", "soon", "", "2027-06"] {
+        let (status, body) = upload(
+            &server,
+            &token,
+            "cyclonedx-npm.json",
+            &format!("?version=1.0&support_ends_on={value}"),
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{value:?}: {body}"
+        );
+        assert_eq!(
+            body,
+            json!({"error": "support_ends_on must be a date like 2027-06-30"})
+        );
+    }
+    assert_eq!(
+        nanobom_entity::sbom_uploads::Entity::find()
+            .count(&server.database)
+            .await
+            .unwrap(),
+        uploads
+    );
+    assert_eq!(
+        support_end(&server, "1.0").await.as_deref(),
+        Some("2028-01-31")
+    );
+}
+
 async fn send(
     server: &TestServer,
     method: &str,
@@ -164,6 +249,57 @@ async fn uploads_name_their_version() {
     assert_eq!(
         listed,
         [("", true), ("release/2.3+1", false), ("2.4", false)]
+    );
+}
+
+#[tokio::test]
+async fn the_read_api_lists_the_support_period_of_versions() {
+    let (server, token) = setup().await;
+    for query in [
+        "?version=1.0&support_ends_on=2000-01-01",
+        "?version=2.0&support_ends_on=2999-12-31",
+        "?version=3.0",
+    ] {
+        let (status, body) = upload(&server, &token, "cyclonedx-npm.json", query).await;
+        assert!(status.is_success(), "{query}: {body}");
+    }
+    let versions = read(
+        &server,
+        "/api/organizations/acme/projects/web/versions",
+        &token,
+    )
+    .await;
+    assert_documented(
+        "/api/organizations/{organization}/projects/{project}/versions",
+        &versions,
+    );
+    let support: Vec<(&str, Value, bool)> = versions["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|version| {
+            (
+                version["name"].as_str().unwrap(),
+                version["support_ends_on"].clone(),
+                version["supported"].as_bool().unwrap(),
+            )
+        })
+        .collect();
+    // Newest first. A past end of support is not supported, though the version stays active.
+    assert_eq!(
+        support,
+        [
+            ("3.0", Value::Null, true),
+            ("2.0", json!("2999-12-31"), true),
+            ("1.0", json!("2000-01-01"), false),
+        ]
+    );
+    assert!(
+        versions["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|version| version["active"] == true)
     );
 }
 

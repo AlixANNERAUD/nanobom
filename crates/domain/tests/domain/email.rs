@@ -581,6 +581,8 @@ fn findings_payload(project: &str, summary: &str) -> notifications::NewFindingsP
                 reopened: true,
                 reason: "reopened".to_owned(),
                 known_exploited: true,
+                exploited_sources: vec![],
+                euvd_id: None,
                 kev_due_date: None,
                 epss: None,
                 epss_percentile: None,
@@ -600,6 +602,8 @@ fn findings_payload(project: &str, summary: &str) -> notifications::NewFindingsP
                 reopened: false,
                 reason: "new".to_owned(),
                 known_exploited: false,
+                exploited_sources: vec![],
+                euvd_id: None,
                 kev_due_date: None,
                 epss: None,
                 epss_percentile: None,
@@ -874,4 +878,21 @@ async fn without_smtp_emails_are_neither_sent_nor_kept_pending() {
             .is_empty()
     );
     assert!(sink.received().is_empty());
+}
+
+#[test]
+fn an_email_names_the_lists_that_say_a_finding_is_exploited() {
+    let mut payload = findings_payload("web", "A summary");
+    payload.findings[0].exploited_sources = vec![
+        nanobom_domain::exploitation::ExploitationSource::Kev,
+        nanobom_domain::exploitation::ExploitationSource::Euvd,
+    ];
+    let english = email::new_findings(&payload, Language::English);
+    assert!(
+        english
+            .text
+            .contains("GHSA-1 (critical, reopened, known exploited (KEV, EUVD))"),
+        "{}",
+        english.text
+    );
 }

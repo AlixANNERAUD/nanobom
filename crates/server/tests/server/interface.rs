@@ -697,6 +697,33 @@ async fn findings_are_shown_and_ignored_from_the_interface() {
     assert!(html.contains("lodash"));
     // The VEX export is a link that works with the session.
     assert!(html.contains("href=\"/api/organizations/acme/projects/web/vex\""));
+    // So are the downloads of the SBOM, of the version and of each upload.
+    assert!(html.contains("href=\"/api/organizations/acme/projects/web/sbom\""));
+    let upload = nanobom_entity::sbom_uploads::Entity::find()
+        .one(&server.database)
+        .await
+        .unwrap()
+        .expect("the upload");
+    assert!(html.contains(&format!(
+        "/api/organizations/acme/projects/web/uploads/{}/sbom",
+        upload.id
+    )));
+    let response = alice.get("/api/organizations/acme/projects/web/sbom").await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    assert_eq!(bytes.as_ref(), sbom_document("cyclonedx-npm.json"));
+    // The audit archive is a link too, and a ZIP file.
+    assert!(html.contains("href=\"/api/organizations/acme/projects/web/audit-archive\""));
+    let response = alice
+        .get("/api/organizations/acme/projects/web/audit-archive")
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    assert_eq!(&bytes[..2], b"PK");
     let response = alice.get("/api/organizations/acme/projects/web/vex").await;
     assert_eq!(response.status(), StatusCode::OK);
     let document = crate::common::body_json(response).await;
@@ -1197,12 +1224,13 @@ async fn exploitation_signals_are_shown_and_filtered() {
         "{exploited}"
     );
     assert!(
-        exploited
-            .contains("<span class=\"sr-only\">Known exploited · CISA due date: 2022-03-22</span>"),
+        exploited.contains(
+            "<span class=\"sr-only\">Known exploited (CISA KEV) · CISA due date: 2022-03-22</span>"
+        ),
         "{exploited}"
     );
     assert!(
-        exploited.contains("title=\"Known exploited · CISA due date: 2022-03-22\""),
+        exploited.contains("title=\"Known exploited (CISA KEV) · CISA due date: 2022-03-22\""),
         "{exploited}"
     );
     assert_eq!(
@@ -1243,8 +1271,8 @@ async fn exploitation_signals_are_shown_and_filtered() {
     .await
     .unwrap();
     let html = alice.page(project_page).await;
-    assert!(html.contains("<span class=\"sr-only\">Known exploited</span>"));
-    assert!(html.contains("title=\"Known exploited\""));
+    assert!(html.contains("<span class=\"sr-only\">Known exploited (CISA KEV)</span>"));
+    assert!(html.contains("title=\"Known exploited (CISA KEV)\""));
     assert!(!html.contains("CISA due date"));
     assert!(
         !html.contains("title=\"\""),
@@ -1260,6 +1288,67 @@ async fn exploitation_signals_are_shown_and_filtered() {
         .unwrap();
     let html = alice.page(&format!("{project_page}?exploited=1")).await;
     assert!(html.contains("No finding matches"));
+
+    // The EUVD lists the lodash CVE too, and alone lists the minimist CVE.
+    nanobom_entity::exploitation::ActiveModel {
+        cve_id: Set("CVE-2021-23337".to_owned()),
+        known_exploited: Set(true),
+        kev_due_date: Set(Some("2022-03-22".to_owned())),
+        euvd_exploited: Set(true),
+        euvd_id: Set(Some("EUVD-2021-9696".to_owned())),
+        euvd_date_added: Set(Some("2022-03-05".to_owned())),
+        ..Default::default()
+    }
+    .insert(&server.database)
+    .await
+    .unwrap();
+    nanobom_entity::exploitation::ActiveModel {
+        cve_id: Set("CVE-2021-44906".to_owned()),
+        euvd_exploited: Set(true),
+        euvd_id: Set(Some("EUVD-2021-1234".to_owned())),
+        euvd_date_added: Set(Some("2024-08-27".to_owned())),
+        ..Default::default()
+    }
+    .update(&server.database)
+    .await
+    .unwrap();
+    let html = alice.page(project_page).await;
+    let both = table_row(&html, "GHSA-35jh-r3h4-6jhm");
+    assert!(
+        both.contains("<span aria-hidden=\"true\">KEV, EUVD</span>"),
+        "{both}"
+    );
+    assert!(both.contains("Known exploited (CISA KEV, ENISA EUVD) · CISA due date: 2022-03-22"));
+    let only_euvd = table_row(&html, "GHSA-xvch-5gv4-984h");
+    assert!(
+        only_euvd.contains("<span aria-hidden=\"true\">EUVD</span>"),
+        "{only_euvd}"
+    );
+    assert!(only_euvd.contains("title=\"Known exploited (ENISA EUVD)\""));
+    assert!(!only_euvd.contains("CISA due date"), "{only_euvd}");
+    let html = alice.page(&format!("{project_page}?exploited=1")).await;
+    assert!(html.contains("GHSA-xvch-5gv4-984h"), "any source counts");
+
+    let sibling_finding = findings::list(&server.database, &owner, project.id, &Filter::default())
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|finding| finding.vulnerability_id == "GHSA-xvch-5gv4-984h")
+        .expect("the minimist finding")
+        .id;
+    let html = alice.page(&format!("/findings/{sibling_finding}")).await;
+    assert!(html.contains("Added to the ENISA list"));
+    assert!(html.contains("2024-08-27"));
+    // The identifier is among the aliases, linked to the EUVD.
+    assert!(html.contains("href=\"https://euvd.enisa.europa.eu/vulnerability/EUVD-2021-1234\""));
+    assert!(html.contains("https://euvd.enisa.europa.eu\""));
+    // Nothing of KEV is shown for a vulnerability that only the EUVD lists.
+    assert!(!html.contains("Ransomware campaigns"), "{html}");
+    assert!(!html.contains("CISA due date"));
+    let html = alice.page(&finding_page).await;
+    assert!(html.contains("Added to the CISA catalog"));
+    assert!(html.contains("2022-03-05"));
+    assert!(html.contains("EUVD-2021-9696"));
 }
 
 #[tokio::test]
@@ -1830,7 +1919,7 @@ async fn the_project_page_shows_one_version_at_a_time() {
 
     // A project that never named a version has no selector.
     let html = alice.page("/organizations/acme/projects/api").await;
-    assert!(!html.contains("name=\"version\""));
+    assert!(!html.contains("id=\"version\""));
 
     // Its filters keep a version named in the address, which they could not choose otherwise.
     let html = alice
@@ -1930,6 +2019,98 @@ async fn the_project_page_shows_one_version_at_a_time() {
     let html = alice.page(&format!("/findings/{}", inherited[0].id)).await;
     assert!(html.contains("href=\"/organizations/acme/projects/web?version=2.0\""));
     assert!(html.contains("Inherited from the unnamed version"));
+}
+
+#[tokio::test]
+async fn the_end_of_support_is_set_from_the_project_page() {
+    use nanobom_domain::{access::Role, memberships, versions};
+    let server = server(&[]).await;
+    let owner = local_user(&server.database, "alice", PASSWORD).await;
+    local_user(&server.database, "bob", PASSWORD).await;
+    let organization = organizations::create(&server.database, &owner, "acme", "Acme")
+        .await
+        .unwrap();
+    memberships::add(
+        &server.database,
+        &owner,
+        organization.id,
+        "bob",
+        Role::Viewer,
+    )
+    .await
+    .unwrap();
+    let project = projects::create(&server.database, &owner, organization.id, "web", "Web")
+        .await
+        .unwrap();
+    let alice = Browser::sign_in(&server, "alice").await;
+    let bob = Browser::sign_in(&server, "bob").await;
+    let page = "/organizations/acme/projects/web";
+    let support_end = || async {
+        versions::list(&server.database, &owner, project.id)
+            .await
+            .unwrap()
+            .remove(0)
+            .support_ends_on
+            .map(|date| date.to_string())
+    };
+
+    // Without a date, owners get the form and viewers only the statement.
+    let html = alice.page(page).await;
+    assert!(html.contains("Support period"), "{html}");
+    assert!(html.contains("No end of support declared."));
+    assert!(html.contains("action=\"/api/set_support_end\""));
+    let html = bob.page(page).await;
+    assert!(html.contains("No end of support declared."));
+    assert!(!html.contains("action=\"/api/set_support_end\""));
+
+    let form = "organization=acme&project=web&version=&support_ends_on=2999-12-31";
+    let response = bob.submit(page, "set_support_end", form).await;
+    assert_eq!(response.status(), StatusCode::FOUND);
+    assert!(location(&response).contains("error="));
+    assert_eq!(support_end().await, None);
+
+    let response = alice.submit(page, "set_support_end", form).await;
+    assert_eq!(response.status(), StatusCode::FOUND);
+    assert!(location(&response).contains("notice="));
+    assert_eq!(support_end().await.as_deref(), Some("2999-12-31"));
+    let html = alice.page(page).await;
+    assert!(html.contains("Supported until 2999-12-31."), "{html}");
+    assert!(html.contains("value=\"2999-12-31\""));
+    // The date is shown to viewers too.
+    assert!(bob.page(page).await.contains("Supported until 2999-12-31."));
+
+    // A past date is accepted and shown as ended.
+    alice
+        .submit(
+            page,
+            "set_support_end",
+            "organization=acme&project=web&version=&support_ends_on=2000-01-01",
+        )
+        .await;
+    let html = alice.page(page).await;
+    assert!(html.contains("Support ended on 2000-01-01."), "{html}");
+
+    // An invalid date changes nothing.
+    let response = alice
+        .submit(
+            page,
+            "set_support_end",
+            "organization=acme&project=web&version=&support_ends_on=soon",
+        )
+        .await;
+    assert!(location(&response).contains("error="));
+    assert_eq!(support_end().await.as_deref(), Some("2000-01-01"));
+
+    // An empty field clears it.
+    let response = alice
+        .submit(
+            page,
+            "set_support_end",
+            "organization=acme&project=web&version=&support_ends_on=",
+        )
+        .await;
+    assert!(location(&response).contains("notice="));
+    assert_eq!(support_end().await, None);
 }
 
 #[tokio::test]

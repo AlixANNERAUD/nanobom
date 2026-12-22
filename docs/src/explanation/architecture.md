@@ -51,10 +51,10 @@ run request (upload, schedule, manual)
               4. per project version, in one transaction: identifiers are grouped by alias,
                  severity is computed, findings are opened, reopened or fixed, events recorded
               5. the run is recorded as succeeded or failed (a failure changes no finding)
-        └─► if it succeeded: exploitation data (KEV, EPSS) refreshed for the scope (≤ 60 s)
+        └─► if it succeeded: exploitation data (KEV, EUVD, EPSS) refreshed for the scope (≤ 60 s)
         └─► uploads waiting for this run are answered
         └─► gauges updated; webhook documents and emails queued and sent (findings.new;
-            projects.stale after scheduled runs), or run.failed to the failure webhook
+            projects.stale and versions.support_ending after scheduled runs), or run.failed to the failure webhook
 
 delivery retry loop (every 30 s): due webhook posts and emails sent again, a few at a time;
   delivered and abandoned ones deleted after 30 days
@@ -123,9 +123,15 @@ time. What makes it grow:
   a few times its size, with two SBOMs parsed at a time at most. Raise
   `NANOBOM_MAXIMUM_SBOM_SIZE` with that in mind.
 - **Disk** holds the components of each project's latest SBOM, the findings and their history,
-  and the cached vulnerability records. Old uploads only keep their metadata (date, commit, tag,
-  counts), not their components, so the database grows with the number of projects and findings,
-  not with the number of uploads.
+  the cached vulnerability records, and the document of every upload. Old uploads keep their
+  metadata (date, commit, tag, counts) and their document, but not their components. The
+  database therefore grows with the number of uploads, by the compressed size of each document.
+  A document is stored compressed with gzip in a table of its own, and it is part of every
+  backup. JSON SBOMs usually compress to between one fifth and one tenth of their size. For
+  example, a project that uploads an SBOM of 500 KiB 100 times a day adds about 50 KiB per
+  upload, which is about 5 MiB a day and 1.7 GiB a year. Measure your own SBOMs: the ratio
+  depends on how repetitive they are. `NANOBOM_DOCUMENT_RETENTION_DAYS` removes the content of
+  old documents ([how to](../how-to/document-retention.md)); by default, nanobom keeps them all.
 - **Run duration** depends on the number of distinct package URLs (one OSV request per 1,000) and
   on how many vulnerability records are new or modified (fetched 8 at a time). The first run of a
   large instance takes the longest; later ones reuse the cache. Watch

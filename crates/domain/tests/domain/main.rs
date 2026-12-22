@@ -1,15 +1,20 @@
 //! Integration tests of the domain crate, in one binary to keep linking cheap.
 mod access;
+mod audit_archive;
 mod badges;
 mod chat;
 mod components;
+mod csaf;
+mod csaf_mandatory;
 mod database;
 mod deliveries;
 mod dependencies;
+mod documents;
 mod email;
 mod exploitation;
 mod findings;
 mod inventory;
+mod json_schema;
 mod licenses;
 mod lifecycle;
 mod notifications;
@@ -21,3 +26,4 @@ mod staleness;
 mod tokens;
 mod versions;
 mod vex;
+mod zip;

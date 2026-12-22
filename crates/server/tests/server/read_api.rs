@@ -22,6 +22,7 @@ use nanobom_domain::{
 use nanobom_entity::{exploitation, projects, runs};
 use sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait, PaginatorTrait};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 const PASSWORD: &str = "correct horse battery staple";
 const ORIGIN: &str = "http://localhost:8080";
@@ -183,11 +184,15 @@ pub(crate) async fn setup() -> Setup {
         kev_date_added: Set(Some("2021-11-03".to_owned())),
         kev_due_date: Set(None),
         kev_ransomware: Set(false),
+        euvd_exploited: Set(true),
+        euvd_id: Set(Some("EUVD-2021-9696".to_owned())),
+        euvd_date_added: Set(Some("2022-03-05".to_owned())),
         epss_score: Set(Some(0.5)),
         epss_percentile: Set(Some(0.9)),
         epss_date: Set(Some("2024-01-01".to_owned())),
         kev_checked_at: Set(None),
         epss_checked_at: Set(None),
+        ..Default::default()
     }
     .insert(&server.database)
     .await
@@ -452,6 +457,12 @@ async fn every_endpoint_answers_as_described() {
     assert_eq!(first["severity"], "high");
     assert_eq!(first["status"], "open");
     assert_eq!(first["exploitation"]["known_exploited"], true);
+    assert_eq!(
+        first["exploitation"]["exploited_sources"],
+        json!(["kev", "euvd"])
+    );
+    assert_eq!(first["exploitation"]["euvd_id"], "EUVD-2021-9696");
+    assert_eq!(first["exploitation"]["euvd_date_added"], "2022-03-05");
     assert_eq!(first["exploitation"]["epss_score"], 0.5);
     assert_eq!(first["ignore"], Value::Null);
     assert_eq!(
@@ -677,6 +688,56 @@ async fn lists_are_paginated() {
     .await;
 }
 
+#[tokio::test]
+async fn uploads_are_listed_with_what_is_kept_of_their_documents() {
+    let setup = setup().await;
+    let server = &setup.server;
+    let token = Caller::Bearer(&setup.acme_read);
+    let path = "/api/organizations/acme/projects/web/uploads";
+    let uploads = read(server, path, token).await;
+    assert_documented(
+        "/api/organizations/{organization}/projects/{project}/uploads",
+        &uploads,
+    );
+    assert_eq!(uploads["total"], 1);
+    let upload = &uploads["items"][0];
+    let document = sbom_document("cyclonedx-npm.json");
+    assert_eq!(upload["version"], "");
+    assert_eq!(
+        upload["document"]["media_type"],
+        "application/vnd.cyclonedx+json"
+    );
+    assert_eq!(upload["document"]["size"], document.len());
+    assert_eq!(upload["document"]["available"], true);
+    assert_eq!(upload["document"]["removed_at"], Value::Null);
+    let digest = Sha256::digest(&document)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
+    assert_eq!(upload["document"]["digest"], digest);
+
+    // The upload number is the one of the download route.
+    let id = upload["id"].as_i64().unwrap();
+    let response = get(
+        server,
+        &format!("{path}/{id}/sbom"),
+        Caller::Bearer(&setup.acme_read),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let page = read(server, &format!("{path}?limit=1&offset=1"), token).await;
+    assert_eq!(page["items"], json!([]));
+    assert_eq!(page["total"], 1);
+    refused(
+        server,
+        &format!("{path}?limit=1000"),
+        token,
+        StatusCode::UNPROCESSABLE_ENTITY,
+    )
+    .await;
+}
+
 /// Every endpoint of the other organization is `404`, whoever asks.
 #[tokio::test]
 async fn organizations_are_isolated_on_every_endpoint() {
@@ -688,6 +749,7 @@ async fn organizations_are_isolated_on_every_endpoint() {
         "/api/organizations/acme/projects".to_owned(),
         "/api/organizations/acme/projects/web/findings".to_owned(),
         "/api/organizations/acme/projects/web/components".to_owned(),
+        "/api/organizations/acme/projects/web/uploads".to_owned(),
         "/api/organizations/acme/runs".to_owned(),
         "/api/organizations/acme/projects/web/vex".to_owned(),
         format!("/api/findings/{acme_finding}"),
@@ -807,6 +869,7 @@ async fn project_tokens_read_their_project_only() {
         for path in [
             "/api/organizations/acme/projects/api/findings".to_owned(),
             "/api/organizations/acme/projects/api/components".to_owned(),
+            "/api/organizations/acme/projects/api/uploads".to_owned(),
             "/api/organizations/acme/projects/api/vex".to_owned(),
             format!("/api/findings/{api_finding}"),
         ] {

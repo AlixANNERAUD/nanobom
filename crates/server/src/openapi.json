@@ -198,7 +198,7 @@
                 "false"
               ]
             },
-            "description": "`true` for findings with a known exploited CVE only."
+            "description": "`true` for findings with a CVE that the CISA KEV catalog or the ENISA EUVD lists as exploited only."
           },
           {
             "name": "ecosystem",
@@ -681,6 +681,65 @@
           }
         }
       }
+    },
+    "/api/organizations/{organization}/projects/{project}/uploads": {
+      "get": {
+        "operationId": "listUploads",
+        "summary": "Uploads of a project",
+        "description": "The project's upload history, every version included, newest first, with what nanobom keeps of each uploaded document. The document itself is downloaded from `/api/organizations/{organization}/projects/{project}/uploads/{upload}/sbom`, or, for the latest upload of a version, from `.../sbom`; both are described in the guide.",
+        "tags": [
+          "read"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
+          },
+          {
+            "$ref": "#/components/parameters/Organization"
+          },
+          {
+            "$ref": "#/components/parameters/Project"
+          },
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Offset"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of uploads.",
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadPage"
+                }
+              }
+            }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -924,7 +983,7 @@
           "known_exploited": {
             "type": "integer",
             "minimum": 0,
-            "description": "Open issues with a CVE in the CISA KEV catalog, counted like `open`."
+            "description": "Open issues with a CVE that the CISA KEV catalog or the ENISA EUVD lists as exploited, counted like `open`."
           },
           "url": {
             "type": "string",
@@ -1062,7 +1121,33 @@
         "properties": {
           "known_exploited": {
             "type": "boolean",
-            "description": "A CVE of the finding is in the CISA KEV catalog."
+            "description": "A CVE of the finding is listed as exploited by any source: the CISA KEV catalog or the ENISA EUVD."
+          },
+          "exploited_sources": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "kev",
+                "euvd"
+              ]
+            },
+            "description": "The sources that list a CVE of the finding as exploited: `kev` (CISA), `euvd` (ENISA). More lists can be added later: ignore values you do not know. Empty when `known_exploited` is false."
+          },
+          "euvd_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The EUVD identifier (`EUVD-YYYY-NNNNN`) of a CVE that the EUVD lists as exploited."
+          },
+          "euvd_date_added": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "The day the EUVD list first named a CVE of the finding."
           },
           "kev_date_added": {
             "type": [
@@ -1109,6 +1194,9 @@
         },
         "required": [
           "known_exploited",
+          "exploited_sources",
+          "euvd_id",
+          "euvd_date_added",
           "kev_date_added",
           "kev_due_date",
           "kev_ransomware",
@@ -2062,6 +2150,18 @@
             "format": "date-time",
             "description": "The version's latest SBOM upload; null before the first one."
           },
+          "support_ends_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "The last day the version is supported, in UTC; null when the version declares no end of support."
+          },
+          "supported": {
+            "type": "boolean",
+            "description": "Whether the version is supported today: it is active, and its end of support is not in the past."
+          },
           "open": {
             "$ref": "#/components/schemas/SeverityCounts"
           }
@@ -2072,6 +2172,8 @@
           "active",
           "created_at",
           "last_upload_at",
+          "support_ends_on",
+          "supported",
           "open"
         ]
       },
@@ -2087,6 +2189,145 @@
         },
         "required": [
           "items"
+        ]
+      },
+      "UploadPage": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Upload"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Items in the whole list, across pages."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset"
+        ]
+      },
+      "UploadDocument": {
+        "type": "object",
+        "description": "What nanobom keeps of the uploaded document.",
+        "properties": {
+          "media_type": {
+            "type": "string",
+            "enum": [
+              "application/vnd.cyclonedx+json",
+              "application/spdx+json"
+            ]
+          },
+          "size": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Bytes of the document as received."
+          },
+          "digest": {
+            "type": "string",
+            "description": "SHA-256 digest of the document as received, in lower-case hexadecimal."
+          },
+          "available": {
+            "type": "boolean",
+            "description": "False once the retention removed the content; the size and the digest remain."
+          },
+          "removed_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "media_type",
+          "size",
+          "digest",
+          "available",
+          "removed_at"
+        ]
+      },
+      "Upload": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "description": "The number of the upload."
+          },
+          "version": {
+            "type": "string",
+            "description": "The project version uploaded to; empty for the unnamed version."
+          },
+          "uploaded_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "specification_version": {
+            "type": "string"
+          },
+          "serial_number": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source_commit": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "image_tag": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "component_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "components_without_purl": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "document": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/UploadDocument"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null for an upload made before nanobom kept documents."
+          }
+        },
+        "required": [
+          "id",
+          "version",
+          "uploaded_at",
+          "specification_version",
+          "serial_number",
+          "source_commit",
+          "image_tag",
+          "component_count",
+          "components_without_purl",
+          "document"
         ]
       }
     }

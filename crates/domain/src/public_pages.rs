@@ -3,9 +3,10 @@
 //!
 //! nanobom data is private, so a public page is off until someone who manages projects turns it
 //! on ([`enable`]), project by project. Like a badge ([`crate::badges`]), the page is served at an
-//! address made of a random **key** alone, and whoever holds the key reads [`page`] and [`vex()`]
-//! and nothing else. The key is the page's own, independent of the badge's: publishing a badge
-//! does not publish the page, and renewing or revoking one leaves the other alone.
+//! address made of a random **key** alone, and whoever holds the key reads [`page`], [`vex()`]
+//! and [`csaf()`], and nothing else. The key is the page's own, independent of the badge's:
+//! publishing a badge does not publish the page, and renewing or revoking one leaves the other
+//! alone.
 //!
 //! # What a page shows
 //!
@@ -16,7 +17,7 @@
 //! with their VEX justification and the day they were ignored. It never shows who ignored a
 //! finding, the free-text reason (members write internal notes there), when an ignore expires,
 //! the source commit or image tag, licenses, dependency paths, other versions or projects, or
-//! anything that links into the interface. [`vex()`] follows the same rule.
+//! anything that links into the interface. [`vex()`] and [`csaf()`] follow the same rule.
 
 use chrono::{DateTime, FixedOffset, Utc};
 use nanobom_entity::{project_public_pages, projects};
@@ -29,6 +30,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     access::{Actor, Permission},
     badges::{generate_key, well_formed},
+    csaf,
     error::{Error, Result},
     exploitation::Exploitation,
     findings::{Justification, SeverityCounts},
@@ -54,6 +56,8 @@ pub struct PublicPage {
     pub last_evaluation: Option<DateTime<FixedOffset>>,
     /// When nanobom last read the CISA KEV catalog, for any CVE.
     pub kev_checked_at: Option<DateTime<FixedOffset>>,
+    /// When nanobom last read the ENISA EUVD list, for any CVE.
+    pub euvd_checked_at: Option<DateTime<FixedOffset>>,
     /// When nanobom last read FIRST EPSS scores, for any CVE.
     pub epss_checked_at: Option<DateTime<FixedOffset>>,
     /// The project received no SBOM for longer than the instance's stale threshold.
@@ -262,6 +266,7 @@ pub async fn page(
         components_without_purl,
         last_evaluation: contents.last_evaluation,
         kev_checked_at: contents.kev_checked_at,
+        euvd_checked_at: contents.euvd_checked_at,
         epss_checked_at: contents.epss_checked_at,
         stale: contents.stale,
         summary: Summary {
@@ -326,4 +331,25 @@ pub async fn vex(
     let project = project(database, key).await?;
     let version = crate::versions::select(database, project.id, version).await?;
     vex::version_document(database, project, &version, vex::Audience::Public).await
+}
+
+/// The CSAF document of the version named `version` (`None`: the latest) of the project whose
+/// public page has this key: [`csaf::export`] for the public audience, labeled TLP:WHITE and
+/// without the reasons of ignores. Not found as [`page`] is.
+pub async fn csaf(
+    database: &impl ConnectionTrait,
+    key: &str,
+    version: Option<&str>,
+    publisher: &csaf::Publisher,
+) -> Result<csaf::Document> {
+    let project = project(database, key).await?;
+    let version = crate::versions::select(database, project.id, version).await?;
+    csaf::version_document(
+        database,
+        &project,
+        &version,
+        csaf::Audience::Public,
+        publisher,
+    )
+    .await
 }

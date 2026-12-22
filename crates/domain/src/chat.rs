@@ -1,4 +1,5 @@
-//! Slack and Microsoft Teams renderings of the `findings.new` and `projects.stale` documents.
+//! Slack and Microsoft Teams renderings of the `findings.new`, `projects.stale` and
+//! `versions.support_ending` documents.
 //!
 //! A webhook whose [`Format`](crate::notifications::Format) is `slack` or `teams` receives a
 //! message instead of the generic JSON document. The message is rendered once, when the
@@ -18,7 +19,8 @@
 use serde_json::{Value, json};
 
 use crate::notifications::{
-    NewFindingsPayload, PayloadFinding, PayloadStaleProject, StaleProjectsPayload,
+    NewFindingsPayload, PayloadFinding, PayloadStaleProject, PayloadSupportEnding,
+    StaleProjectsPayload, SupportEndingPayload,
 };
 
 /// How many findings or projects a message lists. A channel is for noticing, not for reading
@@ -86,16 +88,21 @@ pub(crate) fn utc(time: chrono::DateTime<chrono::FixedOffset>) -> String {
 }
 
 /// The words that follow a finding's identifier.
-fn tags(finding: &PayloadFinding) -> Vec<&'static str> {
-    let mut tags = vec![finding.severity.as_str()];
+fn tags(finding: &PayloadFinding) -> Vec<String> {
+    let mut tags = vec![finding.severity.as_str().to_owned()];
     if finding.reopened {
-        tags.push("reopened");
+        tags.push("reopened".to_owned());
     }
     if finding.known_exploited {
-        tags.push(if finding.reason == "exploited" {
+        let tag = if finding.reason == "exploited" {
             "newly known exploited"
         } else {
             "known exploited"
+        };
+        // Names the lists that say so; a payload stored before the EUVD existed names none.
+        tags.push(match finding.exploited_by().as_str() {
+            "" => tag.to_owned(),
+            sources => format!("{tag} ({sources})"),
         });
     }
     tags
@@ -170,6 +177,33 @@ fn last_upload(project: &PayloadStaleProject) -> String {
         || "never received an SBOM".to_owned(),
         |time| format!("last SBOM {}", utc(time)),
     )
+}
+
+fn support_headline(payload: &SupportEndingPayload) -> String {
+    format!(
+        "{}: the support of {} ends soon",
+        payload.organization.name,
+        plural(payload.versions.len(), "version", "versions"),
+    )
+}
+
+/// When the support of a version ends, in words.
+fn support_date(version: &PayloadSupportEnding) -> String {
+    let days = match version.days_left {
+        0 => "last supported day is today".to_owned(),
+        1 => "1 day left".to_owned(),
+        days => format!("{days} days left"),
+    };
+    format!("supported until {} ({days})", version.support_ends_on)
+}
+
+/// The name of a version in chat, the unnamed one included.
+fn support_version(version: &PayloadSupportEnding) -> &str {
+    if version.version.is_empty() {
+        UNNAMED_VERSION
+    } else {
+        &version.version
+    }
 }
 
 fn hidden_line(hidden: usize, noun: &str) -> Option<String> {
@@ -321,6 +355,34 @@ pub fn slack_stale_projects(payload: &StaleProjectsPayload) -> String {
         NAME_LIMIT,
     ));
     slack_message(&stale_headline(payload), blocks, footer)
+}
+
+/// The Slack message of a `versions.support_ending` document.
+pub fn slack_support_ending(payload: &SupportEndingPayload) -> String {
+    let blocks = payload
+        .versions
+        .iter()
+        .take(MAX_ITEMS)
+        .map(|version| {
+            let text = format!(
+                "*{}* {} - {}",
+                slack_link(&version.url, &version.project, NAME_LIMIT),
+                slack_code(support_version(version), NAME_LIMIT),
+                support_date(version),
+            );
+            json!({"type": "section", "text": {"type": "mrkdwn", "text": text}})
+        })
+        .collect();
+    let mut footer: Vec<String> =
+        hidden_line(payload.versions.len().saturating_sub(MAX_ITEMS), "versions")
+            .into_iter()
+            .collect();
+    footer.push(slack_link(
+        &payload.organization.url,
+        &format!("Open {} in nanobom", payload.organization.name),
+        NAME_LIMIT,
+    ));
+    slack_message(&support_headline(payload), blocks, footer)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -506,5 +568,35 @@ pub fn teams_stale_projects(payload: &StaleProjectsPayload) -> String {
         ),
         &items,
         payload.projects.len(),
+    )
+}
+
+/// The Teams message of a `versions.support_ending` document.
+pub fn teams_support_ending(payload: &SupportEndingPayload) -> String {
+    let items: Vec<Value> = payload
+        .versions
+        .iter()
+        .take(MAX_ITEMS)
+        .map(|version| {
+            json!({"type": "Container", "separator": true, "items": [text_block(
+                format!(
+                    "**{}** {} - {}",
+                    markdown_link(&version.url, &version.project, NAME_LIMIT),
+                    markdown(support_version(version), NAME_LIMIT),
+                    support_date(version),
+                ),
+                json!({}),
+            )]})
+        })
+        .collect();
+    teams_message(
+        &support_headline(payload),
+        "versions",
+        (
+            &payload.organization.url,
+            &format!("Open {} in nanobom", payload.organization.name),
+        ),
+        &items,
+        payload.versions.len(),
     )
 }

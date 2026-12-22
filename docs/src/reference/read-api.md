@@ -17,6 +17,7 @@ Every endpoint is a `GET`.
 | `/api/organizations` | The organizations the caller sees, by name | |
 | `/api/organizations/{organization}/projects` | The organization's projects, by slug, with their open findings by severity | |
 | `/api/organizations/{organization}/projects/{project}/versions` | The project's [versions](#versions), newest first | |
+| `/api/organizations/{organization}/projects/{project}/uploads` | The project's [uploads](#uploads), every version included, newest first | ✓ |
 | `/api/organizations/{organization}/projects/{project}/findings` | The findings of a project version, filtered, in the project page's order | ✓ |
 | `/api/organizations/{organization}/projects/{project}/components` | The components of a project version from its latest SBOM, by package URL | ✓ |
 | `/api/organizations/{organization}/runs` | The latest runs that covered the organization, newest first | |
@@ -52,6 +53,8 @@ GET /api/organizations/{organization}/projects/{project}/findings?version=2.4
       "active": true,
       "created_at": "2026-11-09T08:12:40Z",
       "last_upload_at": "2026-11-09T08:12:40Z",
+      "support_ends_on": "2027-06-30",
+      "supported": true,
       "open": {"critical": 0, "high": 1, "medium": 2, "low": 0, "unknown": 0}
     },
     {
@@ -60,6 +63,8 @@ GET /api/organizations/{organization}/projects/{project}/findings?version=2.4
       "active": true,
       "created_at": "2026-10-02T14:03:11Z",
       "last_upload_at": "2026-11-08T03:00:12Z",
+      "support_ends_on": null,
+      "supported": true,
       "open": {"critical": 0, "high": 1, "medium": 3, "low": 1, "unknown": 0}
     }
   ]
@@ -72,7 +77,50 @@ GET /api/organizations/{organization}/projects/{project}/findings?version=2.4
 | `latest` | Whether it is the latest version, the one read when a request names none; exactly one version of a project is |
 | `active` | Whether runs evaluate it; an inactive version is not counted, searched or notified, and stays readable ([states](versions.md#states)) |
 | `last_upload_at` | The version's latest upload; `null` before the first |
+| `support_ends_on` | The last day the version is supported, `YYYY-MM-DD` in UTC; `null` when the version declares none ([support period](versions.md#support-period)) |
+| `supported` | Whether the version is supported on the day of the request: it is active, and its end of support is not in the past |
 | `open` | The version's open findings by severity |
+
+## Uploads
+
+`/uploads` lists the uploads of a project, every version included, newest first, with what
+nanobom keeps of each [stored document](upload-api.md#stored-document):
+
+```json
+{
+  "items": [
+    {
+      "id": 41,
+      "version": "2.4",
+      "uploaded_at": "2026-11-09T08:12:40Z",
+      "specification_version": "1.6",
+      "serial_number": "urn:uuid:3e671687-395b-41f5-a30f-a58921a69b79",
+      "source_commit": "9f2c1ab",
+      "image_tag": null,
+      "component_count": 212,
+      "components_without_purl": 0,
+      "document": {
+        "media_type": "application/vnd.cyclonedx+json",
+        "size": 524288,
+        "digest": "4b8a…",
+        "available": true,
+        "removed_at": null
+      }
+    }
+  ],
+  "total": 1,
+  "limit": 100,
+  "offset": 0
+}
+```
+
+| Field | |
+| --- | --- |
+| `id` | The number of the upload, which names its document in [`.../uploads/{id}/sbom`](upload-api.md#download-a-stored-document) |
+| `version` | The version uploaded to; `""` for the unnamed version |
+| `document` | `null` for an upload made before nanobom kept documents |
+| `document.digest` | The SHA-256 digest of the document as received, in lower-case hexadecimal |
+| `document.available` | `false` once a retention removed the content; `size`, `digest` and `removed_at` remain. A document that is not available answers `404` in the download route |
 
 ## Authentication
 
@@ -95,7 +143,7 @@ Anything out of the caller's reach answers `404`, exactly like something that do
 
 ## Pagination
 
-Findings, components and license violations are paginated with `limit` and `offset`:
+Findings, components, license violations and uploads are paginated with `limit` and `offset`:
 
 | Parameter | Default | |
 | --- | --- | --- |
@@ -129,7 +177,7 @@ GET /api/organizations/{organization}/projects/{project}/findings?status=open&se
 | --- | --- | --- |
 | `status` | `all`, or a comma-separated list of `open`, `ignored`, `fixed` | `open,ignored`, as on the project page |
 | `severity` | A comma-separated list of `critical`, `high`, `medium`, `low`, `unknown` | Any |
-| `exploited` | `true`: only findings with a CVE in the CISA KEV catalog | `false` |
+| `exploited` | `true`: only findings with a CVE that the CISA KEV catalog or the ENISA EUVD lists as exploited | `false` |
 | `ecosystem` | The package URL type: `npm`, `cargo`, `pypi`… | Any |
 | `version` | A [version](#versions) name | The latest version |
 
@@ -158,6 +206,9 @@ A finding:
   "status": "ignored",
   "exploitation": {
     "known_exploited": true,
+    "exploited_sources": ["kev", "euvd"],
+    "euvd_id": "EUVD-2021-9696",
+    "euvd_date_added": "2022-03-05",
     "kev_date_added": "2021-11-03",
     "kev_due_date": null,
     "kev_ransomware": false,
@@ -204,7 +255,7 @@ in a list, plus:
 | `fixed_versions` | Versions of the package that fix the vulnerability, per the OSV record |
 | `references` | The advisory's links: `{"type": "ADVISORY", "url": "…"}` |
 | `ignored_by`, `ignored_by_token` | The member, or the token of a VEX import, that ignored the finding, while it is ignored |
-| `events` | The history, oldest first: `kind` (`opened`, `fixed`, `reopened`, `ignored`, `restored`, `ignore_expired`, `inherited`), `created_at`, `user` or `token`, `reason`, `justification`, `run_id`. An `inherited` event starts the history of a finding copied into a new version: its `reason` is the name of the version it was copied from (`""` for the unnamed version), and `token` the token of the upload that created the version |
+| `events` | The history, oldest first: `kind` (`opened`, `fixed`, `reopened`, `ignored`, `restored`, `ignore_expired`, `inherited`), `created_at`, `user` or `token`, `reason`, `justification`, `run_id`. An `inherited` event starts the history of a finding copied into a new version: its `reason` is the name of the version it was copied from (`""` for the unnamed version), its `justification` that of the ignore it was copied with, and `token` the token of the upload that created the version |
 | `dependency_paths` | `{"paths": [[…]], "more": 0, "partial": false}`, each path from a direct dependency to the component; `null` when the SBOM does not say which components are direct dependencies |
 | `affected_components` | The same vulnerability in the active versions of the projects the caller sees, other findings of the finding's own project included: `finding_id`, `organization`, `project`, `version` (the project version, `""` for the unnamed one), `purl`, `status` |
 | `versions` | Every version of the finding's project, newest first, inactive ones included, with where it stands with the vulnerability or any of its aliases: `name`, `latest`, `active`, `current` (the finding's own version), `status` and `finding_id`. `status` is `open` when one of the version's findings for the vulnerability is open, else `ignored` when one is ignored, else `fixed`; `not_affected` when the version never had one, with a `null` `finding_id`. `finding_id` is the finding that decides the status, the one of the same component when there is one |
@@ -220,7 +271,7 @@ A project:
 | `stale` | No SBOM for longer than `NANOBOM_STALE_AFTER_DAYS` |
 | `open` | Open issues by severity: `critical`, `high`, `medium`, `low`, `unknown` |
 | `ignored` | Ignored issues |
-| `known_exploited` | Open issues with a CVE in the CISA KEV catalog |
+| `known_exploited` | Open issues with a CVE that the CISA KEV catalog or the ENISA EUVD lists as exploited |
 
 The counts cover the project's active versions, by **issue**: a vulnerability of a package
 counts once, at its highest severity, however many versions (or versions of the package) have
@@ -320,3 +371,25 @@ documented enumerations only when the release notes say so. Clients must ignore 
 not know. Removing or renaming a field or an endpoint, or changing its meaning, is a breaking
 change: it is marked as such in the [release notes](https://github.com/AlixANNERAUD/nanobom/releases),
 and from version 1.0 on happens only in a major release.
+
+### Breaking changes
+
+**`known_exploited` counts the ENISA EUVD.** From the release that adds the ENISA EUVD as a
+source of exploited vulnerabilities, `known_exploited` means "listed as exploited by CISA KEV or
+by the EUVD". Before, it meant "listed by CISA KEV". The name of the field does not change. This
+applies to every place that uses the word, not only to this API:
+
+- the field `known_exploited` of the read API, of the upload response, of MCP and of the
+  `findings.new` webhook, and the `exploited` filter and the count of known exploited issues;
+- the `fail_on=exploited` gate of the upload API: it can now fail on a vulnerability that only
+  the EUVD lists;
+- the badge and the metric `nanobom_open_findings_known_exploited`, which count findings that
+  either list names.
+
+The new fields `exploited_sources` (`kev`, `euvd`), `euvd_id` and `euvd_date_added` of
+`exploitation` tell which list names a finding. More lists can be added later: ignore values of
+`exploited_sources` that you do not know.
+
+The first run after the upgrade sends one `exploited` notification for each open finding that
+only the EUVD lists. At the time of writing, about 30 of the roughly 1900 CVEs of the EUVD list
+are not in KEV, so few findings are affected.

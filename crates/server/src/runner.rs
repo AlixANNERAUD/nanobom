@@ -72,6 +72,9 @@ pub struct NotificationSettings {
     pub failure_webhook: Option<Url>,
     /// Days without an SBOM after which a project is stale (0: never).
     pub stale_after_days: u32,
+    /// Advance notice steps before the end of support of a version, in days (empty or only
+    /// zeros: no notice).
+    pub support_notice_days: Vec<u32>,
     /// Longest refresh of the exploitation data after a run (`EXPLOITATION_REFRESH_TIMEOUT`);
     /// a refresh taking longer is abandoned and counts as failed.
     pub exploitation_refresh_timeout: Duration,
@@ -298,12 +301,17 @@ impl<S: VulnerabilitySource + 'static> Worker<S> {
             Ok(Ok(summary)) => {
                 tracing::info!(
                     cves = summary.cves,
-                    known_exploited = summary.known_exploited,
+                    kev_listed = summary.known_exploited,
+                    euvd_exploited = summary.euvd_exploited,
                     "exploitation data refreshed"
                 );
                 // One feed was stored, but the other is not current: still a failure, counted
                 // once per refresh.
-                let errors = [("KEV", summary.kev_error), ("EPSS", summary.epss_error)];
+                let errors = [
+                    ("KEV", summary.kev_error),
+                    ("EUVD", summary.euvd_error),
+                    ("EPSS", summary.epss_error),
+                ];
                 let mut failed = false;
                 for (feed, error) in errors {
                     if let Some(error) = error {
@@ -423,6 +431,19 @@ async fn notify(
             {
                 Ok(ids) => queued.extend(ids),
                 Err(error) => tracing::error!(%error, "preparing stale project deliveries failed"),
+            }
+            match notifications::queue_support_ending(
+                database,
+                &settings.support_notice_days,
+                &settings.public_url,
+                email,
+            )
+            .await
+            {
+                Ok(ids) => queued.extend(ids),
+                Err(error) => {
+                    tracing::error!(%error, "preparing end of support deliveries failed");
+                }
             }
         }
     } else if let Some(delivery) = failure_delivery(settings, outcome) {

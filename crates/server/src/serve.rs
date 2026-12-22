@@ -22,9 +22,10 @@ use nanobom_osv::OsvClient;
 use sea_orm::DatabaseConnection;
 
 use crate::{
-    api, authentication, badges,
+    api, audit_archive, authentication, badges,
     command_line::ServeOptions,
-    deliveries, dependency_track, http, mcp, metrics, operations, public_pages, read_api, report,
+    csaf, deliveries, dependency_track, document_retention, documents, http, mcp, metrics,
+    operations, public_pages, read_api, report,
     runner::{self, NotificationSettings, RunRequest, Runner},
     state::AppState,
     vex,
@@ -86,11 +87,14 @@ pub fn router(state: AppState) -> Router {
         >(
             move || provide_context(fallback_context.clone()), shell
         ));
-    // The VEX export, the report and the read API read the session, so they sit behind the
-    // session layer.
+    // The VEX and CSAF exports, the documents, the audit archive, the report and the read API
+    // read the session, so they sit behind the session layer.
     let interface = authentication::layer(
         interface
             .merge(vex::router(&state))
+            .merge(csaf::router())
+            .merge(documents::router())
+            .merge(audit_archive::router())
             .merge(report::router())
             .merge(read_api::router()),
         &state,
@@ -143,6 +147,7 @@ pub async fn run(
         Some(Arc::new(Feeds::new(FeedSettings {
             kev_url: options.kev_url.clone(),
             epss_url: options.epss_url.clone(),
+            euvd_url: options.euvd_data.then(|| options.euvd_url.clone()),
         })?))
     } else {
         tracing::info!("exploitation data is off");
@@ -162,6 +167,7 @@ pub async fn run(
         public_url: options.public_url.clone(),
         failure_webhook: options.failure_webhook_url.clone(),
         stale_after_days: options.stale_after_days,
+        support_notice_days: options.support_notice_days.clone(),
         exploitation_refresh_timeout: runner::EXPLOITATION_REFRESH_TIMEOUT,
     };
     deliveries::cancel_outdated_failures(&database, settings.failure_webhook.as_ref()).await;
@@ -172,6 +178,7 @@ pub async fn run(
         notifier.clone(),
         deliveries::RETRY_INTERVAL,
     );
+    document_retention::start(database.clone(), options.document_retention_days);
     let mailer = notifier.mailer().cloned();
     let runner = Runner::start(database.clone(), evaluator, notifier, settings, feeds);
     match schedule {

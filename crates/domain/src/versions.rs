@@ -16,6 +16,11 @@
 //! versions inactive and active again ([`set_active`]), mark one latest ([`set_latest`]) and
 //! delete them ([`delete`]). The latest version is always active.
 //!
+//! A version has an optional **end of support**: the last day it is supported, as a date in UTC
+//! ([`set_support_end`], or the upload's `support_ends_on`). A version is **supported** while it
+//! is active and its end of support is not in the past ([`is_supported`]). A past end of support
+//! does not change the `active` flag: it is a separate state that readers show next to it.
+//!
 //! A version an upload creates **inherits** the open and ignored findings of the latest version
 //! (`inherit`), so a release branch does not have to be triaged again; the run that follows
 //! the upload then updates them like any findings, and they are never announced as new.
@@ -25,9 +30,9 @@
 //! `version_id` has no foreign key (see the migration), so this module and the writers keep the
 //! two consistent.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
-use chrono::{DateTime, FixedOffset};
+use chrono::{DateTime, FixedOffset, NaiveDate, Utc};
 use nanobom_entity::{
     component_dependencies, components, finding_events, findings, project_versions, projects,
     sbom_uploads,
@@ -229,9 +234,15 @@ pub(crate) async fn prepare_upload(
 }
 
 /// Makes active versions of a project inactive until there is room for one more under
-/// [`MAXIMUM_ACTIVE`], in the caller's transaction: those whose last upload (their creation
-/// when they never had one) is the oldest go first, never the latest. The version about to be
+/// [`MAXIMUM_ACTIVE`], in the caller's transaction, never the latest. The version about to be
 /// created or reactivated is not active yet, so it is never among them.
+///
+/// The versions whose end of support is past go first, so that the cap does not end the
+/// support of a version inside its support period, which readers rely on to notify and report
+/// ([`is_supported`]). Among the versions of a kind, those whose last upload (their creation
+/// when they never had one) is the oldest go first. When every candidate is still supported,
+/// the cap cannot spare them all: the one uploaded to the longest ago goes, and the log line
+/// says that it was supported.
 ///
 /// Inactive versions keep everything (components, findings, triage) and become active again
 /// with their next upload; nothing is deleted.
@@ -249,9 +260,12 @@ async fn make_room(database: &impl ConnectionTrait, project_id: i64) -> Result<(
     }
     candidates.retain(|version| !version.latest);
     // Sorted in Rust rather than with `COALESCE` in SQL: there are at most a few dozen, and
-    // the identifier breaks ties between versions created in the same instant.
+    // the identifier breaks ties between versions created in the same instant. `false` sorts
+    // before `true`: versions out of support first.
+    let today = Utc::now().date_naive();
     candidates.sort_by_key(|version| {
         (
+            is_supported(version, today),
             version.last_upload_at.unwrap_or(version.created_at),
             version.id,
         )
@@ -260,13 +274,28 @@ async fn make_room(database: &impl ConnectionTrait, project_id: i64) -> Result<(
         .into_iter()
         .take(usize::try_from(excess).unwrap_or(usize::MAX))
     {
-        tracing::info!(
-            project_id,
-            version = %version.name,
-            last_upload_at = ?version.last_upload_at,
-            maximum = MAXIMUM_ACTIVE,
-            "version made inactive: the project reached its maximum of active versions"
-        );
+        // A warning when the cap ends the support of a version that declares one: nothing else
+        // tells the user. Versions without a declared end of support (build numbers, for
+        // example) are retired as a matter of course, so they stay at `info`.
+        if version.support_ends_on.is_some() && is_supported(&version, today) {
+            tracing::warn!(
+                project_id,
+                version = %version.name,
+                last_upload_at = ?version.last_upload_at,
+                support_ends_on = ?version.support_ends_on,
+                maximum = MAXIMUM_ACTIVE,
+                "version inside its support period made inactive: the project reached its maximum of active versions"
+            );
+        } else {
+            tracing::info!(
+                project_id,
+                version = %version.name,
+                last_upload_at = ?version.last_upload_at,
+                support_ends_on = ?version.support_ends_on,
+                maximum = MAXIMUM_ACTIVE,
+                "version made inactive: the project reached its maximum of active versions"
+            );
+        }
         let mut version: project_versions::ActiveModel = version.into();
         version.active = Set(false);
         version.update(database).await?;
@@ -429,6 +458,138 @@ pub(crate) fn active_ids() -> SelectStatement {
         .to_owned()
 }
 
+/// Whether a version is supported on `today` (a date in UTC): it is active, and it has no end
+/// of support or that day is `today` or later. The end of support is the last supported day,
+/// inclusive.
+///
+/// This is the one place that decides it. A version made inactive is not supported whatever its
+/// date says, because nothing evaluates or announces inactive versions.
+pub fn is_supported(version: &project_versions::Model, today: NaiveDate) -> bool {
+    version.active
+        && version
+            .support_ends_on
+            .is_none_or(|ends_on| ends_on >= today)
+}
+
+/// The advance notice step a version is due for on `today`, in days, or `None`.
+///
+/// A version is due for step `N` when it is active, its end of support is `N` days away or
+/// closer (the last supported day counts as 0 days away, a past one never), and it has not been
+/// announced for a step that small already (`support_notice_days`). Of the steps a version is
+/// due for, the smallest is returned: announcing it covers the larger ones, so a version first
+/// seen close to its end is announced once, not once for each step.
+///
+/// Steps of 0 are ignored.
+pub fn notice_step(
+    version: &project_versions::Model,
+    steps: &[u32],
+    today: NaiveDate,
+) -> Option<u32> {
+    let days_left = (version.support_ends_on? - today).num_days();
+    if !version.active || days_left < 0 {
+        return None;
+    }
+    steps
+        .iter()
+        .copied()
+        .filter(|step| *step > 0 && days_left <= i64::from(*step))
+        .filter(|step| {
+            version
+                .support_notice_days
+                .is_none_or(|sent| i64::from(*step) < sent)
+        })
+        .min()
+}
+
+/// The active versions due for an advance notice on `today` ([`notice_step`]), with their
+/// step, without authorization, in creation order.
+pub(crate) async fn due_for_notice(
+    database: &impl ConnectionTrait,
+    steps: &[u32],
+    today: NaiveDate,
+) -> Result<Vec<(project_versions::Model, u32)>> {
+    let Some(longest) = steps.iter().copied().max().filter(|step| *step > 0) else {
+        return Ok(Vec::new());
+    };
+    // A huge step must not panic the run worker, and dates past the year 9999 do not compare
+    // as text on SQLite: clamp to the last year with four digits. Everything is within it.
+    let last = NaiveDate::from_ymd_opt(9999, 12, 31).expect("a valid date");
+    let until = today
+        .checked_add_days(chrono::Days::new(u64::from(longest)))
+        .map_or(last, |until| until.min(last));
+    let candidates = project_versions::Entity::find()
+        .filter(project_versions::Column::Active.eq(true))
+        .filter(project_versions::Column::SupportEndsOn.gte(today))
+        .filter(project_versions::Column::SupportEndsOn.lte(until))
+        .order_by_asc(project_versions::Column::Id)
+        .all(database)
+        .await?;
+    Ok(candidates
+        .into_iter()
+        .filter_map(|version| {
+            let step = notice_step(&version, steps, today)?;
+            Some((version, step))
+        })
+        .collect())
+}
+
+/// Claims the advance notice `step` of a version that [`due_for_notice`] returned, and reports
+/// whether it is the caller's: the update holds only while the version still has the end of
+/// support and the notice record that were read, and is active. A date changed, a notice sent,
+/// or a version made inactive in between ends it with no row changed, and the caller leaves
+/// the version out of its document: the next scheduled run decides again with the new state.
+///
+/// This is a compare-and-set in the `WHERE` clause, which holds on SQLite and on PostgreSQL
+/// (at `READ COMMITTED`, a concurrent writer makes this statement wait for its row, then check
+/// the condition again). Two processes cannot both claim the same step.
+pub(crate) async fn claim_notice(
+    database: &impl ConnectionTrait,
+    version: &project_versions::Model,
+    step: u32,
+) -> Result<bool> {
+    let Some(ends_on) = version.support_ends_on else {
+        return Ok(false);
+    };
+    let mut update = project_versions::Entity::update_many()
+        .col_expr(
+            project_versions::Column::SupportNoticeDays,
+            Expr::value(i64::from(step)),
+        )
+        .filter(project_versions::Column::Id.eq(version.id))
+        .filter(project_versions::Column::Active.eq(true))
+        .filter(project_versions::Column::SupportEndsOn.eq(ends_on));
+    update = match version.support_notice_days {
+        Some(sent) => update.filter(project_versions::Column::SupportNoticeDays.eq(sent)),
+        None => update.filter(project_versions::Column::SupportNoticeDays.is_null()),
+    };
+    Ok(update.exec(database).await?.rows_affected == 1)
+}
+
+/// The versions among `ids` that are not supported on `today` ([`is_supported`]), without
+/// authorization: notifications call it to leave them out.
+pub(crate) async fn unsupported_among(
+    database: &impl ConnectionTrait,
+    ids: impl IntoIterator<Item = i64>,
+    today: NaiveDate,
+) -> Result<HashSet<i64>> {
+    let ids: BTreeSet<i64> = ids.into_iter().collect();
+    let ids: Vec<i64> = ids.into_iter().collect();
+    let mut unsupported = HashSet::new();
+    // Bounded lists stay under the bind parameter limits of every database.
+    for chunk in ids.chunks(500) {
+        for version in project_versions::Entity::find()
+            .filter(project_versions::Column::Id.is_in(chunk.iter().copied()))
+            .all(database)
+            .await?
+        {
+            if !is_supported(&version, today) {
+                unsupported.insert(version.id);
+            }
+        }
+    }
+    Ok(unsupported)
+}
+
 /// Records an upload on a version: when it happened and whether its graph lost links.
 pub(crate) async fn record_upload(
     database: &impl ConnectionTrait,
@@ -452,8 +613,8 @@ pub(crate) async fn record_upload(
 /// announced again. Fixed findings are not copied: nothing of them applies to the new SBOM (an
 /// ignore ends when its finding is fixed), and a vulnerability that comes back in the new
 /// version is news. The history is not copied either; each copy gets one
-/// [`EventKind::Inherited`] event naming the version it comes from (in its reason), recorded as
-/// made by the upload's token.
+/// [`EventKind::Inherited`] event naming the version it comes from (in its reason), with the
+/// justification of the ignore that it copies, recorded as made by the upload's token.
 pub(crate) async fn inherit(
     database: &impl ConnectionTrait,
     from: &project_versions::Model,
@@ -502,27 +663,35 @@ pub(crate) async fn inherit(
     }
     // Multi-row inserts do not return every identifier on all databases: the new version had no
     // findings, so all of its findings are the copies.
-    let identifiers: Vec<i64> = findings::Entity::find()
+    let inserted: Vec<(i64, String, Option<String>)> = findings::Entity::find()
         .select_only()
-        .column(findings::Column::Id)
+        .columns([
+            findings::Column::Id,
+            findings::Column::Status,
+            findings::Column::IgnoreJustification,
+        ])
         .filter(findings::Column::VersionId.eq(to.id))
         .order_by_asc(findings::Column::Id)
         .into_tuple()
         .all(database)
         .await?;
-    let events: Vec<finding_events::ActiveModel> = identifiers
+    let events: Vec<finding_events::ActiveModel> = inserted
         .into_iter()
-        .map(|finding_id| finding_events::ActiveModel {
-            finding_id: Set(finding_id),
-            created_at: Set(now),
-            kind: Set(EventKind::Inherited.as_str().to_owned()),
-            actor_user_id: Set(None),
-            upload_token_id: Set(Some(upload_token_id)),
-            reason: Set(Some(from.name.clone())),
-            justification: Set(None),
-            run_id: Set(None),
-            ..Default::default()
-        })
+        .map(
+            |(finding_id, status, justification)| finding_events::ActiveModel {
+                finding_id: Set(finding_id),
+                created_at: Set(now),
+                kind: Set(EventKind::Inherited.as_str().to_owned()),
+                actor_user_id: Set(None),
+                upload_token_id: Set(Some(upload_token_id)),
+                reason: Set(Some(from.name.clone())),
+                // A restored finding keeps the justification of its last ignore: it is not one of
+                // the copy.
+                justification: Set(justification.filter(|_| status == Status::Ignored.as_str())),
+                run_id: Set(None),
+                ..Default::default()
+            },
+        )
         .collect();
     for batch in events.chunks(500) {
         finding_events::Entity::insert_many(batch.to_vec())
@@ -543,6 +712,10 @@ pub struct VersionSummary {
     pub active: bool,
     pub created_at: DateTime<FixedOffset>,
     pub last_upload_at: Option<DateTime<FixedOffset>>,
+    /// The last supported day, in UTC; `None` when the version declares none.
+    pub support_ends_on: Option<NaiveDate>,
+    /// [`is_supported`] on the day of the call.
+    pub supported: bool,
     /// Open findings of the version by severity.
     pub open: SeverityCounts,
 }
@@ -578,10 +751,13 @@ pub async fn list(
                 .add(severity.parse().unwrap_or(Severity::Unknown));
         }
     }
+    let today = Utc::now().date_naive();
     Ok(versions
         .into_iter()
         .map(|version| VersionSummary {
             open: open.remove(&version.id).unwrap_or_default(),
+            supported: is_supported(&version, today),
+            support_ends_on: version.support_ends_on,
             id: version.id,
             name: version.name,
             latest: version.latest,
@@ -590,6 +766,25 @@ pub async fn list(
             last_upload_at: version.last_upload_at,
         })
         .collect())
+}
+
+/// Sets the end of support of a version, or clears it with `None`, in the caller's transaction,
+/// and returns the version. Nothing is written when the date does not change.
+///
+/// The record of the advance notice already sent (`support_notice_days`) belongs to one date:
+/// a new date resets it, so that the new date is announced again.
+pub(crate) async fn apply_support_end(
+    database: &impl ConnectionTrait,
+    version: project_versions::Model,
+    support_ends_on: Option<NaiveDate>,
+) -> Result<project_versions::Model> {
+    if version.support_ends_on == support_ends_on {
+        return Ok(version);
+    }
+    let mut version: project_versions::ActiveModel = version.into();
+    version.support_ends_on = Set(support_ends_on);
+    version.support_notice_days = Set(None);
+    Ok(version.update(database).await?)
 }
 
 /// Takes the write lock on a project's row for the rest of the transaction, as uploads do by
@@ -667,6 +862,32 @@ pub async fn set_active(
         user = actor.user_id,
         "version activity changed"
     );
+    Ok(version)
+}
+
+/// Sets the last day a version is supported, or clears it with `None`. Requires
+/// [`Permission::ManageProjects`]. Any date is accepted, a past one included: it records a
+/// version that is already out of support. See [`is_supported`] for what the date means.
+pub async fn set_support_end(
+    database: &(impl ConnectionTrait + TransactionTrait),
+    actor: &Actor,
+    project_id: i64,
+    name: &str,
+    support_ends_on: Option<NaiveDate>,
+) -> Result<project_versions::Model> {
+    let (transaction, version) = begin_change(database, actor, project_id, name).await?;
+    let changed = version.support_ends_on != support_ends_on;
+    let version = apply_support_end(&transaction, version, support_ends_on).await?;
+    transaction.commit().await?;
+    if changed {
+        tracing::info!(
+            project_id,
+            version = %version.name,
+            support_ends_on = ?version.support_ends_on,
+            user = actor.user_id,
+            "end of support of a version changed"
+        );
+    }
     Ok(version)
 }
 
@@ -757,4 +978,117 @@ pub async fn delete(
     transaction.commit().await?;
     tracing::info!(project_id, version = %version.name, user = actor.user_id, "version deleted");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::{Duration, NaiveDate, Utc};
+    use nanobom_entity::project_versions;
+    use sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait};
+
+    use super::{claim_notice, due_for_notice, set_support_end};
+    use crate::{
+        access::Actor,
+        organizations, projects, testing,
+        users::{self, NewUser},
+    };
+
+    /// A project with its unnamed version, ending its support in 20 days.
+    async fn fixture() -> (sea_orm::DatabaseConnection, Actor, i64, NaiveDate) {
+        let database = testing::database().await;
+        let owner = users::create(
+            &database,
+            NewUser {
+                username: "owner".to_owned(),
+                ..NewUser::default()
+            },
+            false,
+        )
+        .await
+        .unwrap();
+        let owner = Actor::from_user(&owner);
+        let organization = organizations::create(&database, &owner, "acme", "Acme")
+            .await
+            .unwrap();
+        let project = projects::create(&database, &owner, organization.id, "web", "Web")
+            .await
+            .unwrap();
+        let ends_on = Utc::now().date_naive() + Duration::days(20);
+        set_support_end(&database, &owner, project.id, "", Some(ends_on))
+            .await
+            .unwrap();
+        (database, owner, project.id, ends_on)
+    }
+
+    async fn only_due(database: &sea_orm::DatabaseConnection) -> (project_versions::Model, u32) {
+        let mut due = due_for_notice(database, &[30], Utc::now().date_naive())
+            .await
+            .unwrap();
+        assert_eq!(due.len(), 1);
+        due.remove(0)
+    }
+
+    /// A date changed between the read and the claim, as another process can do on PostgreSQL
+    /// at `READ COMMITTED`, makes the claim fail: the new date is not recorded as announced.
+    #[tokio::test]
+    async fn a_claim_fails_when_the_end_of_support_changed_since_it_was_read() {
+        let (database, owner, project, _) = fixture().await;
+        let (version, step) = only_due(&database).await;
+        set_support_end(
+            &database,
+            &owner,
+            project,
+            "",
+            Some(Utc::now().date_naive() + Duration::days(200)),
+        )
+        .await
+        .unwrap();
+
+        assert!(!claim_notice(&database, &version, step).await.unwrap());
+        let stored = project_versions::Entity::find_by_id(version.id)
+            .one(&database)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(stored.support_notice_days, None);
+    }
+
+    /// Two claims of the same step, from two reads of the same state: one wins.
+    #[tokio::test]
+    async fn only_one_claim_of_a_step_succeeds() {
+        let (database, _, _, _) = fixture().await;
+        let (first, step) = only_due(&database).await;
+        let (second, _) = only_due(&database).await;
+
+        assert!(claim_notice(&database, &first, step).await.unwrap());
+        assert!(!claim_notice(&database, &second, step).await.unwrap());
+        let stored = project_versions::Entity::find_by_id(first.id)
+            .one(&database)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(stored.support_notice_days, Some(30));
+    }
+
+    /// A version made inactive between the read and the claim is not announced.
+    #[tokio::test]
+    async fn a_claim_fails_when_the_version_became_inactive() {
+        let (database, _, _, _) = fixture().await;
+        let (version, step) = only_due(&database).await;
+        let mut inactive: project_versions::ActiveModel = version.clone().into();
+        inactive.active = Set(false);
+        inactive.update(&database).await.unwrap();
+
+        assert!(!claim_notice(&database, &version, step).await.unwrap());
+    }
+
+    /// A step far beyond the last date of the calendar does not panic.
+    #[tokio::test]
+    async fn a_huge_step_is_accepted() {
+        let (database, _, _, _) = fixture().await;
+        let due = due_for_notice(&database, &[u32::MAX], Utc::now().date_naive())
+            .await
+            .unwrap();
+        assert_eq!(due.len(), 1);
+    }
 }

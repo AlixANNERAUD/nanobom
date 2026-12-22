@@ -28,7 +28,9 @@ slugs.
 
 A project holds the components of the last SBOM of each of its [versions](#versions) only.
 The history of uploads (when, to which version, from which commit or image tag, how many
-components) is kept; the components of older uploads are not.
+components) is kept; the components of older uploads are not. nanobom also keeps the
+[document](../reference/upload-api.md#stored-document) of each upload as it received it, so that
+you can show what an upload contained after its components were replaced.
 
 ## Versions
 
@@ -72,6 +74,13 @@ while its findings and triage stay readable and exportable as they were. A relea
 of support is history worth keeping, not something to be alerted about. An upload to an inactive
 version makes it active again, since something still builds it. A version can also be deleted
 with everything it holds, which is never done automatically.
+
+A version can also have an **end of support**: the last day the manufacturer fixes its security
+problems. It is a different fact from "inactive". A version can be out of support and still
+shipped, so it must stay active, evaluated and visible, and a version can be inactive while its
+support period has not ended, for example when nobody builds it anymore. nanobom keeps the two
+apart and decides "supported" in one place: a version is supported when it is active and its end
+of support is not in the past ([rules](../reference/versions.md#support-period)).
 
 Inactive versions keep the database and the runs small: a project has at most 50 active
 versions. Rather than refusing the upload of a 51st, nanobom makes the version uploaded to the

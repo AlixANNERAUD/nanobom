@@ -54,8 +54,8 @@ nanobom posts to a Slack [Incoming Webhook](https://docs.slack.dev/messaging/sen
 
 The next run that opens findings posts a message with a header (organization, number of
 findings, highest severity), then up to 10 findings: the vulnerability identifier linking to its
-page in nanobom, the component, the severity, whether it is known exploited and which direct
-dependency introduces it. A last line counts the findings left out and links to the
+page in nanobom, the component, the severity, whether it is known exploited (and which lists say
+so) and which direct dependency introduces it. A last line counts the findings left out and links to the
 organization. Messages are in English whatever the language of the interface; what they contain
 is in the [webhook reference](../reference/webhooks.md#slack-messages).
 
@@ -219,6 +219,8 @@ HTTPServer(("0.0.0.0", 9000), Receiver).serve_forever()
 ```
 
 Ignore fields you do not know rather than rejecting the request: later versions may add some.
+Check `event` too, and ignore the events you do not handle: `versions.support_ending` is sent to
+the same webhook as `findings.new`.
 
 ## Be told about stale projects
 
@@ -231,6 +233,16 @@ needed.
 Choose the threshold above the longest normal gap between two builds: a library released twice a
 year would be stale most of the time with the default, so either raise the threshold or upload
 its SBOM from a scheduled pipeline. `NANOBOM_STALE_AFTER_DAYS=0` turns the feature off.
+
+## Be told before a version stops being supported
+
+Set the [end of support](../reference/versions.md#support-period) of a version. An organization
+with an enabled webhook or email recipients then receives a `versions.support_ending` document
+after scheduled runs, when the end of support comes within an advance notice step. The default
+step is 30 days. Set `NANOBOM_SUPPORT_NOTICE_DAYS` to several steps, separated by commas, to be told
+several times (`90,30,7`), or to `0` to turn the notices off. Each step is announced once for a
+date: changing the date announces the new one again
+([payload](../reference/webhooks.md#versionssupport_ending)).
 
 ## Report failed runs to the operators
 

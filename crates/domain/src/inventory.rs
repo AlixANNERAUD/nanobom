@@ -30,7 +30,7 @@ use std::{
     str::FromStr,
 };
 
-use chrono::Utc;
+use chrono::{NaiveDate, Utc};
 use cyclonedx_bom::{
     models::{
         bom::SpecVersion,
@@ -48,8 +48,8 @@ use packageurl::PackageUrl;
 use sea_orm::{
     ActiveModelTrait,
     ActiveValue::Set,
-    ColumnTrait, ConnectionTrait, EntityTrait, ExprTrait, QueryFilter, QueryOrder, QuerySelect,
-    TransactionSession, TransactionTrait,
+    ColumnTrait, ConnectionTrait, EntityTrait, ExprTrait, PaginatorTrait, QueryFilter, QueryOrder,
+    QuerySelect, TransactionSession, TransactionTrait,
     sea_query::{Expr, Func, LikeExpr},
 };
 use serde::{Deserialize, Serialize};
@@ -58,6 +58,7 @@ use serde_json::error::Category;
 use self::header::{Context, Header, Text};
 use crate::{
     access::{Permission, Reader},
+    documents::StoredDocument,
     error::{Error, Result},
     problem::{Field, Problem},
 };
@@ -141,6 +142,9 @@ pub struct ParsedSbom {
     /// The analysed vulnerabilities of a CycloneDX SBOM's `vulnerabilities`, which the upload
     /// imports like a VEX document ([`crate::vex`]); always empty for SPDX.
     pub vex: Vec<crate::vex::Statement>,
+    /// The document as received, ready to be stored with the upload ([`crate::documents`]).
+    /// [`parse`] always sets it.
+    pub document: Option<StoredDocument>,
 }
 
 /// An edge of an SBOM's dependency graph, between package URLs in canonical form.
@@ -170,6 +174,14 @@ pub struct DependencyEdge {
 /// components with different package URLs is ambiguous: no edge goes through it. See [`spdx`]
 /// for SPDX.
 pub fn parse(document: &[u8]) -> Result<ParsedSbom> {
+    let (mut sbom, media_type) = parse_document(document)?;
+    sbom.document = Some(StoredDocument::new(document, media_type));
+    Ok(sbom)
+}
+
+/// Parses `document` and says which format the parser read, as a media type: the one place that
+/// knows it, since each branch is the one that recognized the format.
+fn parse_document(document: &[u8]) -> Result<(ParsedSbom, &'static str)> {
     let header: Header = match serde_json::from_slice(document) {
         Ok(header) => header,
         // Valid JSON, but not an object.
@@ -179,16 +191,20 @@ pub fn parse(document: &[u8]) -> Result<ParsedSbom> {
         Err(error) => return Err(Error::invalid(not_json(document, &error))),
     };
     if matches!(&header.format, Some(Text::Text(format)) if format == "CycloneDX") {
-        return match header.specification_version {
+        let sbom = match header.specification_version {
             Some(Text::Text(version)) => parse_cyclonedx(document, version),
             Some(Text::Other) => Err(Error::invalid(Problem::InvalidCycloneDx {
                 detail: "specVersion must be a string".to_owned(),
             })),
             None => parse_cyclonedx(document, String::new()),
         };
+        return sbom.map(|sbom| (sbom, crate::documents::CYCLONEDX_MEDIA_TYPE));
     }
     match header.spdx_version {
-        Some(Text::Text(version)) => return spdx::parse(document, version),
+        Some(Text::Text(version)) => {
+            return spdx::parse(document, version)
+                .map(|sbom| (sbom, crate::documents::SPDX_MEDIA_TYPE));
+        }
         Some(Text::Other) => {
             return Err(Error::invalid(Problem::InvalidSpdx {
                 detail: "spdxVersion must be a string".to_owned(),
@@ -589,6 +605,7 @@ impl Collector {
             dependencies,
             dependencies_partial,
             vex: Vec::new(),
+            document: None,
         }
     }
 }
@@ -656,6 +673,10 @@ pub struct UploadSource {
     /// creates from becoming the latest. `None`: a created version becomes the latest, an
     /// existing one keeps its flag.
     pub latest: Option<bool>,
+    /// Sets the end of support of the version uploaded to
+    /// ([`crate::versions::set_support_end`]). `None` leaves it as it is: an upload cannot
+    /// clear it.
+    pub support_ends_on: Option<NaiveDate>,
 }
 
 /// The result of an upload, returned to CI.
@@ -828,7 +849,22 @@ async fn store(
         .await?;
     }
     let version_created = project_created || prepared.created;
-    let version = prepared.version;
+    let version = match source.support_ends_on {
+        Some(date) if prepared.version.support_ends_on != Some(date) => {
+            let version =
+                crate::versions::apply_support_end(&transaction, prepared.version, Some(date))
+                    .await?;
+            tracing::info!(
+                project_id = project.id,
+                version = %version.name,
+                support_ends_on = ?version.support_ends_on,
+                upload_token = token.id,
+                "end of support of a version changed by an upload"
+            );
+            version
+        }
+        _ => prepared.version,
+    };
     // Before the components, which the edges reference.
     component_dependencies::Entity::delete_many()
         .filter(component_dependencies::Column::VersionId.eq(version.id))
@@ -877,6 +913,11 @@ async fn store(
     }
     .insert(&transaction)
     .await?;
+    // Only `parse` builds a `ParsedSbom` that reaches an upload, and it always sets the document.
+    debug_assert!(sbom.document.is_some(), "an upload without its document");
+    if let Some(document) = sbom.document {
+        crate::documents::insert(&transaction, upload.id, document).await?;
+    }
     let version =
         crate::versions::record_upload(&transaction, version, now, dependencies_partial).await?;
     transaction.commit().await?;
@@ -960,6 +1001,87 @@ pub async fn uploads(
         .order_by_desc(sbom_uploads::Column::UploadedAt)
         .order_by_desc(sbom_uploads::Column::Id)
         .all(database)
+        .await?)
+}
+
+/// One page of the upload history of a project.
+#[derive(Debug, Clone)]
+pub struct UploadPage {
+    /// The number of uploads of the project, every page included.
+    pub total: u64,
+    /// The uploads of the page, newest first.
+    pub uploads: Vec<sbom_uploads::Model>,
+    /// The name of the version of each upload of the page, by version id.
+    pub version_names: HashMap<i64, String>,
+}
+
+/// `limit` uploads of a project from the `offset`th, newest first, with the total. The database
+/// does the paging: the history of a project that uploads at every build grows without bound.
+/// Requires [`Permission::View`].
+pub async fn uploads_page(
+    database: &impl ConnectionTrait,
+    reader: impl Into<Reader>,
+    project_id: i64,
+    limit: u64,
+    offset: u64,
+) -> Result<UploadPage> {
+    crate::projects::authorize(database, reader, project_id, Permission::View).await?;
+    let query = sbom_uploads::Entity::find().filter(sbom_uploads::Column::ProjectId.eq(project_id));
+    let total = query.clone().count(database).await?;
+    let uploads = query
+        .order_by_desc(sbom_uploads::Column::UploadedAt)
+        .order_by_desc(sbom_uploads::Column::Id)
+        .limit(limit)
+        .offset(offset)
+        .all(database)
+        .await?;
+    let identifiers: BTreeSet<i64> = uploads
+        .iter()
+        .filter_map(|upload| upload.version_id)
+        .collect();
+    let version_names: HashMap<i64, String> = if identifiers.is_empty() {
+        HashMap::new()
+    } else {
+        let rows: Vec<(i64, String)> = project_versions::Entity::find()
+            .select_only()
+            .column(project_versions::Column::Id)
+            .column(project_versions::Column::Name)
+            .filter(project_versions::Column::ProjectId.eq(project_id))
+            .filter(project_versions::Column::Id.is_in(identifiers))
+            .into_tuple()
+            .all(database)
+            .await?;
+        rows.into_iter().collect()
+    };
+    Ok(UploadPage {
+        total,
+        uploads,
+        version_names,
+    })
+}
+
+/// The latest upload of the project version `version_id`, `None` when it has none. Requires
+/// [`Permission::View`].
+pub async fn latest_upload(
+    database: &impl ConnectionTrait,
+    reader: impl Into<Reader>,
+    project_id: i64,
+    version_id: i64,
+) -> Result<Option<sbom_uploads::Model>> {
+    crate::projects::authorize(database, reader, project_id, Permission::View).await?;
+    latest_upload_of_version(database, version_id).await
+}
+
+/// The latest upload of a version, once the caller is authorized.
+pub(crate) async fn latest_upload_of_version(
+    database: &impl ConnectionTrait,
+    version_id: i64,
+) -> Result<Option<sbom_uploads::Model>> {
+    Ok(sbom_uploads::Entity::find()
+        .filter(sbom_uploads::Column::VersionId.eq(version_id))
+        .order_by_desc(sbom_uploads::Column::UploadedAt)
+        .order_by_desc(sbom_uploads::Column::Id)
+        .one(database)
         .await?)
 }
 

@@ -259,6 +259,109 @@ async fn an_epss_outage_still_stores_kev_and_counts_as_one_failure() {
 }
 
 #[tokio::test]
+async fn runs_refresh_the_euvd_list_and_the_gauges_count_it() {
+    let feeds = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/kev.json"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"vulnerabilities": []})))
+        .mount(&feeds)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/epss"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data": []})))
+        .mount(&feeds)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/kev/dump"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+            {"cveId": "CVE-2021-23337", "euvdId": "EUVD-2021-9696", "dateAdded": "2022-03-05",
+             "sources": ["eukev_kev"]}
+        ])))
+        .expect(1)
+        .mount(&feeds)
+        .await;
+    let kev_url = format!("{}/kev.json", feeds.uri());
+    let epss_url = format!("{}/epss", feeds.uri());
+    let euvd_url = format!("{}/kev/dump", feeds.uri());
+    let server = server_with_exploitation(&[
+        "--kev-url",
+        &kev_url,
+        "--epss-url",
+        &epss_url,
+        "--euvd-url",
+        &euvd_url,
+    ])
+    .await;
+    let failures = metric(&server, REFRESH_FAILURES).await;
+    upload_lodash(&server).await;
+
+    let row = exploitation::Entity::find_by_id("CVE-2021-23337")
+        .one(&server.database)
+        .await
+        .unwrap()
+        .expect("exploitation data is stored");
+    assert!(row.euvd_exploited && !row.known_exploited);
+    assert_eq!(row.euvd_id.as_deref(), Some("EUVD-2021-9696"));
+    assert_eq!(row.euvd_date_added.as_deref(), Some("2022-03-05"));
+    assert_eq!(
+        metric(&server, "nanobom_open_findings_known_exploited").await,
+        1.0
+    );
+    assert_eq!(
+        metric(&server, "nanobom_open_findings_euvd_exploited").await,
+        1.0
+    );
+    assert_eq!(metric(&server, REFRESH_FAILURES).await, failures);
+}
+
+#[tokio::test]
+async fn an_euvd_outage_still_stores_kev_and_counts_as_one_failure() {
+    let feeds = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/kev.json"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({"vulnerabilities": [
+                {"cveID": "CVE-2021-23337", "dateAdded": "2022-03-01"}
+            ]})),
+        )
+        .mount(&feeds)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/epss"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data": []})))
+        .mount(&feeds)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/kev/dump"))
+        .respond_with(ResponseTemplate::new(503))
+        .mount(&feeds)
+        .await;
+    let kev_url = format!("{}/kev.json", feeds.uri());
+    let epss_url = format!("{}/epss", feeds.uri());
+    let euvd_url = format!("{}/kev/dump", feeds.uri());
+    let server = server_with_exploitation(&[
+        "--kev-url",
+        &kev_url,
+        "--epss-url",
+        &epss_url,
+        "--euvd-url",
+        &euvd_url,
+    ])
+    .await;
+    let failures = metric(&server, REFRESH_FAILURES).await;
+    upload_lodash(&server).await;
+
+    let row = exploitation::Entity::find_by_id("CVE-2021-23337")
+        .one(&server.database)
+        .await
+        .unwrap()
+        .expect("the KEV data is stored");
+    assert!(row.known_exploited);
+    assert_eq!(row.euvd_checked_at, None, "the EUVD was not checked");
+    assert_eq!(metric(&server, REFRESH_FAILURES).await, failures + 1.0);
+}
+
+#[tokio::test]
 async fn gauges_count_known_exploited_findings_and_stale_projects() {
     let feeds = MockServer::start().await;
     Mock::given(method("GET"))
@@ -421,6 +524,7 @@ async fn runs_interrupted_by_a_restart_are_closed_at_startup() {
         public_url: options.public_url.clone(),
         failure_webhook: options.failure_webhook_url.clone(),
         stale_after_days: options.stale_after_days,
+        support_notice_days: options.support_notice_days.clone(),
         exploitation_refresh_timeout: runner::EXPLOITATION_REFRESH_TIMEOUT,
     };
     runner::close_interrupted_runs(&server.database, &settings).await;
@@ -600,6 +704,80 @@ async fn scheduled_runs_notify_stale_projects_once() {
     assert_eq!(payload["organization"]["slug"], "acme");
     assert_eq!(payload["projects"][0]["project"], "web");
     assert!(payload["projects"][0]["last_upload_at"].is_string());
+
+    server.runner.request(scheduled);
+    server.runner.wait_until_idle().await;
+    assert_eq!(receiver.received_requests().await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn scheduled_runs_announce_the_end_of_support_of_versions_once() {
+    let receiver = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/support"))
+        .respond_with(ResponseTemplate::new(200))
+        .mount(&receiver)
+        .await;
+    let server = server(&["--support-notice-days", "30,7"]).await;
+    let owner = user(&server.database, "owner").await;
+    let organization = organizations::create(&server.database, &owner, "acme", "Acme")
+        .await
+        .unwrap();
+    notifications::set(
+        &server.database,
+        &owner,
+        organization.id,
+        &notifications::Webhook {
+            url: format!("{}/support", receiver.uri()),
+            minimum_severity: Severity::Critical,
+            enabled: true,
+            exploited_only: true,
+            format: notifications::Format::Json,
+        },
+    )
+    .await
+    .unwrap();
+    let project = projects::create(&server.database, &owner, organization.id, "web", "Web")
+        .await
+        .unwrap();
+    let ends_on = (Utc::now() + chrono::Duration::days(20)).date_naive();
+    nanobom_domain::versions::set_support_end(
+        &server.database,
+        &owner,
+        project.id,
+        "",
+        Some(ends_on),
+    )
+    .await
+    .unwrap();
+
+    let scheduled = RunRequest {
+        trigger: Trigger::Scheduled,
+        scope: Scope::All,
+        triggered_by: None,
+    };
+    // A manual run does not announce.
+    server.runner.request(RunRequest {
+        trigger: Trigger::Manual,
+        ..scheduled
+    });
+    server.runner.wait_until_idle().await;
+    assert!(receiver.received_requests().await.unwrap().is_empty());
+
+    server.runner.request(scheduled);
+    server.runner.wait_until_idle().await;
+    let requests = receiver.received_requests().await.unwrap();
+    assert_eq!(requests.len(), 1);
+    let payload: serde_json::Value = serde_json::from_slice(&requests[0].body).unwrap();
+    assert_eq!(payload["event"], "versions.support_ending");
+    assert_eq!(payload["organization"]["slug"], "acme");
+    assert_eq!(payload["versions"][0]["project"], "web");
+    assert_eq!(payload["versions"][0]["version"], "");
+    assert_eq!(
+        payload["versions"][0]["support_ends_on"],
+        ends_on.to_string()
+    );
+    assert_eq!(payload["versions"][0]["days_left"], 20);
 
     server.runner.request(scheduled);
     server.runner.wait_until_idle().await;

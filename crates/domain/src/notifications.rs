@@ -9,6 +9,8 @@
 //!   a project is one entry listing the versions. Findings a new version inherits from the latest one
 //!   ([`crate::versions`]) are not new, so they are never announced;
 //! - `projects.stale`: projects of one organization whose SBOM stopped coming;
+//! - `versions.support_ending`: versions of one organization whose end of support is near, once
+//!   for each advance notice step ([`crate::versions::notice_step`]);
 //! - `run.failed`: a run that could not complete, sent to the instance's failure webhook.
 //!
 //! Deliveries go through the queue of [`crate::deliveries`], which retries failed ones. An
@@ -18,24 +20,24 @@
 //!
 //! Only the webhook settings ([`get`], [`set`], [`delete`]) take an actor. The rest is called
 //! by the run worker after a run, with no actor; isolation then rests on grouping: a
-//! `findings.new` or `projects.stale` document is built per organization from that
-//! organization's projects only, and goes to that organization's webhook and email recipients
-//! only. `run.failed`,
-//! whose error may name packages of any organization, goes to the instance's failure webhook,
-//! configured by the operator, never to an organization.
+//! `findings.new`, `projects.stale` or `versions.support_ending` document is built per
+//! organization from that organization's projects only, and goes to that organization's webhook
+//! and email recipients only. `run.failed`, whose error may name packages of any organization,
+//! goes to the instance's failure webhook, configured by the operator, never to an organization.
 //!
 //! Preparing a document and marking what it reports as notified (findings that became known
-//! exploited, stale projects) happen in one transaction with the enqueueing
-//! ([`queue_new_findings`], [`queue_stale`]): a crash cannot lose a notification nor send it
-//! twice. Findings are marked even in organizations without an enabled webhook or email, so
-//! enabling one later does not replay old findings; stale projects are marked only when a
-//! document reports them, so a webhook enabled later still hears about projects that are
-//! already stale.
+//! exploited, stale projects, announced end of support) happen in one transaction with the
+//! enqueueing ([`queue_new_findings`], [`queue_stale`], [`queue_support_ending`]): a crash
+//! cannot lose a notification nor send it twice. Findings are marked even in organizations
+//! without an enabled webhook or email, so enabling one later does not replay old findings;
+//! stale projects are marked only when a document reports them, so a webhook enabled later
+//! still hears about projects that are already stale.
 //!
 //! An organization's webhook has a [`Format`]: the generic JSON documents above, or a message
 //! for Slack or Microsoft Teams ([`crate::chat`]) that says the same thing. The format applies to
-//! `findings.new` and `projects.stale`; `run.failed` is always JSON. The body is rendered when
-//! the delivery is queued ([`Payload::render`]), so retries resend it unchanged.
+//! `findings.new`, `projects.stale` and `versions.support_ending`; `run.failed` is always JSON.
+//! The body is rendered when the delivery is queued ([`Payload::render`]), so retries resend it
+//! unchanged.
 //!
 //! Webhook addresses are not restricted to public hosts: an organization admin can make the
 //! server post to any address it reaches. Only the status of the answer is kept, never its
@@ -66,7 +68,7 @@ use crate::{
     email::{self, Language, Mailer},
     error::{Error, Result},
     evaluation::{self, RunOutcome, Scope},
-    exploitation::{self, Exploitation, QUERY_CHUNK},
+    exploitation::{self, Exploitation, ExploitationSource, QUERY_CHUNK},
     problem::Problem,
     staleness,
 };
@@ -244,6 +246,18 @@ pub struct PayloadRun {
     pub started_at: DateTime<FixedOffset>,
 }
 
+impl PayloadFinding {
+    /// The short names of the sources that list the finding as exploited, as `KEV, EUVD`; empty
+    /// when none is named.
+    pub(crate) fn exploited_by(&self) -> String {
+        self.exploited_sources
+            .iter()
+            .map(|source| source.label())
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PayloadFinding {
     pub project: String,
@@ -258,7 +272,15 @@ pub struct PayloadFinding {
     /// Why the finding is delivered: `new`, `reopened` or `exploited` (an open finding that
     /// became known exploited).
     pub reason: String,
+    /// Any source lists a CVE of the finding as exploited.
     pub known_exploited: bool,
+    /// The sources that list it, in the order `kev`, `euvd`. Payloads stored before the EUVD
+    /// existed have none; they are delivered as they were.
+    #[serde(default)]
+    pub exploited_sources: Vec<ExploitationSource>,
+    /// The EUVD identifier of a CVE of the finding that the EUVD lists as exploited.
+    #[serde(default)]
+    pub euvd_id: Option<String>,
     pub kev_due_date: Option<NaiveDate>,
     pub epss: Option<f64>,
     pub epss_percentile: Option<f64>,
@@ -316,6 +338,28 @@ pub struct StaleProjectsPayload {
     pub projects: Vec<PayloadStaleProject>,
 }
 
+/// A version whose end of support is near, as a `versions.support_ending` document lists it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PayloadSupportEnding {
+    pub project: String,
+    /// Empty for the unnamed version.
+    pub version: String,
+    /// The last supported day, in UTC.
+    pub support_ends_on: NaiveDate,
+    /// Days from the day the document was prepared to `support_ends_on`; 0 on the last
+    /// supported day.
+    pub days_left: i64,
+    pub url: String,
+}
+
+/// `versions.support_ending`: versions of one organization whose end of support is near.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SupportEndingPayload {
+    pub event: String,
+    pub organization: PayloadOrganization,
+    pub versions: Vec<PayloadSupportEnding>,
+}
+
 fn run(outcome: &RunOutcome) -> PayloadRun {
     PayloadRun {
         id: outcome.run_id,
@@ -333,7 +377,8 @@ pub fn link(public_url: &Url, path: &str) -> String {
 
 /// A document sent to a webhook.
 pub trait Payload: Serialize {
-    /// The `event` field: `findings.new`, `projects.stale` or `run.failed`.
+    /// The `event` field: `findings.new`, `projects.stale`, `versions.support_ending` or
+    /// `run.failed`.
     fn event(&self) -> &str;
 
     /// The body to post, in the webhook's format. Documents without a chat rendering are sent
@@ -381,6 +426,24 @@ impl Payload for StaleProjectsPayload {
 
     fn email(&self, language: Language) -> Option<email::Message> {
         Some(email::stale_projects(self, language))
+    }
+}
+
+impl Payload for SupportEndingPayload {
+    fn event(&self) -> &str {
+        &self.event
+    }
+
+    fn render(&self, format: Format) -> String {
+        match format {
+            Format::Json => serde_json::to_string(self).expect("payloads serialize to JSON"),
+            Format::Slack => chat::slack_support_ending(self),
+            Format::Teams => chat::teams_support_ending(self),
+        }
+    }
+
+    fn email(&self, language: Language) -> Option<email::Message> {
+        Some(email::support_ending(self, language))
     }
 }
 
@@ -717,6 +780,11 @@ async fn mark_notified(database: &impl ConnectionTrait, ids: &[i64]) -> Result<(
 /// With `exploited_only`, only known exploited findings are delivered. Every known exploited
 /// open finding of the scope is then marked as notified, with or without a destination, so
 /// that enabling one later does not replay old findings.
+///
+/// Findings of versions that are not supported ([`crate::versions::is_supported`]) are left
+/// out, except known exploited ones: nobody maintains a version after its end of support, so
+/// announcing its routine findings only adds noise, but an actively exploited vulnerability
+/// is announced whatever the support of the version.
 pub async fn new_findings_deliveries(
     database: &impl ConnectionTrait,
     outcome: &RunOutcome,
@@ -808,6 +876,21 @@ pub async fn new_findings_deliveries(
         });
     }
 
+    // Routine findings of a version out of support are noise: nobody maintains it. A known
+    // exploited one is not: the manufacturer must still handle and report an actively
+    // exploited vulnerability of a version that is on the market, so it is always announced.
+    let unsupported = crate::versions::unsupported_among(
+        database,
+        entries.iter().filter_map(|entry| entry.version_id),
+        Utc::now().date_naive(),
+    )
+    .await?;
+    entries.retain(|entry| {
+        entry.exploitation.known_exploited
+            || entry
+                .version_id
+                .is_none_or(|version_id| !unsupported.contains(&version_id))
+    });
     let versions = version_names(
         database,
         entries.iter().filter_map(|entry| entry.version_id),
@@ -875,6 +958,8 @@ pub async fn new_findings_deliveries(
                     reopened: entry.reason == Reason::Reopened,
                     reason: entry.reason.as_str().to_owned(),
                     known_exploited: entry.exploitation.known_exploited,
+                    exploited_sources: entry.exploitation.sources(),
+                    euvd_id: entry.exploitation.euvd_id.clone(),
                     kev_due_date: entry.exploitation.kev_due_date,
                     epss: entry.exploitation.epss_score,
                     epss_percentile: entry.exploitation.epss_percentile,
@@ -969,6 +1054,127 @@ pub async fn stale_deliveries(
         }
     }
     staleness::mark_notified(database, &notified).await?;
+    Ok(deliveries)
+}
+
+/// The address of a version's project page.
+fn version_link(public_url: &Url, organization: &str, project: &str, version: &str) -> String {
+    let page = link(
+        public_url,
+        &format!("organizations/{organization}/projects/{project}"),
+    );
+    match page.parse::<Url>() {
+        Ok(mut url) => {
+            url.query_pairs_mut().append_pair("version", version);
+            url.to_string()
+        }
+        Err(_) => page,
+    }
+}
+
+/// The `versions.support_ending` deliveries to make: one per organization and destination (an
+/// enabled webhook, email recipients when `email` is on) for the versions due for an advance
+/// notice ([`crate::versions::notice_step`] with `steps`), whatever the destination's minimum
+/// severity and `exploited_only`. The step announced is recorded on each version
+/// (`versions::claim_notice`), so that the next call announces only the next step, and
+/// a new end of support starts over ([`crate::versions::set_support_end`]). A version changed
+/// since it was read is left to the next call.
+///
+/// An organization without a destination records nothing: a destination enabled later still
+/// hears about versions whose end of support is near.
+pub async fn support_ending_deliveries(
+    database: &impl ConnectionTrait,
+    steps: &[u32],
+    public_url: &Url,
+    email: bool,
+) -> Result<Vec<Delivery<SupportEndingPayload>>> {
+    let today = Utc::now().date_naive();
+    let due = crate::versions::due_for_notice(database, steps, today).await?;
+    if due.is_empty() {
+        return Ok(Vec::new());
+    }
+    let projects: HashMap<i64, projects::Model> = projects::Entity::find()
+        .filter(projects::Column::Id.is_in(due.iter().map(|(version, _)| version.project_id)))
+        .all(database)
+        .await?
+        .into_iter()
+        .map(|project| (project.id, project))
+        .collect();
+    let mut by_organization: BTreeMap<i64, Vec<(&projects::Model, &project_versions::Model, u32)>> =
+        BTreeMap::new();
+    for (version, step) in &due {
+        if let Some(project) = projects.get(&version.project_id) {
+            by_organization
+                .entry(project.organization_id)
+                .or_default()
+                .push((project, version, *step));
+        }
+    }
+    let mut deliveries = Vec::new();
+    for (organization_id, mut listed) in by_organization {
+        let destinations = destinations(database, organization_id, email).await?;
+        if destinations.is_empty() {
+            continue;
+        }
+        let Some(organization) = organizations::Entity::find_by_id(organization_id)
+            .one(database)
+            .await?
+        else {
+            continue;
+        };
+        // Claimed before the document is built: a version changed or announced since it was
+        // read is not the caller's to announce.
+        let mut claimed = Vec::with_capacity(listed.len());
+        for entry in listed.drain(..) {
+            if crate::versions::claim_notice(database, entry.1, entry.2).await? {
+                claimed.push(entry);
+            }
+        }
+        if claimed.is_empty() {
+            continue;
+        }
+        // The nearest end first, then a stable order.
+        claimed.sort_by(|(left_project, left, _), (right_project, right, _)| {
+            (left.support_ends_on, &left_project.slug, &left.name).cmp(&(
+                right.support_ends_on,
+                &right_project.slug,
+                &right.name,
+            ))
+        });
+        let payload = SupportEndingPayload {
+            event: "versions.support_ending".to_owned(),
+            versions: claimed
+                .into_iter()
+                .filter_map(|(project, version, _)| {
+                    let ends_on = version.support_ends_on?;
+                    Some(PayloadSupportEnding {
+                        url: version_link(
+                            public_url,
+                            &organization.slug,
+                            &project.slug,
+                            &version.name,
+                        ),
+                        project: project.slug.clone(),
+                        version: version.name.clone(),
+                        support_ends_on: ends_on,
+                        days_left: (ends_on - today).num_days(),
+                    })
+                })
+                .collect(),
+            organization: PayloadOrganization {
+                url: link(public_url, &format!("organizations/{}", organization.slug)),
+                slug: organization.slug,
+                name: organization.name,
+            },
+        };
+        for destination in destinations {
+            deliveries.push(Delivery {
+                organization_id: Some(organization_id),
+                target: destination.target,
+                payload: payload.clone(),
+            });
+        }
+    }
     Ok(deliveries)
 }
 
@@ -1089,6 +1295,22 @@ pub async fn queue_stale(
 ) -> Result<Vec<i64>> {
     let transaction = crate::database::begin_write(database).await?;
     let deliveries = stale_deliveries(&transaction, stale_after_days, public_url, email).await?;
+    let ids = enqueue(&transaction, &deliveries).await?;
+    transaction.commit().await?;
+    Ok(ids)
+}
+
+/// Prepares the `versions.support_ending` deliveries ([`support_ending_deliveries`]) and records
+/// them in the queue, in the transaction that records the announced steps. Returns the ids to
+/// attempt.
+pub async fn queue_support_ending(
+    database: &DatabaseConnection,
+    steps: &[u32],
+    public_url: &Url,
+    email: bool,
+) -> Result<Vec<i64>> {
+    let transaction = crate::database::begin_write(database).await?;
+    let deliveries = support_ending_deliveries(&transaction, steps, public_url, email).await?;
     let ids = enqueue(&transaction, &deliveries).await?;
     transaction.commit().await?;
     Ok(ids)

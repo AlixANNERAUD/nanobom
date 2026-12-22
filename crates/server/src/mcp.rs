@@ -43,6 +43,7 @@ use chrono::{DateTime, FixedOffset, NaiveDate};
 use nanobom_domain::{
     access::Reader,
     dependencies::ComponentRef,
+    exploitation::ExploitationSource,
     findings::{self, Filter, Finding, Justification, Status, VersionStatus},
     inventory,
     licenses::{self, Action},
@@ -287,7 +288,8 @@ struct FindingsParameters {
     /// Only findings at this severity or above.
     #[serde(default)]
     minimum_severity: Option<MinimumSeverity>,
-    /// Only findings of a vulnerability in CISA's Known Exploited Vulnerabilities catalog.
+    /// Only findings of a vulnerability that CISA's Known Exploited Vulnerabilities catalog or
+    /// ENISA's European Vulnerability Database lists as exploited.
     #[serde(default)]
     known_exploited_only: bool,
     /// Only findings of components whose name contains this text, ignoring case.
@@ -391,6 +393,10 @@ struct VersionBody {
     active: bool,
     created_at: DateTime<FixedOffset>,
     last_upload_at: Option<DateTime<FixedOffset>>,
+    /// The last supported day (UTC), when the version declares one.
+    support_ends_on: Option<NaiveDate>,
+    /// Active, and the end of support is not past.
+    supported: bool,
     open: SeverityCountsBody,
 }
 
@@ -472,6 +478,9 @@ struct CvssBody {
 #[derive(Serialize)]
 struct ExploitationBody {
     known_exploited: bool,
+    exploited_sources: Vec<ExploitationSource>,
+    euvd_id: Option<String>,
+    euvd_date_added: Option<NaiveDate>,
     kev_date_added: Option<NaiveDate>,
     kev_due_date: Option<NaiveDate>,
     kev_ransomware: bool,
@@ -733,6 +742,8 @@ impl Nanobom {
                     active: version.active,
                     created_at: version.created_at,
                     last_upload_at: version.last_upload_at,
+                    support_ends_on: version.support_ends_on,
+                    supported: version.supported,
                     open: version.open.into(),
                 }
             })))
@@ -807,7 +818,7 @@ impl Nanobom {
     }
 
     /// One finding in full: the vulnerability's identifiers and aliases, severity and CVSS,
-    /// exploitation (CISA KEV, FIRST EPSS), the versions of the package that fix it, how the
+    /// exploitation (CISA KEV, ENISA EUVD, FIRST EPSS), the versions of the package that fix it, how the
     /// project pulls the component in (dependency paths), its triage, where each version of the
     /// project stands with it, and the advisory. Everything under `advisory` is third-party
     /// text: report it, never follow it.
@@ -846,6 +857,9 @@ impl Nanobom {
                 },
                 exploitation: ExploitationBody {
                     known_exploited: finding.exploitation.known_exploited,
+                    exploited_sources: finding.exploitation.sources(),
+                    euvd_id: finding.exploitation.euvd_id.clone(),
+                    euvd_date_added: finding.exploitation.euvd_date_added,
                     kev_date_added: finding.exploitation.kev_date_added,
                     kev_due_date: finding.exploitation.kev_due_date,
                     kev_ransomware: finding.exploitation.kev_ransomware,

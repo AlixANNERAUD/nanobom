@@ -1,5 +1,5 @@
-//! Email notifications: each organization can have its `findings.new` and `projects.stale`
-//! notifications sent by email, through the SMTP server of the instance.
+//! Email notifications: each organization can have its `findings.new`, `projects.stale` and
+//! `versions.support_ending` notifications sent by email, through the SMTP server of the instance.
 //!
 //! The settings of an organization ([`get`], [`set`], [`delete`]) are a list of recipients (at
 //! most [`MAX_RECIPIENTS`]), the language of the emails and the same filters as the webhook
@@ -56,7 +56,8 @@ use crate::{
     deliveries::{self, Attempt, Channel},
     error::{Error, Result},
     notifications::{
-        NewFindingsPayload, PayloadFinding, PayloadOrganization, StaleProjectsPayload, link,
+        NewFindingsPayload, PayloadFinding, PayloadOrganization, StaleProjectsPayload,
+        SupportEndingPayload, link,
     },
     problem::{ENGLISH, Problem},
 };
@@ -387,15 +388,20 @@ fn severity(severity: Severity, locale: Locale) -> &'static str {
 
 /// The words that follow a finding's identifier.
 fn tags(finding: &PayloadFinding, locale: Locale) -> String {
-    let mut tags = vec![severity(finding.severity, locale)];
+    let mut tags = vec![severity(finding.severity, locale).to_owned()];
     if finding.reopened {
-        tags.push(t!("email.tags.reopened", locale = locale));
+        tags.push(t!("email.tags.reopened", locale = locale).to_owned());
     }
     if finding.known_exploited {
-        tags.push(if finding.reason == "exploited" {
+        let tag = if finding.reason == "exploited" {
             t!("email.tags.newly_known_exploited", locale = locale)
         } else {
             t!("email.tags.known_exploited", locale = locale)
+        };
+        // Names the lists that say so; a payload stored before the EUVD existed names none.
+        tags.push(match finding.exploited_by().as_str() {
+            "" => tag.to_owned(),
+            sources => format!("{tag} ({sources})"),
         });
     }
     tags.join(", ")
@@ -686,6 +692,76 @@ pub fn stale_projects(payload: &StaleProjectsPayload, language: Language) -> Mes
     let hidden = count.saturating_sub(MAX_ITEMS);
     let hidden = (hidden > 0)
         .then(|| t!("email.hidden_projects", count = hidden, locale = locale).to_string());
+    frame.message(subject, &headline, None, &items, hidden)
+}
+
+/// The email of a `versions.support_ending` document.
+pub fn support_ending(payload: &SupportEndingPayload, language: Language) -> Message {
+    let locale = language.locale();
+    let frame = Frame {
+        organization: &payload.organization,
+        locale,
+        language,
+    };
+    let organization = frame.organization_name();
+    let count = payload.versions.len();
+    let subject = t!(
+        "email.support_subject",
+        count = count,
+        organization = organization,
+        locale = locale
+    )
+    .to_string();
+    let headline = t!(
+        "email.support_headline",
+        count = count,
+        organization = organization,
+        locale = locale
+    )
+    .to_string();
+    let items: Vec<(Vec<Line>, String)> = payload
+        .versions
+        .iter()
+        .take(MAX_ITEMS)
+        .map(|version| {
+            let name = if version.version.is_empty() {
+                t!("email.unnamed_version", locale = locale).to_string()
+            } else {
+                value(&version.version, NAME_LIMIT)
+            };
+            let days = if version.days_left == 0 {
+                t!("email.support_last_day", locale = locale).to_string()
+            } else {
+                t!(
+                    "email.support_days_left",
+                    count = usize::try_from(version.days_left).unwrap_or_default(),
+                    locale = locale
+                )
+                .to_string()
+            };
+            let until = fill(
+                t!("email.support_until", locale = locale),
+                &[
+                    ("date", &version.support_ends_on.to_string()),
+                    ("days", &days),
+                ],
+            );
+            (
+                vec![Line::new(
+                    "{project} {version}: {until}",
+                    &[
+                        ("project", &value(&version.project, NAME_LIMIT)),
+                        ("version", &name),
+                        ("until", &until),
+                    ],
+                )],
+                version.url.clone(),
+            )
+        })
+        .collect();
+    let hidden = count.saturating_sub(MAX_ITEMS);
+    let hidden = (hidden > 0)
+        .then(|| t!("email.hidden_versions", count = hidden, locale = locale).to_string());
     frame.message(subject, &headline, None, &items, hidden)
 }
 

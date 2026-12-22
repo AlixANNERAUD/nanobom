@@ -245,14 +245,56 @@ pub struct ServeOptions {
     #[arg(long, env = "NANOBOM_OSV_URL", default_value = "https://api.osv.dev/")]
     pub osv_url: reqwest::Url,
 
-    /// Download exploitation data (CISA KEV, FIRST EPSS) after each run.
+    /// Download exploitation data (CISA KEV, ENISA EUVD, FIRST EPSS) after each run.
     #[arg(long, env = "NANOBOM_EXPLOITATION_DATA", default_value_t = true, action = ArgAction::Set)]
     pub exploitation_data: bool,
+
+    /// Download the list of exploited vulnerabilities of ENISA's European Vulnerability
+    /// Database (EUVD) with the other exploitation data. Has no effect when exploitation data
+    /// is off.
+    #[arg(long, env = "NANOBOM_EUVD_DATA", default_value_t = true, action = ArgAction::Set)]
+    pub euvd_data: bool,
 
     /// Days without an SBOM after which a project is flagged stale and its organization's
     /// webhook notified (0 disables the feature).
     #[arg(long, env = "NANOBOM_STALE_AFTER_DAYS", default_value_t = 30)]
     pub stale_after_days: u32,
+
+    /// Advance notice steps, in days, before the end of support of a project version: each
+    /// organization's destinations are told when a version's end of support comes within a step
+    /// (separated by commas, for example `90,30,7`; at most 3650). `0` turns the notices off.
+    #[arg(
+        long,
+        env = "NANOBOM_SUPPORT_NOTICE_DAYS",
+        value_delimiter = ',',
+        default_value = "30",
+        value_parser = clap::value_parser!(u32).range(0..=3650)
+    )]
+    pub support_notice_days: Vec<u32>,
+
+    /// Days after which the content of an uploaded SBOM document is removed (0 keeps every
+    /// document, 36500 at most). The size and the digest of a removed document are kept, and so
+    /// is the document of the latest upload of each project version.
+    #[arg(
+        long,
+        env = "NANOBOM_DOCUMENT_RETENTION_DAYS",
+        default_value_t = 0,
+        value_parser = clap::value_parser!(u32).range(0..=36500)
+    )]
+    pub document_retention_days: u32,
+
+    /// Publisher name of CSAF documents, not blank. Default: the host of the public URL.
+    #[arg(long, env = "NANOBOM_CSAF_PUBLISHER_NAME", value_parser = csaf_publisher_name)]
+    pub csaf_publisher_name: Option<String>,
+
+    /// Publisher namespace of CSAF documents: an http or https URL that identifies the
+    /// publisher, such as its website. Default: the public URL without its path.
+    #[arg(
+        long,
+        env = "NANOBOM_CSAF_PUBLISHER_NAMESPACE",
+        value_parser = csaf_publisher_namespace
+    )]
+    pub csaf_publisher_namespace: Option<reqwest::Url>,
 
     /// Address of CISA's Known Exploited Vulnerabilities catalog (JSON).
     #[arg(
@@ -261,6 +303,15 @@ pub struct ServeOptions {
         default_value = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
     )]
     pub kev_url: reqwest::Url,
+
+    /// Address of ENISA's list of exploited vulnerabilities (JSON), the `/api/kev/dump` of the
+    /// EUVD.
+    #[arg(
+        long,
+        env = "NANOBOM_EUVD_URL",
+        default_value = "https://euvdservices.enisa.europa.eu/api/kev/dump"
+    )]
+    pub euvd_url: reqwest::Url,
 
     /// Address of the FIRST EPSS API.
     #[arg(
@@ -381,4 +432,23 @@ pub struct OpenIdOptions {
         default_value = "Sign in with single sign-on"
     )]
     pub oidc_button_label: String,
+}
+
+/// Refuses a blank CSAF publisher name at startup: the schema wants a name.
+fn csaf_publisher_name(value: &str) -> Result<String, String> {
+    if value.trim().is_empty() {
+        Err("the publisher name is blank".to_owned())
+    } else {
+        Ok(value.to_owned())
+    }
+}
+
+/// Refuses a CSAF publisher namespace that is not an http or https URL at startup.
+fn csaf_publisher_namespace(value: &str) -> Result<reqwest::Url, String> {
+    let url = reqwest::Url::parse(value).map_err(|error| error.to_string())?;
+    if matches!(url.scheme(), "http" | "https") && url.has_host() {
+        Ok(url)
+    } else {
+        Err("the namespace is not an http or https URL".to_owned())
+    }
 }

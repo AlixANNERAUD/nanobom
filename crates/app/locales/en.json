@@ -141,6 +141,7 @@
     "scope_organization": "organization",
     "scope_project": "project",
     "known_exploited": "Known exploited",
+    "known_exploited_tag": "Exploited",
     "licenses_forbidden": {
       "one": "{count} forbidden license",
       "other": "{count} forbidden licenses"
@@ -191,6 +192,10 @@
     "upload_version": "version {version}",
     "upload_unnamed_version": "unnamed version",
     "uploads_title": "Upload history",
+    "download_sbom": "Download SBOM",
+    "download_document": "Download",
+    "download_document_label": "Download the SBOM uploaded on {time}",
+    "audit_archive": "Audit archive",
     "export_vex": "Export VEX",
     "report": "Report",
     "views": "Project views",
@@ -239,7 +244,7 @@
     "filter_ecosystem": "Ecosystem",
     "filter": "Filter",
     "known_exploited": "Known exploited",
-    "known_exploited_tag": "KEV",
+    "known_exploited_by": "Known exploited ({sources})",
     "known_exploited_due": "CISA due date: {date}",
     "epss": "EPSS",
     "filter_exploited": "Only known exploited vulnerabilities",
@@ -278,7 +283,18 @@
     "make_active": "Make active",
     "delete_version": "Delete",
     "delete_version_confirm": "Delete {version} with its components, upload history and findings",
-    "delete_version_submit": "Delete version"
+    "delete_version_submit": "Delete version",
+    "version_support": "Support",
+    "support_until_short": "Until {date}",
+    "support_ended_short": "Ended {date}",
+    "support_title": "Support period",
+    "support_description": "The last day this version is supported, in UTC. Leave the date empty when the version has no declared end of support.",
+    "support_none": "No end of support declared.",
+    "support_until": "Supported until {date}.",
+    "support_ended": "Support ended on {date}.",
+    "support_field": "End of support",
+    "support_save": "Save",
+    "support_clear": "Clear"
   },
   "report": {
     "title": "Vulnerability report",
@@ -303,6 +319,7 @@
     "last_evaluation": "Last check against OSV",
     "not_checked_while_inactive": "Not since the version became inactive",
     "kev_checked": "CISA KEV catalog last read",
+    "euvd_checked": "ENISA EUVD list last read",
     "epss_checked": "FIRST EPSS scores last read",
     "summary_title": "Summary",
     "sentence_none": "No open vulnerabilities.",
@@ -352,7 +369,7 @@
     "licenses_without": "No license declared",
     "licenses_empty": "This version has no components.",
     "method_title": "Method",
-    "method_checks": "nanobom checks the package URL of each component of the SBOM against the OSV vulnerability database, then ranks the findings with the CISA catalog of known exploited vulnerabilities (KEV) and the FIRST exploit prediction scores (EPSS).",
+    "method_checks": "nanobom checks the package URL of each component of the SBOM against the OSV vulnerability database, then ranks the findings with the CISA catalog of known exploited vulnerabilities (KEV), the ENISA list of exploited vulnerabilities (EUVD) and the FIRST exploit prediction scores (EPSS).",
     "method_limits": "It does not check components without a package URL, nor code the SBOM does not list, such as vendored or generated code.",
     "method_time": "This report reflects the state at the time it was generated. Dates are in UTC."
   },
@@ -441,6 +458,7 @@
     "exploitation_none": "No exploitation is known for this vulnerability.",
     "kev_added": "Added to the CISA catalog",
     "kev_due": "CISA due date",
+    "euvd_added": "Added to the ENISA list",
     "ransomware": "Ransomware campaigns",
     "ransomware_known": "Known",
     "ransomware_unknown": "Unknown",
@@ -448,6 +466,7 @@
     "epss_value": "{score} (percentile {percentile}, {date})",
     "percent": "{value}%",
     "kev_link": "CISA Known Exploited Vulnerabilities catalog",
+    "euvd_link": "ENISA European Vulnerability Database",
     "epss_link": "About EPSS",
     "versions_title": "Versions of this project",
     "versions_description": "Where each version stands with this vulnerability or its aliases.",
@@ -659,6 +678,9 @@
     "kev_name": "CISA Known Exploited Vulnerabilities catalog",
     "kev_use": "Which CVEs are known to be exploited in the wild.",
     "kev_terms": "Published by CISA under the Creative Commons 0 1.0 license.",
+    "euvd_name": "ENISA European Vulnerability Database (EUVD)",
+    "euvd_use": "Which CVEs are exploited according to ENISA, and their EUVD identifiers.",
+    "euvd_terms": "nanobom reads the list of exploited vulnerabilities from the EUVD service of ENISA.",
     "epss_name": "FIRST Exploit Prediction Scoring System (EPSS)",
     "epss_use": "The probability that a CVE is exploited in the next 30 days.",
     "epss_terms": "Free to use, with credit to FIRST: EPSS scores by FIRST.org.",
@@ -707,6 +729,9 @@
     "version_inactive": "Version made inactive.",
     "version_active": "Version made active; a run has started to check it.",
     "confirm_version": "Tick the box to confirm the version's deletion.",
-    "version_deleted": "Version deleted."
+    "version_deleted": "Version deleted.",
+    "support_end_saved": "End of support saved.",
+    "support_end_cleared": "End of support cleared.",
+    "invalid_support_end": "The end of support must be a date (YYYY-MM-DD)."
   }
 }

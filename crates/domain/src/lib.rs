@@ -16,8 +16,8 @@
 //! - the caller is authenticated by other means: an upload token ([`tokens::authenticate`],
 //!   then [`inventory::ingest`] and [`vex::import`], which also check its scope), a badge key
 //!   ([`badges::summary`], which only reads a version's open counts), a public page key
-//!   ([`public_pages::page`] and [`public_pages::vex`], which read an allowlist of a version's
-//!   findings), a password or an
+//!   ([`public_pages::page`], [`public_pages::vex`] and [`public_pages::csaf`], which read an
+//!   allowlist of a version's findings), a password or an
 //!   identity provider at sign-in ([`users`], [`memberships::synchronize`]), or the operator on
 //!   the command line (the `*_from_command_line` functions of [`tokens`]);
 //! - background work of the server over the whole instance: runs ([`evaluation::Evaluator`],
@@ -79,11 +79,14 @@ embedded_i18n::i18n!(
 );
 
 pub mod access;
+pub mod audit_archive;
 pub mod badges;
 pub mod chat;
+pub mod csaf;
 pub mod database;
 pub mod deliveries;
 pub mod dependencies;
+pub mod documents;
 pub mod email;
 pub mod error;
 pub mod evaluation;
@@ -105,6 +108,7 @@ pub mod tokens;
 pub mod users;
 pub mod versions;
 pub mod vex;
+pub mod zip;
 
 pub use error::{Error, Result};
 pub use problem::{Field, Problem};

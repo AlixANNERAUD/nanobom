@@ -177,7 +177,7 @@ differently; nanobom shows the higher. See [Severity](../explanation/findings.md
   exploited). With **Only known exploited vulnerabilities**, nothing else is sent.
 - `findings.new` is only sent for new, reopened or newly exploited findings: a finding that was
   already open is not sent again.
-- `projects.stale` is only sent after **scheduled** runs.
+- `projects.stale` and `versions.support_ending` are only sent after **scheduled** runs.
 - Deliveries must be answered within 15 seconds. Failed ones are retried after 1 minute,
   10 minutes and 1 hour, then abandoned.
 

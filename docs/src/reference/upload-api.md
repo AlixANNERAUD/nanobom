@@ -159,12 +159,68 @@ In both formats:
 - The document namespace (`documentNamespace`) is recorded with the upload as its serial
   number.
 
+## Stored document
+
+nanobom keeps the document of each accepted upload, exactly as received. For the
+[Dependency-Track API](#dependency-track-api), the document is the one decoded from base64,
+without the UTF-8 byte order mark that some clients add. A document that is refused is not kept.
+
+| Kept with the upload | Content |
+| --- | --- |
+| Content | The bytes received, compressed with gzip |
+| Media type | `application/vnd.cyclonedx+json` for CycloneDX, `application/spdx+json` for SPDX |
+| Size | The number of bytes received |
+| Digest | The SHA-256 digest of the bytes received, in lower-case hexadecimal |
+
+The digest proves what nanobom received. Uploads made before nanobom kept documents have no
+document. With `NANOBOM_DOCUMENT_RETENTION_DAYS` above 0, nanobom removes the content of the
+document of an upload older than that many days, once a day. It keeps the media type, the size,
+the digest and the time of the removal, and it never removes the document of the latest upload
+of a project version. A project version that is deleted, or a project that is deleted, takes
+its documents with it. How much space the documents use is explained in
+[Architecture](../explanation/architecture.md#resources).
+
+### Download a stored document
+
+```text
+GET /api/organizations/{organization}/projects/{project}/sbom
+GET /api/organizations/{organization}/projects/{project}/uploads/{upload}/sbom
+```
+
+| Route | Returns |
+| --- | --- |
+| `.../sbom` | The document of the latest upload of a [project version](../explanation/concepts.md#versions). It takes `version` like an upload: without it, the latest version. An unknown version is a `404` |
+| `.../uploads/{upload}/sbom` | The document of one upload. `{upload}` is the number of the upload. An upload of another project is a `404` |
+
+Both routes accept the callers of the [read API](read-api.md#authentication): a
+[token](#tokens) of either scope, in `Authorization: Bearer nanobom_…` or `X-Api-Key`, or the
+session of a signed-in member of any role. The route `.../sbom` answers `PUT` for uploads and
+`GET` for downloads.
+
+The response is `200` with the document exactly as received:
+
+| Header | Content |
+| --- | --- |
+| `Content-Type` | The media type kept with the document |
+| `Content-Length` | The size of the document as received |
+| `Content-Disposition` | `attachment; filename="{organization}-{project}-{version}-{upload}.cdx.json"`, or `.spdx.json` for SPDX. The organization and the project are their slugs as stored. The version is absent for the unnamed version. Characters other than letters, digits, `.`, `_` and `-` are replaced by `-` |
+| `Repr-Digest` | `sha-256=:` and the SHA-256 digest of the document in base64, then `:` ([RFC 9530](https://www.rfc-editor.org/rfc/rfc9530)) |
+| `ETag` | The SHA-256 digest in lower-case hexadecimal, in quotes. The tag is strong, so nanobom does not compress the response, even when the client sends `Accept-Encoding`: `Content-Length` and `Repr-Digest` describe the bytes sent |
+| `Cache-Control` | `private, no-cache`, as for every [read API](read-api.md#caching) response |
+
+nanobom inflates the document while it sends it. If the stored content is damaged, the
+connection is aborted, so that a client does not take a truncated document for a complete one.
+
+A document that does not exist is a `404`, like a document of another organization: an upload
+made before nanobom kept documents, or a latest upload without a document.
+
 ## Query parameters
 
 | Parameter | Value | Effect |
 | --- | --- | --- |
 | `version` | 1 to 64 characters among letters, digits, `.`, `_`, `+`, `/` and `-` | The [project version](#versions) the SBOM describes; without it, the unnamed version |
 | `latest` | `true` or `false` | `true` makes the version the latest; `false` keeps a version this upload creates from becoming the latest |
+| `support_ends_on` | a date, `YYYY-MM-DD` | Sets the [end of support](versions.md#support-period) of the version, as the last supported day in UTC; without it, the date is unchanged |
 | `source_commit` | text, up to 300 characters | The commit the SBOM was built from, shown in the upload history |
 | `image_tag` | text, up to 300 characters | The container image tag the SBOM describes, shown in the upload history |
 | `wait` | `true` or `false` | Wait for the project's evaluation and return it |
@@ -173,7 +229,9 @@ In both formats:
 All are optional. Empty `source_commit` and `image_tag` count as absent; control characters are
 refused. `version` is trimmed and case-sensitive (`2.4-RC1` and `2.4-rc1` are two versions); an
 empty `version` is refused. Each `fail_on` value is trimmed and case-insensitive
-(`fail_on=high,license`); `wait` and `latest` accept exactly `true` or `false`. Invalid
+(`fail_on=high,license`); `wait` and `latest` accept exactly `true` or `false`.
+`support_ends_on` is trimmed and must be a calendar date: a blank value is refused, so an upload
+cannot clear a date (use **Clear** in the **Support period** card of the project page). Invalid
 parameters are refused with a `422` before the body is read, so nothing is stored.
 
 ## Versions
@@ -202,6 +260,8 @@ or SPDX `versionInfo`).
   announced as new. Fixed findings are not copied
   ([why](../explanation/concepts.md#versions)).
 - An upload to an [inactive version](versions.md#states) makes it active again.
+- `support_ends_on` sets the [end of support](versions.md#support-period) of the version uploaded
+  to, a new one included. An upload without it leaves the date as it is.
 - A project has at most **50 active versions**. An upload that would create the 51st, or make
   an inactive version active past 50, first makes the active version uploaded to the longest
   ago inactive (never the latest one), and proceeds ([the cap](versions.md#the-cap)). Nothing
@@ -261,7 +321,7 @@ with its project or organization, the upload answers `401` with no evaluation, a
 and VEX statements in the SBOM are not imported. The SBOM, accepted while the token was valid,
 stays stored.
 
-When exploitation data is on, the run refreshes the KEV and EPSS data of the CVEs it found before
+When exploitation data is on, the run refreshes the KEV, EUVD and EPSS data of the CVEs it found before
 the upload is answered, so `fail_on=exploited` sees a vulnerability first reported by this very
 run. That refresh is bounded to 60 seconds. Webhooks are sent after waiting uploads are answered.
 
@@ -295,6 +355,8 @@ A successful upload returns `201 Created` when it created the project, `200 OK` 
         "component": "pkg:npm/lodash@4.17.20",
         "severity": "high",
         "known_exploited": true,
+        "exploited_sources": ["kev", "euvd"],
+        "euvd_id": "EUVD-2021-9696",
         "introduced_via": ["web-framework"],
         "url": "https://nanobom.example.org/findings/17"
       }
@@ -338,8 +400,10 @@ A successful upload returns `201 Created` when it created the project, `200 OK` 
 | `status` | `succeeded`; `failed` when the run could not complete (OSV unreachable, for example); `timed_out` when it did not finish within `NANOBOM_UPLOAD_WAIT_SECONDS` |
 | `run_id` | The run's identifier, `null` when timed out |
 | `open` | The **open** findings of the version uploaded by severity (`critical`, `high`, `medium`, `low`, `unknown`); ignored findings are not counted |
-| `known_exploited` | How many open findings are known exploited |
-| `findings` | The open findings, most severe first, known exploited first within a severity, then by EPSS score; at most 100, so a long list drops the least severe. Each has `vulnerability`, `component` (package URL), `severity`, `known_exploited`, `introduced_via` and `url` (the finding's page) |
+| `known_exploited` | How many open findings are known exploited, according to CISA KEV or the ENISA EUVD |
+| `findings` | The open findings, most severe first, known exploited first within a severity, then by EPSS score; at most 100, so a long list drops the least severe. Each has `vulnerability`, `component` (package URL), `severity`, `known_exploited`, `exploited_sources`, `euvd_id`, `introduced_via` and `url` (the finding's page) |
+| `findings[].exploited_sources` | The lists that name a CVE of the finding as exploited: `kev` (CISA), `euvd` (ENISA); more lists can be added later, so ignore values you do not know; empty when `known_exploited` is `false` |
+| `findings[].euvd_id` | The EUVD identifier (`EUVD-YYYY-NNNNN`) of a CVE that the EUVD lists as exploited, or `null` |
 | `findings[].introduced_via` | The names of the project's direct dependencies that lead to the component, sorted; the component's own name when it is one; empty when the SBOM's dependency graph does not say ([Dependency paths](../explanation/dependency-paths.md)) |
 | `licenses` | Only when the organization has an active [license policy](license-policy.md), whatever `fail_on` says: `forbidden` and `warned`, the number of components with each verdict, and `violations`, the first 20 of them, forbidden first, then by name |
 | `licenses.violations[]` | `component` (package URL), `name`, `version`, `license` (as read from the SBOM, `null` when it gave none), `verdict` (`forbid` or `warn`) and `licenses`, the identifiers that lead to the verdict (empty when the action for unknown licenses alone gives it) |

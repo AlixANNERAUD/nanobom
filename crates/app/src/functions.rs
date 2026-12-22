@@ -150,7 +150,11 @@ pub async fn load_project(
     project: String,
     filter: FindingFilter,
 ) -> Result<ProjectData, ServerFnError> {
-    use nanobom_domain::{findings, inventory, organizations, projects, versions};
+    use nanobom_domain::{
+        documents::Summary, findings, inventory, organizations, projects, versions,
+    };
+    /// The uploads the history of the page lists.
+    const SHOWN_UPLOADS: u64 = 10;
     use std::collections::HashMap;
     let actor = actor().await?;
     let database = &context()?.database;
@@ -199,33 +203,55 @@ pub async fn load_project(
         .iter()
         .map(|summary| (summary.id, summary.name.clone()))
         .collect();
-    let uploads: Vec<(Option<i64>, Upload)> = inventory::uploads(database, &actor, model.id)
+    // Only the uploads the page shows are read: the history of a project that uploads at every
+    // build is long. The latest upload of the version shown replaced its components, so its count
+    // is theirs; it may be older than the uploads shown.
+    let page = inventory::uploads_page(database, &actor, model.id, SHOWN_UPLOADS, 0)
         .await
-        .map_err(failure)?
+        .map_err(failure)?;
+    let latest = inventory::latest_upload(database, &actor, model.id, selected_id)
+        .await
+        .map_err(failure)?;
+    let has_latest = latest.is_some();
+    let documents = nanobom_domain::documents::summaries(
+        database,
+        &actor,
+        model.id,
+        &page
+            .uploads
+            .iter()
+            .map(|upload| upload.id)
+            .chain(latest.as_ref().map(|upload| upload.id))
+            .collect::<Vec<_>>(),
+    )
+    .await
+    .map_err(failure)?;
+    // The latest upload of the version goes last, to be taken apart below.
+    let mut entries: Vec<UploadEntry> = page
+        .uploads
         .into_iter()
-        .map(|upload| {
-            (
-                upload.version_id,
-                Upload {
-                    version: upload
-                        .version_id
-                        .and_then(|id| names.get(&id).cloned())
-                        .unwrap_or_default(),
-                    uploaded_at: upload.uploaded_at,
-                    specification_version: upload.specification_version,
-                    source_commit: upload.source_commit,
-                    image_tag: upload.image_tag,
-                    component_count: upload.component_count,
-                    components_without_purl: upload.components_without_purl,
-                },
-            )
+        .chain(latest)
+        .map(|upload| UploadEntry {
+            id: upload.id,
+            document: documents.get(&upload.id).is_some_and(Summary::available),
+            upload: Upload {
+                version: upload
+                    .version_id
+                    .and_then(|id| names.get(&id).cloned())
+                    .unwrap_or_default(),
+                uploaded_at: upload.uploaded_at,
+                specification_version: upload.specification_version,
+                source_commit: upload.source_commit,
+                image_tag: upload.image_tag,
+                component_count: upload.component_count,
+                components_without_purl: upload.components_without_purl,
+            },
         })
         .collect();
-    // The latest upload of a version replaced its components, so its count is theirs.
-    let version_upload = uploads
-        .iter()
-        .find(|(version_id, _)| *version_id == Some(selected_id))
-        .map(|(_, upload)| upload.clone());
+    let version_entry = if has_latest { entries.pop() } else { None };
+    let uploads = entries;
+    let version_document = version_entry.as_ref().is_some_and(|entry| entry.document);
+    let version_upload = version_entry.map(|entry| entry.upload);
     let component_count = version_upload.as_ref().map_or(0, |upload| {
         usize::try_from(upload.component_count).unwrap_or_default()
     });
@@ -315,14 +341,11 @@ pub async fn load_project(
         name: model.name,
         findings: list.into_iter().map(crate::server::finding).collect(),
         ecosystems,
-        uploads: uploads
-            .into_iter()
-            .take(10)
-            .map(|(_, upload)| upload)
-            .collect(),
+        uploads,
         versions: summaries.iter().map(version_option).collect(),
         version: selected_version,
         version_upload,
+        version_document,
         component_count,
         licenses,
         counts: crate::server::counts(summary.counts),
@@ -466,6 +489,11 @@ fn version_option(summary: &nanobom_domain::versions::VersionSummary) -> Version
         latest: summary.latest,
         active: summary.active,
         last_upload_at: summary.last_upload_at,
+        support_ends_on: summary.support_ends_on,
+        supported: summary.supported,
+        support_ended: summary
+            .support_ends_on
+            .is_some_and(|date| date < chrono::Utc::now().date_naive()),
         open: crate::server::counts(summary.open),
     }
 }
@@ -743,13 +771,14 @@ pub async fn load_about() -> Result<AboutData, ServerFnError> {
     let osv_read_at = nanobom_domain::evaluation::last_success(database, &actor)
         .await
         .map_err(failure)?;
-    let (kev_checked_at, epss_checked_at) = nanobom_domain::exploitation::last_checked(database)
+    let checked = nanobom_domain::exploitation::last_checked(database)
         .await
         .map_err(failure)?;
     Ok(AboutData {
         osv_read_at,
-        kev_checked_at,
-        epss_checked_at,
+        kev_checked_at: checked.kev,
+        euvd_checked_at: checked.euvd,
+        epss_checked_at: checked.epss,
     })
 }
 
@@ -1501,6 +1530,55 @@ pub async fn set_version_active(
     }
     .await;
     finish(result, &version_page(&organization, &project));
+    Ok(())
+}
+
+/// Sets the last supported day of a version, or clears it when the field is empty. Returns to
+/// the page of that version.
+#[server(endpoint = "set_support_end")]
+pub async fn set_support_end(
+    organization: String,
+    project: String,
+    version: String,
+    support_ends_on: Option<String>,
+) -> Result<(), ServerFnError> {
+    use chrono::NaiveDate;
+    let actor = actor().await?;
+    let database = &context()?.database;
+    let page = format!(
+        "{}?{}",
+        version_page(&organization, &project),
+        crate::pages::findings::version_query(&version)
+    );
+    let date = match support_ends_on
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        Some(value) => match NaiveDate::parse_from_str(value, "%Y-%m-%d") {
+            Ok(date) => Some(date),
+            Err(_) => {
+                back(
+                    Err(crate::t!("notices.invalid_support_end").to_owned()),
+                    &page,
+                );
+                return Ok(());
+            }
+        },
+        None => None,
+    };
+    let result = async {
+        let id = project_id(database, &actor, &organization, &project).await?;
+        nanobom_domain::versions::set_support_end(database, &actor, id, &version, date).await?;
+        Ok(if date.is_some() {
+            crate::t!("notices.support_end_saved")
+        } else {
+            crate::t!("notices.support_end_cleared")
+        }
+        .to_owned())
+    }
+    .await;
+    finish(result, &page);
     Ok(())
 }
 

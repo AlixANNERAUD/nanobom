@@ -53,7 +53,9 @@ See [Run on PostgreSQL](../how-to/postgresql.md).
 | `NANOBOM_MAX_WAITING_UPLOADS` | `--max-waiting-uploads` | `32` | Most uploads with `wait` or `fail_on` waiting for their evaluation at once; at least `1`. Another one is refused with a `503` and `Retry-After` before anything is stored ([status codes](upload-api.md#status-codes)). Uploads that do not wait are not counted. Each waiting upload holds a connection open, through every proxy in between. |
 | `NANOBOM_OSV_URL` | `--osv-url` | `https://api.osv.dev/` | The OSV API, or a compatible mirror offering `/v1/querybatch` and `/v1/vulns/{id}`. |
 | `NANOBOM_MAXIMUM_SBOM_SIZE` | `--maximum-sbom-size` | `16` | Largest accepted SBOM, in MiB. Parsing takes a few times this much memory. |
+| `NANOBOM_DOCUMENT_RETENTION_DAYS` | `--document-retention-days` | `0` | Days after which the content of an uploaded SBOM document is removed, from 0 to 36500; `0` keeps every document. The size and the digest of a removed document stay, and so does the document of the latest upload of each project version. See [Limit the storage of SBOM documents](../how-to/document-retention.md). |
 | `NANOBOM_STALE_AFTER_DAYS` | `--stale-after-days` | `30` | Days without an SBOM after which a project is stale; `0` turns the feature off. |
+| `NANOBOM_SUPPORT_NOTICE_DAYS` | `--support-notice-days` | `30` | Advance notice steps, in days, before the end of support of a version, separated by commas (`90,30,7`). Each step is announced once, as a [`versions.support_ending`](webhooks.md#versionssupport_ending) document, after a scheduled run: `NANOBOM_SCHEDULE=off` turns the notices off too, and a schedule on weekdays announces a step at the next weekday. Each step is at most `3650` days. `0` turns the notices off. |
 | `NANOBOM_FAILURE_WEBHOOK_URL` | `--failure-webhook-url` | | Receives a [`run.failed`](webhooks.md#runfailed) document when a run fails. |
 
 ## Email
@@ -73,9 +75,18 @@ emails still waiting for a retry.
 
 | Variable | Flag | Default | |
 | --- | --- | --- | --- |
-| `NANOBOM_EXPLOITATION_DATA` | `--exploitation-data` | `true` | Download exploitation data (CISA KEV, FIRST EPSS) after each run. `false` for instances that cannot reach them; `fail_on=exploited` is then refused. |
+| `NANOBOM_EXPLOITATION_DATA` | `--exploitation-data` | `true` | Download exploitation data (CISA KEV, ENISA EUVD, FIRST EPSS) after each run. `false` for instances that cannot reach them; `fail_on=exploited` is then refused. |
+| `NANOBOM_EUVD_DATA` | `--euvd-data` | `true` | Download the list of exploited vulnerabilities of ENISA's European Vulnerability Database (EUVD). `false` turns off this source only: CISA KEV and FIRST EPSS stay on. Ignored when `NANOBOM_EXPLOITATION_DATA` is `false`. When it is `false`, the next refresh empties the EUVD data stored for the CVEs of its scope, so a finding that only the EUVD lists stops being known exploited. |
 | `NANOBOM_KEV_URL` | `--kev-url` | `https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json` | CISA's Known Exploited Vulnerabilities catalog (JSON). A mirror must serve the catalog's JSON as is. |
+| `NANOBOM_EUVD_URL` | `--euvd-url` | `https://euvdservices.enisa.europa.eu/api/kev/dump` | The EUVD list of exploited vulnerabilities. A mirror must serve the JSON array of ENISA's `/api/kev/dump` as is: each element has `cveId`, `euvdId` and `dateAdded` (`YYYY-MM-DD`). |
 | `NANOBOM_EPSS_URL` | `--epss-url` | `https://api.first.org/data/v1/epss` | FIRST's EPSS API. A mirror must answer `GET <url>?cve=CVE-…,CVE-…` like FIRST's API. |
+
+## CSAF
+
+| Variable | Flag | Default | |
+| --- | --- | --- | --- |
+| `NANOBOM_CSAF_PUBLISHER_NAME` | `--csaf-publisher-name` | The host of `NANOBOM_PUBLIC_URL` | The publisher's name in [CSAF documents](csaf.md), such as the name of your company. A blank name stops the server at startup. |
+| `NANOBOM_CSAF_PUBLISHER_NAMESPACE` | `--csaf-publisher-namespace` | `NANOBOM_PUBLIC_URL` without its path | The publisher's namespace: an http or https URL that identifies the publisher, such as the company's website. Another URL stops the server at startup. Documents give it without a trailing slash. CSAF tools tell publishers apart by it: keep it once documents are published. |
 
 ## Accounts and sessions
 

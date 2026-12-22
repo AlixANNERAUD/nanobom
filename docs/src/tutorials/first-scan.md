@@ -125,7 +125,7 @@ vulnerability, the component it affects, and the address of its page.
 ## 5. Read the findings
 
 Open <http://localhost:8080/organizations/acme>. The project `demo` is listed with a bar of
-its open findings by severity next to their counts, how many are known exploited (**KEV**) or
+its open findings by severity next to their counts, how many are known exploited (**Exploited**) or
 ignored, and the day of its last SBOM. Under **Recent runs**, the run your upload started is
 listed as succeeded, with its counts of new and fixed findings.
 

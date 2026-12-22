@@ -2,7 +2,7 @@
 //!
 //! One route: `PUT /api/organizations/{organization}/projects/{project}/sbom`, with an optional
 //! `version` (the project version the SBOM describes, never read from the SBOM itself) and
-//! `latest` ([`nanobom_domain::versions`]). The token is
+//! `latest` and `support_ends_on` ([`nanobom_domain::versions`]). The token is
 //! checked before the body is parsed, so an anonymous client, or one with a read token, cannot
 //! make the server parse anything; the token's reach (its organization, or one project) is then enforced by
 //! [`inventory::ingest`]. Parsing runs on the blocking thread pool, a few SBOMs at a time
@@ -52,8 +52,10 @@ use axum::{
     response::{IntoResponse, Response},
     routing::put,
 };
+use chrono::NaiveDate;
 use nanobom_domain::{
     evaluation::{Scope, Trigger},
+    exploitation::ExploitationSource,
     findings::{self, Finding},
     inventory::{self, ParsedSbom, UploadOutcome, UploadSource},
     licenses::{self, Action, Violations},
@@ -242,6 +244,8 @@ pub struct UploadParameters {
     /// `true` makes the version the latest; `false` keeps a version this upload creates from
     /// becoming the latest.
     latest: Option<String>,
+    /// The last day the version is supported, as `YYYY-MM-DD` (UTC). Absent: unchanged.
+    support_ends_on: Option<String>,
     /// `true` to wait for the project's evaluation and return it.
     wait: Option<String>,
     /// Answer with an error status when one of these thresholds is reached (comma-separated);
@@ -264,6 +268,21 @@ fn parse_flag(name: &str, value: Option<&str>) -> Result<Option<bool>, ApiError>
             format!("{name} must be true or false"),
         )),
     }
+}
+
+/// A date parameter, `YYYY-MM-DD`; `None` when absent. A blank value is invalid: an upload
+/// cannot clear a date.
+fn parse_date(name: &str, value: Option<&str>) -> Result<Option<NaiveDate>, ApiError> {
+    value
+        .map(|text| {
+            NaiveDate::parse_from_str(text.trim(), "%Y-%m-%d").map_err(|_| {
+                ApiError::new(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    format!("{name} must be a date like 2027-06-30"),
+                )
+            })
+        })
+        .transpose()
 }
 
 /// What fails an upload with `fail_on`.
@@ -472,7 +491,12 @@ struct EvaluationFinding {
     vulnerability: String,
     component: String,
     severity: Severity,
+    /// Any source lists a CVE of the finding as exploited.
     known_exploited: bool,
+    /// The sources that list it: `kev`, `euvd`.
+    exploited_sources: Vec<ExploitationSource>,
+    /// The EUVD identifier of a CVE of the finding that the EUVD lists as exploited.
+    euvd_id: Option<String>,
     /// The names of the project's direct dependencies that lead to the component; empty when
     /// the SBOM's dependency graph does not say.
     introduced_via: Vec<String>,
@@ -519,6 +543,8 @@ fn evaluation(
                 component: finding.purl.clone(),
                 severity: finding.severity,
                 known_exploited: finding.exploitation.known_exploited,
+                exploited_sources: finding.exploitation.sources(),
+                euvd_id: finding.exploitation.euvd_id.clone(),
                 introduced_via: {
                     let mut names: Vec<String> = finding
                         .introduced_via
@@ -566,6 +592,7 @@ async fn upload_sbom(
         .map(versions::validate_name)
         .transpose()?;
     let latest = parse_flag("latest", parameters.latest.as_deref())?;
+    let support_ends_on = parse_date("support_ends_on", parameters.support_ends_on.as_deref())?;
     let wait = parse_wait(parameters.wait.as_deref())? || !thresholds.is_empty();
     // Held through the wait, until the handler returns.
     let _waiting_slot = wait.then(|| waiting_slot(&state)).transpose()?;
@@ -585,6 +612,7 @@ async fn upload_sbom(
             image_tag: parameters.image_tag,
             version,
             latest,
+            support_ends_on,
         },
     )
     .await?;

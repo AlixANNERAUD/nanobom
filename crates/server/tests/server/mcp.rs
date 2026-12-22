@@ -253,6 +253,8 @@ async fn tools_read_the_organization_of_the_token() {
     assert_eq!(versions["items"][0]["name"], "");
     assert_eq!(versions["items"][0]["latest"], true);
     assert_eq!(versions["items"][0]["active"], true);
+    assert_eq!(versions["items"][0]["supported"], true);
+    assert!(versions["items"][0]["support_ends_on"].is_null());
     assert_eq!(versions["items"][0]["open"]["critical"], 1);
 
     // Known exploited first, then by severity, as on the project page.
@@ -328,6 +330,12 @@ async fn tools_read_the_organization_of_the_token() {
     assert_eq!(finding["vulnerability_id"], "GHSA-35jh-r3h4-6jhm");
     assert_eq!(finding["fixed_versions"], json!(["4.17.21"]));
     assert_eq!(finding["exploitation"]["known_exploited"], true);
+    assert_eq!(
+        finding["exploitation"]["exploited_sources"],
+        json!(["kev", "euvd"])
+    );
+    assert_eq!(finding["exploitation"]["euvd_id"], "EUVD-2021-9696");
+    assert_eq!(finding["exploitation"]["euvd_date_added"], "2022-03-05");
     assert_eq!(finding["exploitation"]["epss_score"], 0.5);
     assert_eq!(finding["cvss"]["version"], "3.1");
     assert_eq!(finding["status"], "open");

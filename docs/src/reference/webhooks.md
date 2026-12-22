@@ -7,6 +7,7 @@ as a message for Slack or Microsoft Teams, and emails them to an organization's 
 | --- | --- | --- |
 | `findings.new` | the organization's webhook and email recipients | after a successful run that opened or reopened findings worth reporting, or found open findings newly known exploited |
 | `projects.stale` | the organization's webhook and email recipients | after a successful scheduled run, when projects became stale |
+| `versions.support_ending` | the organization's webhook and email recipients | after a successful scheduled run, when the end of support of versions comes within an advance notice step |
 | `run.failed` | `NANOBOM_FAILURE_WEBHOOK_URL` (instance) | when a run fails |
 
 An organization's webhook is configured in **Settings → Webhook** (URL, format, minimum severity,
@@ -15,10 +16,13 @@ notifications** (recipients, language, minimum severity, only known exploited vu
 see [Get notified](../how-to/notifications.md). The webhook and the email apply their own
 filters: each gets the findings that pass its own.
 
+A webhook receives every event of its organization, so a receiver must check `event`:
+`versions.support_ending` documents have a different shape from `findings.new`.
+
 ## Formats
 
-The **Format** of an organization's webhook says what its `findings.new` and `projects.stale`
-events are posted as:
+The **Format** of an organization's webhook says what its `findings.new`, `projects.stale` and
+`versions.support_ending` events are posted as:
 
 | Format | Posted as | For |
 | --- | --- | --- |
@@ -46,16 +50,22 @@ whatever the language of the interface, since nanobom does not know the readers'
 | Block | Content |
 | --- | --- |
 | `header` | `Acme: 3 new findings (highest severity: critical, 1 known exploited)` |
-| one `section` per finding, at most 10 | `*<finding page\|vulnerability id>* - severity - reopened - known exploited`, then the component's package URL in code and the project, `Versions:` the project versions (at most 5, `unnamed version` for the unnamed one) when the project names versions, the OSV summary, and `Introduced via` the project's direct dependencies (at most 5) when the SBOM's dependency graph says |
+| one `section` per finding, at most 10 | `*<finding page\|vulnerability id>* - severity - reopened - known exploited (KEV, EUVD)`, then the component's package URL in code and the project, `Versions:` the project versions (at most 5, `unnamed version` for the unnamed one) when the project names versions, the OSV summary, and `Introduced via` the project's direct dependencies (at most 5) when the SBOM's dependency graph says |
 | `context` | `N more findings not shown.` when some were left out, and a link to the organization |
 
 `projects.stale`: a `header` (`Acme: 2 projects stopped sending SBOMs`), one `section` per project
 at most 10 (`*<project page\|slug>* - last SBOM 2026-09-30 14:21 UTC`, or `never received an SBOM`)
 and the same `context`.
 
+`versions.support_ending`: a `header` (`Acme: the support of 2 versions ends soon`), one `section`
+per version at most 10 (`*<version page\|project slug>*`, the version name in code, `unnamed
+version` for the unnamed one, then `supported until 2027-06-30 (20 days left)`) and the same
+`context`.
+
 The tags after the identifier are the severity, `reopened` for a reopened finding, and `known
-exploited` (`newly known exploited` for an open finding that CISA added to its catalog after it
-was reported). Findings come in the order of the JSON document.
+exploited` (`newly known exploited` for an open finding that CISA KEV or the ENISA EUVD listed
+after it was reported), followed by the lists that name the finding in parentheses: `known
+exploited (KEV, EUVD)`. Findings come in the order of the JSON document.
 
 Limits that nanobom stays within: a section's text is clipped to 3000 characters (Slack's limit),
 the header to 150, and a message has at most 12 blocks. Values that come from SBOMs and
@@ -97,9 +107,12 @@ in May 2026:
 ```
 
 The `body` has the same content as the Slack message, in English: a bold title, then one
-container per finding or project (at most 10) with the vulnerability identifier linking to its
-page, its tags, the component and project, the `Versions:` line, the summary and the `Introduced via` line, and a last
-line counting what was left out. Known exploited findings are in the card's attention color. The
+container per finding, project or version (at most 10). A finding container has the vulnerability
+identifier linking to its page, its tags, the component and project, the `Versions:` line, the
+summary and the `Introduced via` line. A project container has its name linking to its page and
+its last SBOM. A version container has the project name linking to the version's page, the
+version name, the last supported day and the days left. A last line counts what was left
+out. Known exploited findings are in the card's attention color. The
 button opens the organization's page.
 
 Texts are Markdown, as Adaptive Cards allow in a `TextBlock`; `\`, `*`, `_`, `[`, `]`, `` ` ``,
@@ -114,8 +127,8 @@ history).
 ## Emails
 
 When the instance has an SMTP server (`NANOBOM_SMTP_URL`, see
-[configuration](configuration.md#email)), an organization's `findings.new` and `projects.stale`
-events are also emailed to its recipients:
+[configuration](configuration.md#email)), an organization's `findings.new`, `projects.stale` and
+`versions.support_ending` events are also emailed to its recipients:
 
 - **One message per event and organization**, sent to each recipient separately: the SMTP
   envelope of each copy holds one recipient, so an address the SMTP server refuses fails alone
@@ -131,7 +144,8 @@ events are also emailed to its recipients:
 - **Body**: a plain-text part and an HTML alternative with the same content: a headline (the
   organization and the number of findings or projects), the highest severity and the number of
   known exploited findings, then up to 50 findings, each with its identifier linking to its page,
-  its severity and tags (`reopened`, `known exploited`, `newly known exploited`), the component and
+  its severity and tags (`reopened`, `known exploited`, `newly known exploited`, each followed by
+  the lists that name the finding, such as `(KEV, EUVD)`), the component and
   project, the project versions when the project names versions (`unnamed version`, or
   `version sans nom` in French, for the unnamed one), the summary and the direct dependencies
   that introduce it; for stale projects, each
@@ -219,8 +233,8 @@ listing its findings that are:
 
 - **new** or **reopened** by this run, at or above the minimum severity, or known exploited at any
   severity;
-- open, known exploited, and never notified as such: findings reported earlier that CISA has
-  added to its catalog since, sent once with the `exploited` reason.
+- open, known exploited, and never notified as such: findings reported earlier that CISA KEV or
+  the ENISA EUVD has listed since, sent once with the `exploited` reason.
 
 With **Only known exploited vulnerabilities**, only the known exploited ones among them are sent.
 Nothing is sent when nothing remains after filtering. Ignored findings are never sent.
@@ -234,6 +248,14 @@ own `introduced_via`; a project that never names versions gets one entry per fin
 a new version inherits from the latest one when it is created are not new, and are never sent.
 [Inactive versions](versions.md#states) are not evaluated, so they send nothing, known exploited
 findings included; made active again, a version's next run sends what it missed.
+
+The findings of a version that is **not supported** are left out too, except known exploited
+ones: its [end of support](versions.md#support-period) is a past day, so nobody maintains it and
+its routine findings only add noise. They stay open and visible on the project page. A known
+exploited finding is announced whatever the support of its version, as a vulnerability that
+attackers use is still a risk for the releases that are on the market. A finding that a run opens
+while the version is out of support is not sent later either: the next runs send only what they
+open.
 
 Rarely, an advisory is announced twice when an upload creates a version during a run. The run
 in progress leaves the new version to the next run ([versions](versions.md#changes)),
@@ -265,6 +287,8 @@ became known exploited.
       "reopened": false,
       "reason": "new",
       "known_exploited": true,
+      "exploited_sources": ["kev", "euvd"],
+      "euvd_id": "EUVD-2021-9696",
       "kev_due_date": "2026-11-29",
       "epss": 0.0149,
       "epss_percentile": 0.78,
@@ -282,7 +306,7 @@ became known exploited.
 | `run` | The run that found them: identifier, `trigger` (`upload`, `scheduled` or `manual`) and start time |
 | `count` | Number of entries in `findings`, one per project, vulnerability and component |
 | `highest_severity` | The highest severity among them |
-| `known_exploited_count` | How many of them are known exploited |
+| `known_exploited_count` | How many of them are known exploited, according to any list |
 | `findings[].project` | Project slug |
 | `findings[].component` | The component's package URL |
 | `findings[].vulnerability` | The finding's identifier; `aliases` lists the others |
@@ -291,7 +315,9 @@ became known exploited.
 | `findings[].summary` | One-line summary from OSV, or `null` |
 | `findings[].reason` | `new`, `reopened` or `exploited` |
 | `findings[].reopened` | `true` when `reason` is `reopened` |
-| `findings[].known_exploited` | In CISA's KEV catalog |
+| `findings[].known_exploited` | Listed as exploited by CISA's KEV catalog or by the ENISA EUVD |
+| `findings[].exploited_sources` | The lists that name the finding as exploited: `kev`, `euvd`; more lists can be added later, so ignore values you do not know. Empty in a delivery that was stored before this field existed and is sent again |
+| `findings[].euvd_id` | The EUVD identifier of a CVE that the EUVD lists as exploited, or `null` |
 | `findings[].kev_due_date` | CISA's due date, or `null` |
 | `findings[].epss`, `epss_percentile` | EPSS score and percentile, from 0 to 1, or `null` |
 | `findings[].introduced_via` | The names of the project's direct dependencies that lead to the component, sorted; the component's own name when it is one; empty when the SBOM's dependency graph does not say ([Dependency paths](../explanation/dependency-paths.md)) |
@@ -339,6 +365,51 @@ A project is notified once per stale period: again only if it receives an SBOM a
 stale again. Projects of an organization without an enabled webhook or email recipients are not
 marked as notified, so configuring either sends the currently stale projects after the next
 scheduled run.
+
+## `versions.support_ending`
+
+After a **successful scheduled** run (and unless `NANOBOM_SUPPORT_NOTICE_DAYS` is `0`), each
+organization with an enabled webhook or email recipients receives the versions whose
+[end of support](versions.md#support-period) came within an advance notice step since they were
+last announced, whatever the minimum severity and the known exploited option:
+
+```json
+{
+  "event": "versions.support_ending",
+  "organization": {
+    "slug": "acme",
+    "name": "Acme",
+    "url": "https://nanobom.example.org/organizations/acme"
+  },
+  "versions": [
+    {
+      "project": "web",
+      "version": "1.0",
+      "support_ends_on": "2027-06-30",
+      "days_left": 20,
+      "url": "https://nanobom.example.org/organizations/acme/projects/web?version=1.0"
+    }
+  ]
+}
+```
+
+| Field | |
+| --- | --- |
+| `organization` | Slug, display name and page of the organization |
+| `versions[].project` | Project slug |
+| `versions[].version` | The version name; `""` for the unnamed version |
+| `versions[].support_ends_on` | The last supported day, in UTC |
+| `versions[].days_left` | Days from the day the document was prepared to `support_ends_on`; `0` on the last supported day. A retry sends the same value |
+| `versions[].url` | The page of the version |
+
+A version is **due** for the step `N` of `NANOBOM_SUPPORT_NOTICE_DAYS` when it is active, its end
+of support is at most `N` days away (the last supported day included, a past day never), and it
+was not announced for a step that small already. The smallest due step is announced and
+recorded, and it covers the larger ones: with steps `90,30,7`, a version whose end of support
+is first seen 3 days away is announced once. The document is sent once per step. Changing the
+end of support of a version, or clearing it, starts its notices over. Inactive versions are not
+announced. Versions of an organization without an enabled webhook or email recipients are not
+recorded, so configuring either announces the versions that are due after the next scheduled run.
 
 ## `run.failed`
 

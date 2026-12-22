@@ -44,11 +44,15 @@
 
 pub mod administration;
 pub mod api;
+pub mod audit_archive;
 pub mod authentication;
 pub mod badges;
 pub mod command_line;
+pub mod csaf;
 pub mod deliveries;
 pub mod dependency_track;
+pub mod document_retention;
+pub mod documents;
 pub mod healthcheck;
 pub mod http;
 pub mod logging;
