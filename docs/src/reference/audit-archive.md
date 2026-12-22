@@ -62,7 +62,7 @@ change from a VEX document), `reason`, `justification` and `run` (the number of 
 A finding that a version inherited from an earlier one has only an `inherited` event in the
 archive of the later version. Its earlier events are not in that archive. The `reason` of the
 `inherited` event is the name of the version the finding comes from, and its archive holds the
-earlier events.
+earlier events. Its `justification` is that of the ignore that the finding was copied with.
 
 ## Manifest
 

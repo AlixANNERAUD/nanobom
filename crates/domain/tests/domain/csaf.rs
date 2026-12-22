@@ -6,13 +6,15 @@ use nanobom_domain::{
     access::Actor,
     csaf::{self, Publisher},
     findings::{self, Justification},
-    organizations, projects, testing,
+    organizations, projects, public_pages, testing,
     users::{self, NewUser},
 };
 use nanobom_entity::{
     finding_events, findings as findings_entity, project_versions, vulnerabilities,
 };
-use sea_orm::{ActiveModelTrait, ActiveValue::Set, DatabaseConnection, EntityTrait};
+use sea_orm::{
+    ActiveModelTrait, ActiveValue::Set, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter,
+};
 use serde_json::{Value, json};
 
 use crate::{csaf_mandatory, json_schema::Validator};
@@ -150,10 +152,21 @@ impl Fixture {
     }
 
     async fn event(&self, finding: i64, kind: &str, at: &str) {
+        self.justified_event(finding, kind, at, None).await;
+    }
+
+    async fn justified_event(
+        &self,
+        finding: i64,
+        kind: &str,
+        at: &str,
+        justification: Option<Justification>,
+    ) {
         finding_events::ActiveModel {
             finding_id: Set(finding),
             created_at: Set(time(at)),
             kind: Set(kind.to_owned()),
+            justification: Set(justification.map(|value| value.as_str().to_owned())),
             ..Default::default()
         }
         .insert(&self.database)
@@ -429,6 +442,339 @@ async fn findings_of_one_cve_share_one_vulnerability() {
 }
 
 #[tokio::test]
+async fn cvss_2_and_3_scores_are_given_per_product() {
+    let fixture = Fixture::new().await;
+    fixture
+        .vulnerability(
+            "CVE-2026-0001",
+            &[],
+            Some(("3.1", "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N", 7.5)),
+        )
+        .await;
+    fixture
+        .vulnerability(
+            "CVE-2026-0002",
+            &[],
+            Some(("2.0", "AV:N/AC:L/Au:N/C:P/I:P/A:P", 7.5)),
+        )
+        .await;
+    // CSAF 2.0 has no field for CVSS 4.0.
+    fixture
+        .vulnerability(
+            "CVE-2026-0003",
+            &[],
+            Some((
+                "4.0",
+                "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N",
+                9.3,
+            )),
+        )
+        .await;
+    for id in ["CVE-2026-0001", "CVE-2026-0002", "CVE-2026-0003"] {
+        fixture.finding("pkg:npm/lodash@4.17.20", id).await;
+    }
+
+    let document = fixture.export(None).await;
+    assert_valid(&document);
+    let products = json!([product("pkg:npm/lodash@4.17.20")]);
+    assert_eq!(
+        vulnerability(&document, "CVE-2026-0001")["scores"],
+        json!([{
+            "cvss_v3": {
+                "version": "3.1",
+                "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N",
+                "baseScore": 7.5,
+                "baseSeverity": "HIGH",
+            },
+            "products": products,
+        }])
+    );
+    assert_eq!(
+        vulnerability(&document, "CVE-2026-0002")["scores"],
+        json!([{
+            "cvss_v2": {
+                "version": "2.0",
+                "vectorString": "AV:N/AC:L/Au:N/C:P/I:P/A:P",
+                "baseScore": 7.5,
+            },
+            "products": products,
+        }])
+    );
+    assert!(
+        vulnerability(&document, "CVE-2026-0003")
+            .get("scores")
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn one_score_per_product_and_cvss_version() {
+    let fixture = Fixture::new().await;
+    fixture
+        .vulnerability(
+            "GHSA-1111-2222-3333",
+            &["CVE-2026-0011"],
+            Some(("3.1", "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N", 5.3)),
+        )
+        .await;
+    fixture
+        .vulnerability(
+            "CVE-2026-0011",
+            &[],
+            Some(("3.1", "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H", 9.8)),
+        )
+        .await;
+    // Both records of the CVE score the first component; only the advisory scores the second.
+    fixture
+        .finding("pkg:npm/a@1.0.0", "GHSA-1111-2222-3333")
+        .await;
+    fixture.finding("pkg:npm/a@1.0.0", "CVE-2026-0011").await;
+    fixture
+        .finding("pkg:npm/b@1.0.0", "GHSA-1111-2222-3333")
+        .await;
+
+    let document = fixture.export(None).await;
+    assert_valid(&document);
+    let scores = &vulnerability(&document, "CVE-2026-0011")["scores"];
+    assert_eq!(scores.as_array().unwrap().len(), 2, "{scores:#}");
+    assert_eq!(scores[0]["cvss_v3"]["baseScore"], 9.8);
+    assert_eq!(scores[0]["products"], json!([product("pkg:npm/a@1.0.0")]));
+    assert_eq!(scores[1]["cvss_v3"]["baseScore"], 5.3);
+    assert_eq!(scores[1]["products"], json!([product("pkg:npm/b@1.0.0")]));
+}
+
+#[tokio::test]
+async fn tracking_has_one_revision_per_day_with_changes() {
+    let fixture = Fixture::new().await;
+    let first = fixture.finding("pkg:npm/a@1.0.0", "CVE-2026-0001").await;
+    let second = fixture.finding("pkg:npm/b@1.0.0", "CVE-2026-0002").await;
+    fixture.fix(first, "2026-02-03T10:00:00Z").await;
+    fixture
+        .event(second, "ignored", "2026-02-03T15:30:00Z")
+        .await;
+
+    let document = fixture.export(None).await;
+    assert_valid(&document);
+    let tracking = &document["document"]["tracking"];
+    assert_eq!(
+        tracking["id"],
+        format!("NANOBOM-{}-{}", fixture.project, fixture.version)
+    );
+    assert_eq!(tracking["status"], "interim");
+    assert_eq!(tracking["version"], "2");
+    // The first revision is the initial release, dated like its latest change.
+    assert_eq!(tracking["initial_release_date"], "2026-01-10T08:05:00Z");
+    assert_eq!(tracking["current_release_date"], "2026-02-03T15:30:00Z");
+    assert_eq!(
+        tracking["revision_history"],
+        json!([
+            {
+                "date": "2026-01-10T08:05:00Z",
+                "number": "1",
+                "summary": "Initial release. Findings: 2 opened.",
+            },
+            {
+                "date": "2026-02-03T15:30:00Z",
+                "number": "2",
+                "summary": "Findings: 1 fixed, 1 ignored.",
+            },
+        ])
+    );
+    assert_eq!(tracking["generator"]["engine"]["name"], "nanobom");
+    assert_eq!(
+        tracking["generator"]["engine"]["version"],
+        env!("CARGO_PKG_VERSION")
+    );
+
+    // Nothing in the document depends on when it is exported: the bytes stay the same.
+    let mut exports = Vec::new();
+    for _ in 0..2 {
+        let document = csaf::export(
+            &fixture.database,
+            &fixture.owner,
+            "acme",
+            "web",
+            None,
+            &publisher(),
+        )
+        .await
+        .unwrap();
+        exports.push(serde_json::to_string(&document).unwrap());
+    }
+    assert_eq!(exports[0], exports[1]);
+}
+
+#[tokio::test]
+async fn an_inactive_version_is_final() {
+    let fixture = Fixture::new().await;
+    let version = project_versions::ActiveModel {
+        project_id: Set(fixture.project),
+        name: Set("1.0".to_owned()),
+        latest: Set(false),
+        active: Set(false),
+        created_at: Set(time("2026-03-01T12:00:00Z")),
+        dependencies_partial: Set(false),
+        ..Default::default()
+    }
+    .insert(&fixture.database)
+    .await
+    .unwrap()
+    .id;
+    fixture
+        .finding_in(
+            version,
+            "pkg:npm/a@1.0.0",
+            "CVE-2026-0001",
+            "2026-03-02T00:00:00Z",
+        )
+        .await;
+
+    let document = fixture.export(Some("1.0")).await;
+    assert_valid(&document);
+    assert_eq!(document["document"]["tracking"]["status"], "final");
+    assert_eq!(
+        document["document"]["title"],
+        "Vulnerability status of Web shop 1.0"
+    );
+    assert_eq!(
+        document["product_tree"]["full_product_names"][0]["name"],
+        "Web shop 1.0"
+    );
+    // Created on one day, its finding seen on the next: two revisions.
+    let tracking = &document["document"]["tracking"];
+    assert_eq!(tracking["initial_release_date"], "2026-03-01T12:00:00Z");
+    assert_eq!(tracking["current_release_date"], "2026-03-02T00:00:00Z");
+    assert_eq!(
+        tracking["revision_history"][1]["summary"],
+        "Findings: 1 opened."
+    );
+}
+
+#[tokio::test]
+async fn no_revision_is_older_than_the_version() {
+    let fixture = Fixture::new().await;
+    let version = project_versions::ActiveModel {
+        project_id: Set(fixture.project),
+        name: Set("2.0".to_owned()),
+        latest: Set(false),
+        active: Set(true),
+        created_at: Set(time("2026-03-01T12:00:00Z")),
+        dependencies_partial: Set(false),
+        ..Default::default()
+    }
+    .insert(&fixture.database)
+    .await
+    .unwrap()
+    .id;
+    // A finding inherited from an older version keeps its first sight, not its events.
+    let finding = fixture
+        .finding_in(
+            version,
+            "pkg:npm/a@1.0.0",
+            "CVE-2026-0001",
+            "2026-01-15T00:00:00Z",
+        )
+        .await;
+    finding_events::Entity::delete_many()
+        .filter(finding_events::Column::FindingId.eq(finding))
+        .exec(&fixture.database)
+        .await
+        .unwrap();
+    fixture
+        .event(finding, "inherited", "2026-03-01T12:00:00Z")
+        .await;
+
+    let document = fixture.export(Some("2.0")).await;
+    assert_valid(&document);
+    let tracking = &document["document"]["tracking"];
+    assert_eq!(tracking["initial_release_date"], "2026-03-01T12:00:00Z");
+    assert_eq!(
+        tracking["revision_history"],
+        json!([{
+            "date": "2026-03-01T12:00:00Z",
+            "number": "1",
+            "summary": "Initial release. Findings: 1 inherited.",
+        }])
+    );
+}
+
+#[tokio::test]
+async fn public_summaries_use_the_justification_of_each_event() {
+    let fixture = Fixture::new().await;
+    let finding = fixture.finding("pkg:npm/a@1.0.0", "CVE-2026-0001").await;
+    let justified = Some(Justification::CodeNotReachable);
+    for (kind, at, justification) in [
+        ("ignored", "2026-01-11T09:00:00Z", None),
+        ("restored", "2026-01-12T09:00:00Z", None),
+        ("ignored", "2026-01-13T09:00:00Z", justified),
+        ("restored", "2026-01-14T09:00:00Z", None),
+        ("ignored", "2026-01-15T09:00:00Z", None),
+        ("ignore_expired", "2026-01-16T09:00:00Z", None),
+        ("fixed", "2026-01-17T09:00:00Z", None),
+    ] {
+        fixture
+            .justified_event(finding, kind, at, justification)
+            .await;
+    }
+    // Two copies of ignored findings, only the second with a justification.
+    for (purl, id, restored, justification) in [
+        ("pkg:npm/b@1.0.0", "CVE-2026-0002", "2026-01-18", None),
+        ("pkg:npm/c@1.0.0", "CVE-2026-0003", "2026-01-19", justified),
+    ] {
+        let copy = fixture.finding(purl, id).await;
+        finding_events::Entity::delete_many()
+            .filter(finding_events::Column::FindingId.eq(copy))
+            .exec(&fixture.database)
+            .await
+            .unwrap();
+        fixture
+            .justified_event(copy, "inherited", "2026-01-10T08:05:00Z", justification)
+            .await;
+        fixture
+            .event(copy, "restored", &format!("{restored}T09:00:00Z"))
+            .await;
+    }
+    let key = public_pages::enable(&fixture.database, &fixture.owner, fixture.project)
+        .await
+        .unwrap();
+    let summaries = |document: &Value| -> Vec<String> {
+        document["document"]["tracking"]["revision_history"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|revision| revision["summary"].as_str().unwrap().to_owned())
+            .collect()
+    };
+
+    let document = public_pages::csaf(&fixture.database, &key, None, &publisher())
+        .await
+        .unwrap();
+    assert_eq!(
+        summaries(&serde_json::to_value(document).unwrap()),
+        [
+            "Initial release. Findings: 1 opened, 2 inherited.",
+            "Findings changed.",
+            "Findings changed.",
+            "Findings: 1 ignored.",
+            "Findings: 1 opened.",
+            "Findings changed.",
+            "Findings changed.",
+            "Findings: 1 fixed.",
+            "Findings changed.",
+            "Findings: 1 opened.",
+        ]
+    );
+    assert_eq!(
+        summaries(&fixture.export(None).await)[1..4],
+        [
+            "Findings: 1 ignored.",
+            "Findings: 1 opened.",
+            "Findings: 1 ignored.",
+        ]
+    );
+}
+
+#[tokio::test]
 async fn a_version_without_findings_is_a_base_document() {
     let fixture = Fixture::new().await;
 
@@ -444,6 +790,24 @@ async fn a_version_without_findings_is_a_base_document() {
             "summary": "Initial release.",
         }])
     );
+}
+
+#[tokio::test]
+async fn the_publisher_comes_from_the_caller() {
+    let fixture = Fixture::new().await;
+    fixture.finding("pkg:npm/a@1.0.0", "CVE-2026-0001").await;
+
+    let document = fixture.export(None).await;
+    assert_eq!(
+        document["document"]["publisher"],
+        json!({
+            "category": "vendor",
+            "name": "Example Software",
+            "namespace": "https://nanobom.example.com",
+        })
+    );
+    // Members' documents carry no TLP label: the organization decides whom to give them to.
+    assert!(document["document"].get("distribution").is_none());
 }
 
 #[tokio::test]
@@ -465,6 +829,77 @@ async fn others_cannot_export() {
         "acme",
         "web",
         Some("unknown"),
+        &publisher(),
+    )
+    .await;
+    assert!(matches!(result, Err(Error::NotFound)), "{result:?}");
+}
+
+#[tokio::test]
+async fn the_public_document_is_tlp_white_without_reasons() {
+    let fixture = Fixture::new().await;
+    let reachable = fixture
+        .finding("pkg:npm/reach@1.0.0", "CVE-2026-0003")
+        .await;
+    fixture
+        .ignore(reachable, Some(Justification::CodeNotReachable))
+        .await;
+    let accepted = fixture.finding("pkg:npm/risk@1.0.0", "CVE-2026-0005").await;
+    fixture.ignore(accepted, None).await;
+    let key = public_pages::enable(&fixture.database, &fixture.owner, fixture.project)
+        .await
+        .unwrap();
+
+    let document = public_pages::csaf(&fixture.database, &key, None, &publisher())
+        .await
+        .unwrap();
+    let document = serde_json::to_value(document).unwrap();
+    assert_valid(&document);
+    let text = document.to_string();
+    assert!(!text.contains(REASON), "{text}");
+    assert!(!text.contains("acme"), "{text}");
+    assert_eq!(
+        document["document"]["distribution"],
+        json!({ "tlp": { "label": "WHITE", "url": "https://www.first.org/tlp/" } })
+    );
+    assert!(
+        document["document"]["tracking"]["generator"]["engine"]
+            .get("version")
+            .is_none()
+    );
+    // The impact statement remains, without the reason; the accepted risk says nothing more.
+    let item = vulnerability(&document, "CVE-2026-0003");
+    assert!(
+        item["threats"][0]["details"]
+            .as_str()
+            .unwrap()
+            .contains("code_not_reachable")
+    );
+    assert!(
+        vulnerability(&document, "CVE-2026-0005")
+            .get("threats")
+            .is_none()
+    );
+    // Same tracking as the members' export, but the ignore without a justification, shown
+    // as under investigation, is not counted as ignored.
+    let members = fixture.export(None).await;
+    assert_eq!(
+        document["document"]["tracking"]["id"],
+        members["document"]["tracking"]["id"]
+    );
+    assert_eq!(
+        members["document"]["tracking"]["revision_history"][1]["summary"],
+        "Findings: 2 ignored."
+    );
+    assert_eq!(
+        document["document"]["tracking"]["revision_history"][1]["summary"],
+        "Findings: 1 ignored."
+    );
+
+    let result = public_pages::csaf(
+        &fixture.database,
+        "0".repeat(32).as_str(),
+        None,
         &publisher(),
     )
     .await;
@@ -652,4 +1087,30 @@ fn file_names_follow_the_specification() {
     assert_eq!(csaf::file_name("NANOBOM-1-2"), "nanobom-1-2.json");
     // The example of section 5.1.
     assert_eq!(csaf::file_name("2022_#01-A"), "2022_01-a.json");
+}
+
+#[tokio::test]
+async fn the_end_of_support_is_a_note() {
+    let fixture = Fixture::new().await;
+    fixture.finding("pkg:npm/a@1.0.0", "CVE-2026-0001").await;
+    let mut model: project_versions::ActiveModel =
+        project_versions::Entity::find_by_id(fixture.version)
+            .one(&fixture.database)
+            .await
+            .unwrap()
+            .unwrap()
+            .into();
+    model.support_ends_on = Set(Some(chrono::NaiveDate::from_ymd_opt(2027, 6, 30).unwrap()));
+    model.update(&fixture.database).await.unwrap();
+
+    let document = fixture.export(None).await;
+    assert_valid(&document);
+    let notes = document["document"]["notes"].as_array().unwrap();
+    assert_eq!(
+        notes.last().unwrap(),
+        &json!({
+            "category": "general",
+            "text": "The last day of support of Web shop is 2027-06-30.",
+        })
+    );
 }

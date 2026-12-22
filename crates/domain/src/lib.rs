@@ -16,8 +16,8 @@
 //! - the caller is authenticated by other means: an upload token ([`tokens::authenticate`],
 //!   then [`inventory::ingest`] and [`vex::import`], which also check its scope), a badge key
 //!   ([`badges::summary`], which only reads a version's open counts), a public page key
-//!   ([`public_pages::page`] and [`public_pages::vex`], which read an allowlist of a version's
-//!   findings), a password or an
+//!   ([`public_pages::page`], [`public_pages::vex`] and [`public_pages::csaf`], which read an
+//!   allowlist of a version's findings), a password or an
 //!   identity provider at sign-in ([`users`], [`memberships::synchronize`]), or the operator on
 //!   the command line (the `*_from_command_line` functions of [`tokens`]);
 //! - background work of the server over the whole instance: runs ([`evaluation::Evaluator`],

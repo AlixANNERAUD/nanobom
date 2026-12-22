@@ -37,29 +37,39 @@
 //!
 //! # Tracking
 //!
-//! nanobom stores no document, so the tracking is derived from the version: one revision, the
-//! initial release, dated by the creation of the version or the first sight of its latest
-//! finding, whichever is later. An active version is `interim`, since runs keep changing it; an
-//! inactive one is `final`. The document depends on nothing else (no generation time, no random
-//! identifier), so exporting the same state twice gives the same bytes.
+//! nanobom stores no document, so the tracking is derived from the findings: one revision per
+//! UTC day on which the version was created, a finding was first seen, or a finding changed
+//! (an event of [`crate::findings::EventKind`]). Each revision is dated by the latest change of
+//! its day; the initial and current release dates are those of the first and last revisions.
+//! A finding inherited from an older version keeps its first sight: a change older than the
+//! version counts as its creation, so no revision predates the version. An active version is
+//! `interim`, since runs keep changing it; an inactive one is `final`. The document has no
+//! generation time and no random identifier, so exporting the same state twice gives the same
+//! bytes. Only the findings make revisions: a change to an OSV record (summary, score), to the
+//! project or the version (names, activity, end of support), to the publisher or, for members,
+//! to the nanobom release changes the bytes under the same revision.
 //!
-//! # Readers
+//! # Audiences
 //!
 //! Members ([`export`]) read the reason of each ignore in the `impact` threats and the nanobom
 //! release in the generator, and the document has no TLP label: the organization decides whom
-//! to give it to.
+//! to give it to. A public document ([`crate::public_pages::csaf`]) has neither, and is labeled
+//! TLP:WHITE, the CSAF 2.0 name of TLP:CLEAR. Its revision summaries count neither an ignore
+//! without a justification nor its end, since it shows that finding as under investigation.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::str::FromStr;
 
-use nanobom_entity::{project_versions, projects};
+use chrono::{DateTime, FixedOffset, NaiveDate, Utc};
+use nanobom_entity::{finding_events, project_versions, projects};
 use packageurl::PackageUrl;
-use sea_orm::ConnectionTrait;
+use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
 use serde::{Deserialize, Serialize};
 
 use crate::{
     access::Reader,
     error::Result,
+    exploitation::QUERY_CHUNK,
     findings::{Finding, Justification, Status},
     vex::{self, RecordFacts, timestamp},
 };
@@ -319,15 +329,25 @@ pub async fn export(
     let organization = crate::organizations::find(database, reader, organization_slug).await?;
     let project = crate::projects::find(database, reader, organization.id, project_slug).await?;
     let version = crate::versions::select(database, project.id, version).await?;
-    version_document(database, &project, &version, publisher).await
+    version_document(database, &project, &version, Audience::Members, publisher).await
+}
+
+/// Who a document is for, which decides what it may say beyond the findings themselves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Audience {
+    /// Readers of the project: the reasons of ignores, the nanobom release, no TLP label.
+    Members,
+    /// Anyone: TLP:WHITE, no reason, no release.
+    Public,
 }
 
 /// The document of a version of a project, **without authorization**: [`export`] checks the
-/// reader first.
-async fn version_document(
+/// reader first, and a public page's key stands for its authorization.
+pub(crate) async fn version_document(
     database: &impl ConnectionTrait,
     project: &projects::Model,
     version: &project_versions::Model,
+    audience: Audience,
     publisher: &Publisher,
 ) -> Result<Document> {
     let mut findings = crate::findings::version_findings(
@@ -347,25 +367,21 @@ async fn version_document(
             .map(|finding| finding.vulnerability_id.as_str()),
     )
     .await?;
-    let released = findings
+    let first_sights: Vec<(i64, DateTime<FixedOffset>)> = findings
         .iter()
-        .map(|finding| finding.first_seen_at)
-        .fold(version.created_at, |latest, seen| latest.max(seen));
-    let revisions = vec![Revision {
-        date: timestamp(released),
-        number: "1".to_owned(),
-        summary: "Initial release.".to_owned(),
-    }];
+        .map(|finding| (finding.id, finding.first_seen_at))
+        .collect();
+    let revisions = revisions(database, version, &first_sights, audience).await?;
 
     let product_name = if version.name.is_empty() {
         project.name.clone()
     } else {
         format!("{} {}", project.name, version.name)
     };
-    let vulnerabilities = vulnerabilities(&findings, &records);
+    let vulnerabilities = vulnerabilities(&findings, &records, audience);
     let first = &revisions[0];
     let last = &revisions[revisions.len() - 1];
-    let (category, notes) = if vulnerabilities.is_empty() {
+    let (category, mut notes) = if vulnerabilities.is_empty() {
         (
             "csaf_base",
             vec![Note {
@@ -399,11 +415,24 @@ async fn version_document(
             ],
         )
     };
+    // CSAF 2.0 has no field for the end of support (see `versions::is_supported`): a note
+    // states it.
+    if let Some(day) = version.support_ends_on {
+        notes.push(Note {
+            category: "general".to_owned(),
+            text: format!("The last day of support of {product_name} is {day}."),
+        });
+    }
     Ok(Document {
         document: DocumentMetadata {
             category: category.to_owned(),
             csaf_version: CSAF_VERSION.to_owned(),
-            distribution: None,
+            distribution: (audience == Audience::Public).then(|| Distribution {
+                tlp: Tlp {
+                    label: "WHITE".to_owned(),
+                    url: "https://www.first.org/tlp/".to_owned(),
+                },
+            }),
             lang: "en".to_owned(),
             notes,
             publisher: document_publisher(publisher),
@@ -413,7 +442,10 @@ async fn version_document(
                 generator: Generator {
                     engine: Engine {
                         name: "nanobom".to_owned(),
-                        version: Some(env!("CARGO_PKG_VERSION").to_owned()),
+                        // Not to the public: it would tell anyone which instances run a
+                        // release with a known flaw.
+                        version: (audience == Audience::Members)
+                            .then(|| env!("CARGO_PKG_VERSION").to_owned()),
                     },
                 },
                 id: tracking_id(project.id, version.id),
@@ -426,6 +458,126 @@ async fn version_document(
         product_tree: product_tree(&product_name, &findings),
         vulnerabilities,
     })
+}
+
+/// What a change did to findings, as a revision summary counts it.
+#[derive(Debug, Clone, Copy)]
+enum Tally {
+    Opened,
+    Inherited,
+    Fixed,
+    Ignored,
+}
+
+impl Tally {
+    /// The tally of an event kind, as `finding_events.kind` stores it.
+    fn of(kind: &str) -> Option<Self> {
+        match kind {
+            "opened" | "reopened" | "restored" | "ignore_expired" => Some(Tally::Opened),
+            // Not opened: the copy can be ignored, like its original.
+            "inherited" => Some(Tally::Inherited),
+            "fixed" => Some(Tally::Fixed),
+            "ignored" => Some(Tally::Ignored),
+            _ => None,
+        }
+    }
+}
+
+/// The revision history of a version's document, per the module documentation; never empty.
+/// `first_sights` has the identifier and the first sight of each finding.
+async fn revisions(
+    database: &impl ConnectionTrait,
+    version: &project_versions::Model,
+    first_sights: &[(i64, DateTime<FixedOffset>)],
+    audience: Audience,
+) -> Result<Vec<Revision>> {
+    // Per UTC day: its latest change, and how many findings each tally counts.
+    let mut days: BTreeMap<NaiveDate, (DateTime<Utc>, [u64; 4])> = BTreeMap::new();
+    let mut change = |at: DateTime<FixedOffset>, tally: Option<Tally>| {
+        // A finding inherited from an older version keeps its first sight: nothing is dated
+        // before the version existed.
+        let at = at.max(version.created_at).with_timezone(&Utc);
+        let day = days.entry(at.date_naive()).or_insert((at, [0; 4]));
+        day.0 = day.0.max(at);
+        if let Some(tally) = tally {
+            day.1[tally as usize] += 1;
+        }
+    };
+    change(version.created_at, None);
+    for (_, first_seen_at) in first_sights {
+        change(*first_seen_at, None);
+    }
+    // The public document shows an ignore without a justification as under investigation, so
+    // its summaries count neither that ignore nor its end. The justification is the one of the
+    // event: that of the finding changes with the next ignore, and would rewrite the summary of
+    // a released revision. This set has the findings whose current ignore, made or inherited,
+    // has a justification.
+    let mut justified: BTreeSet<i64> = BTreeSet::new();
+    let finding_ids: Vec<i64> = first_sights.iter().map(|(id, _)| *id).collect();
+    for chunk in finding_ids.chunks(QUERY_CHUNK) {
+        let events: Vec<(i64, DateTime<FixedOffset>, String, Option<String>)> =
+            finding_events::Entity::find()
+                .select_only()
+                .columns([
+                    finding_events::Column::FindingId,
+                    finding_events::Column::CreatedAt,
+                    finding_events::Column::Kind,
+                    finding_events::Column::Justification,
+                ])
+                .filter(finding_events::Column::FindingId.is_in(chunk.iter().copied()))
+                .order_by_asc(finding_events::Column::Id)
+                .into_tuple()
+                .all(database)
+                .await?;
+        for (finding_id, at, kind, justification) in events {
+            let mut tally = Tally::of(&kind);
+            if audience == Audience::Public {
+                let was_justified = justified.remove(&finding_id);
+                let shown = match kind.as_str() {
+                    "ignored" => justification.is_some(),
+                    "restored" | "ignore_expired" => was_justified,
+                    _ => true,
+                };
+                if !shown {
+                    tally = None;
+                }
+                if matches!(kind.as_str(), "ignored" | "inherited") && justification.is_some() {
+                    justified.insert(finding_id);
+                }
+            }
+            change(at, tally);
+        }
+    }
+    Ok(days
+        .into_values()
+        .enumerate()
+        .map(|(index, (at, [opened, inherited, fixed, ignored]))| {
+            let counts: Vec<String> = [
+                (opened, "opened"),
+                (inherited, "inherited"),
+                (fixed, "fixed"),
+                (ignored, "ignored"),
+            ]
+            .into_iter()
+            .filter(|(count, _)| *count > 0)
+            .map(|(count, verb)| format!("{count} {verb}"))
+            .collect();
+            let mut summary = Vec::new();
+            if index == 0 {
+                summary.push("Initial release.".to_owned());
+            }
+            if !counts.is_empty() {
+                summary.push(format!("Findings: {}.", counts.join(", ")));
+            } else if index > 0 {
+                summary.push("Findings changed.".to_owned());
+            }
+            Revision {
+                date: timestamp(at.fixed_offset()),
+                number: (index + 1).to_string(),
+                summary: summary.join(" "),
+            }
+        })
+        .collect())
 }
 
 /// The product of a component as a part of the version.
@@ -586,9 +738,53 @@ fn class(finding: &Finding) -> Class {
     }
 }
 
+/// The CVSS scores CSAF 2.0 has a field for: 2.0, 3.0 and 3.1.
+fn score(record: &RecordFacts, products: Vec<String>) -> Option<Score> {
+    let base_score = record.cvss_score?;
+    let vector = record.cvss_vector.as_deref()?;
+    let (cvss_v2, cvss_v3) = match record.cvss_version.as_deref()? {
+        "2.0" => (
+            Some(CvssV2 {
+                version: "2.0".to_owned(),
+                vector_string: vector
+                    .strip_prefix("CVSS:2.0/")
+                    .unwrap_or(vector)
+                    .to_owned(),
+                base_score,
+            }),
+            None,
+        ),
+        version @ ("3.0" | "3.1") if vector.starts_with(&format!("CVSS:{version}/")) => {
+            let base_severity = match base_score {
+                0.0 => "NONE",
+                score if score < 4.0 => "LOW",
+                score if score < 7.0 => "MEDIUM",
+                score if score < 9.0 => "HIGH",
+                _ => "CRITICAL",
+            };
+            (
+                None,
+                Some(CvssV3 {
+                    version: version.to_owned(),
+                    vector_string: vector.to_owned(),
+                    base_score,
+                    base_severity: base_severity.to_owned(),
+                }),
+            )
+        }
+        _ => return None,
+    };
+    Some(Score {
+        cvss_v2,
+        cvss_v3,
+        products,
+    })
+}
+
 fn vulnerabilities(
     findings: &[Finding],
     records: &std::collections::HashMap<String, RecordFacts>,
+    audience: Audience,
 ) -> Vec<Vulnerability> {
     let mut items: BTreeMap<&str, Vec<&Finding>> = BTreeMap::new();
     for finding in findings {
@@ -656,7 +852,7 @@ fn vulnerabilities(
                 let reason = finding
                     .ignore_reason
                     .as_deref()
-                    .filter(|_| finding.status == Status::Ignored);
+                    .filter(|_| audience == Audience::Members && finding.status == Status::Ignored);
                 let details = match (class, finding.ignore_justification) {
                     (Class::NotAffected, Some(justification)) => {
                         flags
@@ -692,6 +888,41 @@ fn vulnerabilities(
                 .push(product.clone());
             }
 
+            // Two records of the item (an advisory and its CVE) can score one product with the
+            // same CVSS version, which mandatory test 6.1.7 forbids: the highest base score
+            // wins, then the smallest identifier.
+            let mut best: BTreeMap<(String, &str), (&str, f64)> = BTreeMap::new();
+            for finding in &findings {
+                let id = finding.vulnerability_id.as_str();
+                let Some(record) = records.get(id) else {
+                    continue;
+                };
+                let (Some(version), Some(base_score)) =
+                    (record.cvss_version.as_deref(), record.cvss_score)
+                else {
+                    continue;
+                };
+                if score(record, Vec::new()).is_none() {
+                    continue;
+                }
+                let chosen = best
+                    .entry((component_product(&finding.purl), version))
+                    .or_insert((id, base_score));
+                if base_score > chosen.1 || (base_score == chosen.1 && id < chosen.0) {
+                    *chosen = (id, base_score);
+                }
+            }
+            let mut scored: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
+            for ((product, _), (id, _)) in best {
+                scored.entry(id).or_default().insert(product);
+            }
+            let scores = scored
+                .into_iter()
+                .filter_map(|(id, products)| {
+                    score(records.get(id)?, products.into_iter().collect())
+                })
+                .collect();
+
             Vulnerability {
                 cve,
                 ids: others
@@ -716,7 +947,7 @@ fn vulnerabilities(
                     })
                     .collect(),
                 threats,
-                scores: Vec::new(),
+                scores,
             }
         })
         .collect()
