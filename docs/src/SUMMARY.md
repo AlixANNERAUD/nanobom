@@ -71,4 +71,5 @@
 - [Tokens and scopes](explanation/tokens.md)
 - [Security model](explanation/security.md)
 - [Dependency-Track compatibility](explanation/dependency-track.md)
+- [Compared with Dependency-Track](explanation/compared-with-dependency-track.md)
 - [Architecture](explanation/architecture.md)
