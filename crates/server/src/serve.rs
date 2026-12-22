@@ -24,8 +24,8 @@ use sea_orm::DatabaseConnection;
 use crate::{
     api, audit_archive, authentication, badges,
     command_line::ServeOptions,
-    csaf, deliveries, dependency_track, document_retention, documents, http, mcp, metrics,
-    operations, public_pages, read_api, report,
+    csaf, csaf_provider, deliveries, dependency_track, document_retention, documents, http, mcp,
+    metrics, operations, public_pages, read_api, report,
     runner::{self, NotificationSettings, RunRequest, Runner},
     state::AppState,
     vex,
@@ -108,6 +108,7 @@ pub fn router(state: AppState) -> Router {
             .merge(operations::router())
             .merge(badges::router())
             .merge(public_pages::router())
+            .merge(csaf_provider::router())
             .merge(interface)
             .with_state(state),
     )
@@ -140,6 +141,7 @@ pub async fn run(
     }
     let address = options.listen_address;
     metrics::initialize(&database, options.stale_after_days).await;
+    csaf_provider::warn_without_tls(&database, &options.public_url).await;
 
     let source = Arc::new(OsvClient::new(options.osv_url.clone())?);
     let evaluator = Arc::new(Evaluator::new(database.clone(), source));

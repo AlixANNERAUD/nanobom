@@ -12,8 +12,9 @@ use crate::{
     },
     functions::{
         DeleteProject, DeleteVersion, DisableBadge, DisablePublicPage, EnableBadge,
-        EnablePublicPage, IgnoreFinding, RenewProjectToken, RestoreFinding, SetLatestVersion,
-        SetSupportEnd, SetVersionActive, TriggerRun, load_finding, load_project, search_components,
+        EnablePublicPage, IgnoreFinding, ListInCsafProvider, RenewProjectToken, RestoreFinding,
+        SetLatestVersion, SetSupportEnd, SetVersionActive, TriggerRun, load_finding, load_project,
+        search_components,
     },
     model::{
         ComponentMatch, DependencyComponent, DependencyPaths, FindingData, FindingFilter,
@@ -1233,6 +1234,26 @@ fn PublicPageSettings(
                         <form method="post" action={action::<DisablePublicPage>()}>
                             {hidden()}
                             <Button variant=ButtonVariant::Outline>{t!("project.public_page_disable")}</Button>
+                        </form>
+                    </div>
+                    <div class="grid justify-items-start gap-3">
+                        <p class="text-muted-foreground text-sm">
+                            {if page.csaf_listed {
+                                t!("project.csaf_listed")
+                            } else {
+                                t!("project.csaf_not_listed")
+                            }}
+                        </p>
+                        <form method="post" action={action::<ListInCsafProvider>()}>
+                            {hidden()}
+                            {page.csaf_listed.then(|| view! { <input type="hidden" name="remove" value="1" /> })}
+                            <Button variant=ButtonVariant::Outline>
+                                {if page.csaf_listed {
+                                    t!("project.csaf_remove")
+                                } else {
+                                    t!("project.csaf_list")
+                                }}
+                            </Button>
                         </form>
                     </div>
                 </div>

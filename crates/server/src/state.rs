@@ -35,6 +35,8 @@ pub struct AppState {
     pub processing_tokens: ProcessingTokens,
     /// Sends email notifications and test emails; `None` when no SMTP server is configured.
     pub mailer: Option<Mailer>,
+    /// The entries and build slots of the CSAF provider.
+    pub csaf_provider: crate::csaf_provider::Provider,
 }
 
 /// SBOMs parsed concurrently; others wait their turn.
@@ -60,6 +62,7 @@ impl AppState {
             openid: openid.map(Arc::new),
             processing_tokens: ProcessingTokens::default(),
             mailer,
+            csaf_provider: crate::csaf_provider::Provider::default(),
         }
     }
 }
