@@ -847,6 +847,11 @@ async fn drafts_fill_what_nanobom_knows_in_the_language_asked() {
     assert!(text.starts_with("Product: Web\n"), "{text}");
     assert!(text.contains("Time of awareness: to complete"), "{text}");
     let notification = &drafts[1];
+    let nature = notification.fields[3].value.as_deref().unwrap();
+    assert!(
+        nature.starts_with("Summary of GHSA-1. CISA Known"),
+        "{nature}"
+    );
     let components = &notification.fields[2];
     let components = components.value.as_deref().unwrap();
     assert!(
@@ -854,10 +859,17 @@ async fn drafts_fill_what_nanobom_knows_in_the_language_asked() {
         "{components}"
     );
     let final_report = &drafts[2];
+    // A fact about ransomware use is a hint, not information about the actor.
     let actor = &final_report.fields[3];
-    assert!(actor.value.as_deref().unwrap().contains("ransomware"));
+    assert_eq!(actor.value, None);
+    assert!(actor.hint.as_deref().unwrap().contains("ransomware"));
     // The security update is unknown until a measure is recorded.
-    assert_eq!(final_report.fields[4].value, None);
+    assert_eq!(final_report.fields[4].hint, None);
+    let text = final_report.text("to complete");
+    assert!(
+        text.contains("malicious actor: to complete (CISA KEV says"),
+        "{text}"
+    );
 
     reporting::confirm(database, member, id, None, None)
         .await
@@ -870,6 +882,8 @@ async fn drafts_fill_what_nanobom_knows_in_the_language_asked() {
     let drafts = reporting::drafts(&detail, Language::French);
     assert_eq!(drafts[0].fields[0].label, "Produit");
     assert!(drafts[0].fields[2].value.is_some());
-    assert!(drafts[2].fields[4].value.is_some());
+    // The time of the measure helps, but the field asks what the update is.
+    assert_eq!(drafts[2].fields[4].value, None);
+    assert!(drafts[2].fields[4].hint.is_some());
     assert_eq!(reporting::to_complete(Language::French), "à compléter");
 }

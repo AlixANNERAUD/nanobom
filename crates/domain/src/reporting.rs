@@ -1081,6 +1081,9 @@ pub struct DraftField {
     pub label: String,
     /// What nanobom knows; `None` when a person has to complete it.
     pub value: Option<String>,
+    /// A fact that helps to complete a field without answering it, for example the time a
+    /// measure became available where the field asks what the measure is.
+    pub hint: Option<String>,
 }
 
 /// The text of one report, to copy into the single reporting platform.
@@ -1092,16 +1095,14 @@ pub struct Draft {
 
 impl Draft {
     /// The draft as plain text, one `label: value` line per field, with `to_complete` in
-    /// place of an unknown value.
+    /// place of an unknown value, followed by its hint in parentheses.
     pub fn text(&self, to_complete: &str) -> String {
         self.fields
             .iter()
-            .map(|field| {
-                format!(
-                    "{}: {}",
-                    field.label,
-                    field.value.as_deref().unwrap_or(to_complete)
-                )
+            .map(|field| match (&field.value, &field.hint) {
+                (Some(value), _) => format!("{}: {value}", field.label),
+                (None, Some(hint)) => format!("{}: {to_complete} ({hint})", field.label),
+                (None, None) => format!("{}: {to_complete}", field.label),
             })
             .collect::<Vec<_>>()
             .join("\n")
@@ -1114,14 +1115,21 @@ pub fn to_complete(language: Language) -> &'static str {
 }
 
 /// The pre-filled text of the three reports of a candidate, in a language. Each field of
-/// Article 14(2) gets what nanobom knows, or `None`. Computed when read, so it follows the
-/// latest data; nanobom never submits it.
+/// Article 14(2) gets what nanobom knows, or `None`. A field that nanobom can only help with
+/// (the measure, the severity and impact, the malicious actor) stays `None`, with the fact as
+/// its hint. Computed when read, so it follows the latest data; nanobom never submits it.
 pub fn drafts(detail: &CandidateDetail, language: Language) -> Vec<Draft> {
     let locale = language.locale();
     let candidate = &detail.candidate;
     let field = |key: &str, value: Option<String>| DraftField {
         label: label(key, locale),
         value,
+        hint: None,
+    };
+    let to_complete = |key: &str, hint: Option<String>| DraftField {
+        label: label(key, locale),
+        value: None,
+        hint,
     };
     let product = Some(candidate.project_name.clone());
     let vulnerability = Some(match &detail.summary {
@@ -1153,6 +1161,12 @@ pub fn drafts(detail: &CandidateDetail, language: Language) -> Vec<Draft> {
             .collect::<Vec<_>>()
             .join("; ")
     });
+    // The general nature of the vulnerability and of its exploitation: the record's summary and
+    // the evidence.
+    let nature = [detail.summary.clone(), evidence.clone()]
+        .into_iter()
+        .flatten()
+        .reduce(|summary, evidence| format!("{summary}. {evidence}"));
     let components = (!detail.findings.is_empty()).then(|| {
         detail
             .findings
@@ -1202,17 +1216,17 @@ pub fn drafts(detail: &CandidateDetail, language: Language) -> Vec<Draft> {
                     field("product", product.clone()),
                     field("vulnerability", vulnerability.clone()),
                     field("components", components.clone()),
-                    field("nature", None),
-                    field("measures_taken", measure.clone()),
+                    field("nature", nature.clone()),
+                    to_complete("measures_taken", measure.clone()),
                     field("user_measures", None),
                     field("sensitivity", None),
                 ],
                 Step::FinalReport => vec![
                     field("product", product.clone()),
                     field("description", vulnerability.clone()),
-                    field("severity", severity.clone()),
-                    field("malicious_actor", actor.clone()),
-                    field("security_update", measure.clone()),
+                    to_complete("severity", severity.clone()),
+                    to_complete("malicious_actor", actor.clone()),
+                    to_complete("security_update", measure.clone()),
                 ],
             };
             Draft { step, fields }
