@@ -1,14 +1,82 @@
-//! CSAF (OASIS Common Security Advisory Framework) 2.0 documents, for the CSAF tools that
-//! vendors and authorities use in Europe: the document model, with the field names of the CSAF
-//! JSON schema, and the naming rules of documents ([`tracking_id`], [`file_name`]).
+//! CSAF (OASIS Common Security Advisory Framework) 2.0: the findings of a project version as a
+//! security advisory with the VEX profile (section 4.5 of the specification), for the CSAF tools
+//! that vendors and authorities use in Europe.
 //!
-//! The model holds what nanobom writes in a security advisory with the VEX profile (section 4.5
-//! of the specification), not every field of the schema.
+//! # One document per version
+//!
+//! [`export`] describes one project version: the version is the product, each component with a
+//! finding is a product joined to it by a `default_component_of` relationship, and every status
+//! names the relationship product, "this component as a part of this version". A component and
+//! its relationship product have the package URL as `product_identification_helper` when the
+//! URL parses.
+//!
+//! The statuses follow the CycloneDX export ([`crate::vex`]): only a justification makes "not
+//! affected".
+//!
+//! | Finding | `product_status` | Also |
+//! | --- | --- | --- |
+//! | open | `under_investigation` | |
+//! | ignored with a justification | `known_not_affected` | a flag, and an `impact` threat that states the justification |
+//! | ignored without a justification | `under_investigation` | members: an `impact` threat with the reason |
+//! | fixed | `fixed` | |
+//!
+//! `known_affected` is never stated: an open finding is not yet an analysis of the product.
+//! CSAF has five flags for the ten justifications of nanobom ([`flag`]); the `impact` threat
+//! keeps the CycloneDX name of the justification, so no precision is lost. A false positive is
+//! `vulnerable_code_not_present`: the vulnerable code is not in the component, whatever the
+//! scanner matched.
+//!
+//! One vulnerability item covers one CVE (the smallest among a finding's identifier and
+//! aliases, since CSAF forbids two items with the same CVE), or one identifier when there is no
+//! CVE. Two findings of an item can be about the same component; its status is then the most
+//! cautious one: under investigation, then fixed, then not affected.
+//!
+//! The VEX profile requires at least one vulnerability, so the document of a version without
+//! findings is a `csaf_base` one that says so. When the version gets a finding, its document
+//! becomes `csaf_vex` under the same tracking identifier.
+//!
+//! # Tracking
+//!
+//! nanobom stores no document, so the tracking is derived from the version: one revision, the
+//! initial release, dated by the creation of the version or the first sight of its latest
+//! finding, whichever is later. An active version is `interim`, since runs keep changing it; an
+//! inactive one is `final`. The document depends on nothing else (no generation time, no random
+//! identifier), so exporting the same state twice gives the same bytes.
+//!
+//! # Readers
+//!
+//! Members ([`export`]) read the reason of each ignore in the `impact` threats and the nanobom
+//! release in the generator, and the document has no TLP label: the organization decides whom
+//! to give it to.
 
+use std::collections::{BTreeMap, BTreeSet};
+use std::str::FromStr;
+
+use nanobom_entity::{project_versions, projects};
+use packageurl::PackageUrl;
+use sea_orm::ConnectionTrait;
 use serde::{Deserialize, Serialize};
+
+use crate::{
+    access::Reader,
+    error::Result,
+    findings::{Finding, Justification, Status},
+    vex::{self, RecordFacts, timestamp},
+};
 
 /// The CSAF version of exported documents.
 pub const CSAF_VERSION: &str = "2.0";
+
+/// The product identifier of the version a document is about.
+const VERSION_PRODUCT: &str = "version";
+
+/// Who publishes the documents: the CSAF `document.publisher`, always of category `vendor`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Publisher {
+    pub name: String,
+    /// A URL that identifies the publisher, such as its website.
+    pub namespace: String,
+}
 
 /// A CSAF 2.0 document, as exported. Field names follow the CSAF JSON schema.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -198,6 +266,15 @@ pub struct CvssV3 {
     pub base_severity: String,
 }
 
+/// The CSAF form of a publisher.
+fn document_publisher(publisher: &Publisher) -> DocumentPublisher {
+    DocumentPublisher {
+        category: "vendor".to_owned(),
+        name: publisher.name.clone(),
+        namespace: publisher.namespace.clone(),
+    }
+}
+
 /// The tracking identifier of a version's document. It uses database identifiers rather than
 /// slugs, which public documents do not show; it stays the same for the life of the version.
 pub fn tracking_id(project_id: i64, version_id: i64) -> String {
@@ -225,4 +302,422 @@ pub fn file_name(tracking_id: &str) -> String {
     }
     name.push_str(".json");
     name
+}
+
+/// The findings of a project version (`None`: the latest) as a CSAF document. Requires
+/// [`crate::access::Permission::View`] in the organization; a missing organization, project or
+/// version, or one outside a token's reach, is [`crate::Error::NotFound`].
+pub async fn export(
+    database: &impl ConnectionTrait,
+    reader: impl Into<Reader>,
+    organization_slug: &str,
+    project_slug: &str,
+    version: Option<&str>,
+    publisher: &Publisher,
+) -> Result<Document> {
+    let reader = reader.into();
+    let organization = crate::organizations::find(database, reader, organization_slug).await?;
+    let project = crate::projects::find(database, reader, organization.id, project_slug).await?;
+    let version = crate::versions::select(database, project.id, version).await?;
+    version_document(database, &project, &version, publisher).await
+}
+
+/// The document of a version of a project, **without authorization**: [`export`] checks the
+/// reader first.
+async fn version_document(
+    database: &impl ConnectionTrait,
+    project: &projects::Model,
+    version: &project_versions::Model,
+    publisher: &Publisher,
+) -> Result<Document> {
+    let mut findings = crate::findings::version_findings(
+        database,
+        project.clone(),
+        version,
+        &crate::findings::Filter::default(),
+    )
+    .await?;
+    findings.sort_by(|left, right| {
+        (&left.vulnerability_id, &left.purl).cmp(&(&right.vulnerability_id, &right.purl))
+    });
+    let records = vex::vulnerability_records(
+        database,
+        findings
+            .iter()
+            .map(|finding| finding.vulnerability_id.as_str()),
+    )
+    .await?;
+    let released = findings
+        .iter()
+        .map(|finding| finding.first_seen_at)
+        .fold(version.created_at, |latest, seen| latest.max(seen));
+    let revisions = vec![Revision {
+        date: timestamp(released),
+        number: "1".to_owned(),
+        summary: "Initial release.".to_owned(),
+    }];
+
+    let product_name = if version.name.is_empty() {
+        project.name.clone()
+    } else {
+        format!("{} {}", project.name, version.name)
+    };
+    let vulnerabilities = vulnerabilities(&findings, &records);
+    let first = &revisions[0];
+    let last = &revisions[revisions.len() - 1];
+    let (category, notes) = if vulnerabilities.is_empty() {
+        (
+            "csaf_base",
+            vec![Note {
+                category: "summary".to_owned(),
+                text: format!(
+                    "nanobom knows no vulnerability in the components of {product_name} that \
+                     its SBOM lists."
+                ),
+            }],
+        )
+    } else {
+        (
+            "csaf_vex",
+            vec![
+                Note {
+                    category: "summary".to_owned(),
+                    text: format!(
+                        "The status of the known vulnerabilities in the components of \
+                         {product_name}, from the findings of nanobom on its SBOM."
+                    ),
+                },
+                Note {
+                    category: "general".to_owned(),
+                    text: "Under investigation: the finding is open, or the maintainers \
+                           ignored it without a justification. Known not affected: the \
+                           maintainers ignored it with a VEX justification, given as a flag \
+                           and an impact statement. Fixed: the version no longer has the \
+                           vulnerable component."
+                        .to_owned(),
+                },
+            ],
+        )
+    };
+    Ok(Document {
+        document: DocumentMetadata {
+            category: category.to_owned(),
+            csaf_version: CSAF_VERSION.to_owned(),
+            distribution: None,
+            lang: "en".to_owned(),
+            notes,
+            publisher: document_publisher(publisher),
+            title: format!("Vulnerability status of {product_name}"),
+            tracking: Tracking {
+                current_release_date: last.date.clone(),
+                generator: Generator {
+                    engine: Engine {
+                        name: "nanobom".to_owned(),
+                        version: Some(env!("CARGO_PKG_VERSION").to_owned()),
+                    },
+                },
+                id: tracking_id(project.id, version.id),
+                initial_release_date: first.date.clone(),
+                status: if version.active { "interim" } else { "final" }.to_owned(),
+                version: last.number.clone(),
+                revision_history: revisions,
+            },
+        },
+        product_tree: product_tree(&product_name, &findings),
+        vulnerabilities,
+    })
+}
+
+/// The product of a component as a part of the version.
+fn component_product(purl: &str) -> String {
+    format!("{VERSION_PRODUCT}:{purl}")
+}
+
+/// Whether CSAF accepts a package URL as `product_identification_helper.purl`: it must parse,
+/// and the schema wants `pkg:`, a type, then a slash.
+fn identifies(purl: &str) -> bool {
+    PackageUrl::from_str(purl).is_ok()
+        && purl.strip_prefix("pkg:").is_some_and(|rest| {
+            rest.split_once('/').is_some_and(|(kind, path)| {
+                !path.is_empty()
+                    && kind
+                        .chars()
+                        .next()
+                        .is_some_and(|first| !first.is_ascii_digit())
+                    && kind.chars().all(|character| {
+                        character.is_ascii_alphanumeric() || ".-+".contains(character)
+                    })
+            })
+        })
+}
+
+fn product_tree(product_name: &str, findings: &[Finding]) -> ProductTree {
+    let components: BTreeMap<&str, String> = findings
+        .iter()
+        .map(|finding| {
+            let name = match &finding.component_version {
+                Some(version) => format!("{} {version}", finding.component_name),
+                None => finding.component_name.clone(),
+            };
+            (finding.purl.as_str(), name)
+        })
+        .collect();
+    let mut full_product_names = vec![FullProductName {
+        name: product_name.to_owned(),
+        product_id: VERSION_PRODUCT.to_owned(),
+        product_identification_helper: None,
+    }];
+    let mut relationships = Vec::new();
+    for (purl, name) in components {
+        full_product_names.push(FullProductName {
+            name: name.clone(),
+            product_id: purl.to_owned(),
+            product_identification_helper: identifies(purl).then(|| ProductIdentificationHelper {
+                purl: purl.to_owned(),
+            }),
+        });
+        relationships.push(Relationship {
+            category: "default_component_of".to_owned(),
+            full_product_name: FullProductName {
+                name: format!("{name} as a component of {product_name}"),
+                product_id: component_product(purl),
+                product_identification_helper: identifies(purl).then(|| {
+                    ProductIdentificationHelper {
+                        purl: purl.to_owned(),
+                    }
+                }),
+            },
+            product_reference: purl.to_owned(),
+            relates_to_product_reference: VERSION_PRODUCT.to_owned(),
+        });
+    }
+    ProductTree {
+        full_product_names,
+        relationships,
+    }
+}
+
+/// Whether an identifier is a CVE, as the schema's `cve` pattern wants it.
+fn is_cve(id: &str) -> bool {
+    id.strip_prefix("CVE-")
+        .and_then(|rest| rest.split_once('-'))
+        .is_some_and(|(year, number)| {
+            year.len() == 4
+                && number.len() >= 4
+                && year
+                    .chars()
+                    .chain(number.chars())
+                    .all(|c| c.is_ascii_digit())
+        })
+}
+
+/// The identifier and aliases of a finding.
+fn identifiers(finding: &Finding) -> impl Iterator<Item = &str> {
+    std::iter::once(finding.vulnerability_id.as_str())
+        .chain(finding.aliases.iter().map(String::as_str))
+}
+
+/// The CSAF flag of a justification: the flag with the same meaning. CycloneDX splits what CSAF
+/// calls "cannot be controlled by adversary" and "inline mitigations" into several cases.
+pub fn flag(justification: Justification) -> &'static str {
+    match justification {
+        Justification::CodeNotPresent | Justification::FalsePositive => {
+            "vulnerable_code_not_present"
+        }
+        Justification::CodeNotReachable => "vulnerable_code_not_in_execute_path",
+        Justification::RequiresConfiguration
+        | Justification::RequiresDependency
+        | Justification::RequiresEnvironment => "vulnerable_code_cannot_be_controlled_by_adversary",
+        Justification::ProtectedByCompiler
+        | Justification::ProtectedAtRuntime
+        | Justification::ProtectedAtPerimeter
+        | Justification::ProtectedByMitigatingControl => "inline_mitigations_already_exist",
+    }
+}
+
+/// Why the product is not affected, in words, for the `impact` threat.
+fn impact(justification: Justification) -> String {
+    let statement = match justification {
+        Justification::CodeNotPresent => "The vulnerable code is not present in the component.",
+        Justification::CodeNotReachable => "The vulnerable code is not invoked at runtime.",
+        Justification::RequiresConfiguration => {
+            "Exploitation requires a configuration that the product does not have."
+        }
+        Justification::RequiresDependency => {
+            "Exploitation requires a dependency that is not present."
+        }
+        Justification::RequiresEnvironment => {
+            "Exploitation requires an environment that is not present."
+        }
+        Justification::ProtectedByCompiler => {
+            "Compiler settings of the product prevent exploitation."
+        }
+        Justification::ProtectedAtRuntime => "Exploits are prevented at runtime.",
+        Justification::ProtectedAtPerimeter => {
+            "Attacks are blocked at the physical, logical or network perimeter."
+        }
+        Justification::ProtectedByMitigatingControl => {
+            "Preventive measures reduce the likelihood or impact of the vulnerability."
+        }
+        Justification::FalsePositive => {
+            "The vulnerability was wrongly associated with the component."
+        }
+    };
+    format!(
+        "{statement} (CycloneDX justification: {})",
+        justification.as_str()
+    )
+}
+
+/// The status of a product for one vulnerability item; a greater one wins when two findings
+/// are about the same product.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Class {
+    NotAffected,
+    Fixed,
+    UnderInvestigation,
+}
+
+fn class(finding: &Finding) -> Class {
+    match (finding.status, finding.ignore_justification) {
+        (Status::Fixed, _) => Class::Fixed,
+        (Status::Ignored, Some(_)) => Class::NotAffected,
+        (Status::Open | Status::Ignored, _) => Class::UnderInvestigation,
+    }
+}
+
+fn vulnerabilities(
+    findings: &[Finding],
+    records: &std::collections::HashMap<String, RecordFacts>,
+) -> Vec<Vulnerability> {
+    let mut items: BTreeMap<&str, Vec<&Finding>> = BTreeMap::new();
+    for finding in findings {
+        let key = identifiers(finding)
+            .filter(|id| is_cve(id))
+            .min()
+            .unwrap_or(finding.vulnerability_id.as_str());
+        items.entry(key).or_default().push(finding);
+    }
+    items
+        .into_iter()
+        .map(|(key, findings)| {
+            let cve = is_cve(key).then(|| key.to_owned());
+            let others: BTreeSet<&str> = findings
+                .iter()
+                .flat_map(|finding| identifiers(finding))
+                .filter(|id| Some(*id) != cve.as_deref())
+                .collect();
+            let references = cve
+                .as_deref()
+                .into_iter()
+                .chain(others.iter().copied())
+                .map(|id| {
+                    let source = vex::source(id);
+                    Reference {
+                        category: "external".to_owned(),
+                        summary: format!("{id} at {}", source.name),
+                        url: source.url,
+                    }
+                })
+                .collect();
+            let notes = vec![
+                match findings.iter().find_map(|finding| finding.summary.clone()) {
+                    Some(text) if !text.trim().is_empty() => Note {
+                        category: "summary".to_owned(),
+                        text,
+                    },
+                    _ => Note {
+                        category: "general".to_owned(),
+                        text: "The advisory has no summary: see the references.".to_owned(),
+                    },
+                },
+            ];
+            let release_date = findings
+                .iter()
+                .filter_map(|finding| records.get(&finding.vulnerability_id)?.published)
+                .min()
+                .map(timestamp);
+
+            // The finding that decides each product's status.
+            let mut decisions: BTreeMap<String, (Class, &Finding)> = BTreeMap::new();
+            for &finding in &findings {
+                let class = class(finding);
+                let decision = decisions
+                    .entry(component_product(&finding.purl))
+                    .or_insert((class, finding));
+                if class > decision.0 {
+                    *decision = (class, finding);
+                }
+            }
+            let mut product_status = ProductStatus::default();
+            let mut flags: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+            let mut threats = Vec::new();
+            for (product, (class, finding)) in &decisions {
+                let reason = finding
+                    .ignore_reason
+                    .as_deref()
+                    .filter(|_| finding.status == Status::Ignored);
+                let details = match (class, finding.ignore_justification) {
+                    (Class::NotAffected, Some(justification)) => {
+                        flags
+                            .entry(flag(justification))
+                            .or_default()
+                            .push(product.clone());
+                        let statement = impact(justification);
+                        Some(match reason {
+                            Some(reason) => format!("{statement} Reason: {reason}"),
+                            None => statement,
+                        })
+                    }
+                    (Class::UnderInvestigation, _) => reason.map(|reason| {
+                        format!(
+                            "Ignored without a justification, which does not state that the \
+                             product is not affected. Reason: {reason}"
+                        )
+                    }),
+                    _ => None,
+                };
+                if let Some(details) = details {
+                    threats.push(Threat {
+                        category: "impact".to_owned(),
+                        details,
+                        product_ids: vec![product.clone()],
+                    });
+                }
+                match class {
+                    Class::NotAffected => &mut product_status.known_not_affected,
+                    Class::Fixed => &mut product_status.fixed,
+                    Class::UnderInvestigation => &mut product_status.under_investigation,
+                }
+                .push(product.clone());
+            }
+
+            Vulnerability {
+                cve,
+                ids: others
+                    .into_iter()
+                    .map(|id| Identifier {
+                        system_name: id
+                            .split_once('-')
+                            .map_or("OSV", |(prefix, _)| prefix)
+                            .to_owned(),
+                        text: id.to_owned(),
+                    })
+                    .collect(),
+                notes,
+                references,
+                release_date,
+                product_status,
+                flags: flags
+                    .into_iter()
+                    .map(|(label, product_ids)| Flag {
+                        label: label.to_owned(),
+                        product_ids,
+                    })
+                    .collect(),
+                threats,
+                scores: Vec::new(),
+            }
+        })
+        .collect()
 }
