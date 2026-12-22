@@ -154,5 +154,32 @@
       "low": "low",
       "unknown": "unknown"
     }
+  },
+  "reporting": {
+    "to_complete": "to complete",
+    "evidence_since": "{source} lists {identifier} since {since}",
+    "measure_available": "a corrective or mitigating measure is available since {time}",
+    "cvss": "CVSS base score {score}",
+    "ransomware": "CISA KEV says the vulnerability is used in ransomware campaigns",
+    "sources": {
+      "kev": "CISA Known Exploited Vulnerabilities catalog",
+      "euvd": "exploited vulnerabilities list of the ENISA European Vulnerability Database"
+    },
+    "fields": {
+      "product": "Product",
+      "vulnerability": "Vulnerability",
+      "aware_at": "Time of awareness",
+      "evidence": "Evidence of active exploitation",
+      "member_states": "Member States where the product is made available",
+      "components": "Affected components and versions",
+      "nature": "General nature of the exploit and of the vulnerability",
+      "measures_taken": "Corrective or mitigating measures taken",
+      "user_measures": "Measures that users can take",
+      "sensitivity": "Sensitivity of the information",
+      "description": "Description of the vulnerability",
+      "severity": "Severity and impact",
+      "malicious_actor": "Information about the malicious actor",
+      "security_update": "Security update or other corrective measures"
+    }
   }
 }

@@ -154,5 +154,32 @@
       "low": "faible",
       "unknown": "inconnue"
     }
+  },
+  "reporting": {
+    "to_complete": "à compléter",
+    "evidence_since": "{source} liste {identifier} depuis le {since}",
+    "measure_available": "une mesure corrective ou d’atténuation est disponible depuis {time}",
+    "cvss": "score de base CVSS {score}",
+    "ransomware": "CISA KEV indique que la vulnérabilité est utilisée dans des campagnes de rançongiciel",
+    "sources": {
+      "kev": "catalogue Known Exploited Vulnerabilities de la CISA",
+      "euvd": "liste des vulnérabilités exploitées de la base européenne des vulnérabilités (EUVD) de l'ENISA"
+    },
+    "fields": {
+      "product": "Produit",
+      "vulnerability": "Vulnérabilité",
+      "aware_at": "Heure de prise de connaissance",
+      "evidence": "Preuve d’exploitation active",
+      "member_states": "États membres où le produit est mis à disposition",
+      "components": "Composants et versions concernés",
+      "nature": "Nature générale de l’exploitation et de la vulnérabilité",
+      "measures_taken": "Mesures correctives ou d’atténuation prises",
+      "user_measures": "Mesures que les utilisateurs peuvent prendre",
+      "sensitivity": "Sensibilité des informations",
+      "description": "Description de la vulnérabilité",
+      "severity": "Gravité et impact",
+      "malicious_actor": "Informations sur l’acteur malveillant",
+      "security_update": "Mise à jour de sécurité ou autres mesures correctives"
+    }
   }
 }

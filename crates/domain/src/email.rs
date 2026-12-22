@@ -119,7 +119,7 @@ impl Language {
     }
 
     /// The locale this language translates into.
-    fn locale(self) -> Locale {
+    pub(crate) fn locale(self) -> Locale {
         match self {
             Language::English => ENGLISH,
             Language::French => FRENCH,
