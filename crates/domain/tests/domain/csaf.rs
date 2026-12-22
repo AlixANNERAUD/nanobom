@@ -5,6 +5,7 @@ use nanobom_domain::{
     Error,
     access::Actor,
     csaf::{self, Publisher},
+    csaf_provider,
     findings::{self, Justification},
     organizations, projects, public_pages, testing,
     users::{self, NewUser},
@@ -20,6 +21,7 @@ use serde_json::{Value, json};
 use crate::{csaf_mandatory, json_schema::Validator};
 
 const SCHEMA: &str = include_str!("../fixtures/csaf/csaf_json_schema.json");
+const PROVIDER_SCHEMA: &str = include_str!("../fixtures/csaf/provider_json_schema.json");
 
 /// A reason only members may read.
 const REASON: &str = "internal note: ticket SEC-4242";
@@ -1113,4 +1115,224 @@ async fn the_end_of_support_is_a_note() {
             "text": "The last day of support of Web shop is 2027-06-30.",
         })
     );
+}
+
+#[tokio::test]
+async fn listing_belongs_to_the_public_page() {
+    let fixture = Fixture::new().await;
+    let database = &fixture.database;
+    let listed = || public_pages::csaf_listed(database, &fixture.owner, fixture.project);
+
+    // A page that is off cannot be listed.
+    let result =
+        public_pages::set_csaf_listed(database, &fixture.owner, fixture.project, true).await;
+    assert!(matches!(result, Err(Error::NotFound)), "{result:?}");
+    public_pages::enable(database, &fixture.owner, fixture.project)
+        .await
+        .unwrap();
+    assert!(!listed().await.unwrap());
+    assert!(!csaf_provider::active(database).await.unwrap());
+
+    let result =
+        public_pages::set_csaf_listed(database, &fixture.stranger, fixture.project, true).await;
+    assert!(matches!(result, Err(Error::NotFound)), "{result:?}");
+    public_pages::set_csaf_listed(database, &fixture.owner, fixture.project, true)
+        .await
+        .unwrap();
+    assert!(listed().await.unwrap());
+    assert!(csaf_provider::active(database).await.unwrap());
+
+    // Turning the page off ends the listing; turning it on again does not restore it.
+    public_pages::disable(database, &fixture.owner, fixture.project)
+        .await
+        .unwrap();
+    assert!(!csaf_provider::active(database).await.unwrap());
+    public_pages::enable(database, &fixture.owner, fixture.project)
+        .await
+        .unwrap();
+    assert!(!listed().await.unwrap());
+}
+
+#[tokio::test]
+async fn the_provider_serves_the_active_versions_of_listed_projects() {
+    let fixture = Fixture::new().await;
+    let database = &fixture.database;
+    let finding = fixture.finding("pkg:npm/a@1.0.0", "CVE-2026-0001").await;
+    fixture
+        .ignore(finding, Some(Justification::CodeNotReachable))
+        .await;
+    let inactive = project_versions::ActiveModel {
+        project_id: Set(fixture.project),
+        name: Set("0.9".to_owned()),
+        latest: Set(false),
+        active: Set(false),
+        created_at: Set(time("2025-12-01T12:00:00Z")),
+        dependencies_partial: Set(false),
+        ..Default::default()
+    }
+    .insert(database)
+    .await
+    .unwrap()
+    .id;
+    public_pages::enable(database, &fixture.owner, fixture.project)
+        .await
+        .unwrap();
+    assert!(csaf_provider::entries(database).await.unwrap().is_empty());
+    public_pages::set_csaf_listed(database, &fixture.owner, fixture.project, true)
+        .await
+        .unwrap();
+
+    let entries = csaf_provider::entries(database).await.unwrap();
+    assert_eq!(entries.len(), 1, "{entries:#?}");
+    let listed = &entries[0];
+    let name = format!("nanobom-{}-{}.json", fixture.project, fixture.version);
+    assert_eq!(listed.year, 2026);
+    assert_eq!(listed.file_name, name);
+    assert_eq!(listed.path(), format!("2026/{name}"));
+
+    let document = csaf_provider::document(database, &publisher(), 2026, &name)
+        .await
+        .unwrap();
+    // The public document: no reason, and the dates of its entry.
+    let text = serde_json::to_string(&document).unwrap();
+    assert!(!text.contains(REASON), "{text}");
+    assert_eq!(
+        document.document.tracking.current_release_date,
+        listed.current_release_date
+    );
+    for (year, name) in [
+        (2025, name.clone()),
+        (2026, "nanobom-1.json".to_owned()),
+        // Names that parse to the same identifiers but are not the canonical one.
+        (
+            2026,
+            format!("nanobom-0{}-{}.json", fixture.project, fixture.version),
+        ),
+        (
+            2026,
+            format!("nanobom-+{}-{}.json", fixture.project, fixture.version),
+        ),
+        (2025, format!("nanobom-{}-{inactive}.json", fixture.project)),
+        (2026, format!("nanobom-{}-{inactive}.json", fixture.project)),
+    ] {
+        let result = csaf_provider::document(database, &publisher(), year, &name).await;
+        assert!(
+            matches!(result, Err(Error::NotFound)),
+            "{year}/{name}: {result:?}"
+        );
+    }
+
+    let metadata = csaf_provider::metadata(
+        "https://nanobom.example.com/.well-known/csaf/",
+        &publisher(),
+        csaf_provider::Aggregators::default(),
+        &entries,
+    );
+    let metadata = serde_json::to_value(metadata).unwrap();
+    let errors = Validator::new(&[PROVIDER_SCHEMA, SCHEMA]).errors(&metadata);
+    assert!(errors.is_empty(), "{errors:#?}\n{metadata:#}");
+    assert_eq!(
+        metadata,
+        json!({
+            "canonical_url": "https://nanobom.example.com/.well-known/csaf/provider-metadata.json",
+            "distributions": [
+                { "directory_url": "https://nanobom.example.com/.well-known/csaf/white/" },
+            ],
+            "last_updated": listed.current_release_date,
+            "list_on_CSAF_aggregators": false,
+            "metadata_version": "2.0",
+            "mirror_on_CSAF_aggregators": false,
+            "publisher": {
+                "category": "vendor",
+                "name": "Example Software",
+                "namespace": "https://nanobom.example.com",
+            },
+            "role": "csaf_provider",
+        })
+    );
+
+    let aggregators = csaf_provider::Aggregators {
+        list: true,
+        mirror: false,
+    };
+    let metadata = csaf_provider::metadata("https://x.example/", &publisher(), aggregators, &[]);
+    assert!(metadata.list_on_csaf_aggregators);
+    assert!(!metadata.mirror_on_csaf_aggregators);
+    // Required, so the Unix epoch when nothing is listed.
+    assert_eq!(metadata.last_updated, "1970-01-01T00:00:00Z");
+}
+
+#[tokio::test]
+async fn the_provider_lists_only_the_projects_listed_in_it() {
+    let fixture = Fixture::new().await;
+    let database = &fixture.database;
+    let acme = organizations::find(database, &fixture.owner, "acme")
+        .await
+        .unwrap()
+        .id;
+    let globex = organizations::find(database, &fixture.stranger, "globex")
+        .await
+        .unwrap()
+        .id;
+    let create = |actor: Actor, organization: i64, slug: &'static str| async move {
+        let project = projects::create(database, &actor, organization, slug, slug)
+            .await
+            .unwrap()
+            .id;
+        (project, testing::latest_version(database, project).await)
+    };
+    // Listed by the managers of two organizations.
+    let other = create(fixture.stranger, globex, "shop").await;
+    for (actor, project) in [
+        (&fixture.owner, fixture.project),
+        (&fixture.stranger, other.0),
+    ] {
+        public_pages::enable(database, actor, project)
+            .await
+            .unwrap();
+        public_pages::set_csaf_listed(database, actor, project, true)
+            .await
+            .unwrap();
+    }
+    // A public page that is not listed, and a private project.
+    let unlisted = create(fixture.owner, acme, "api").await;
+    public_pages::enable(database, &fixture.owner, unlisted.0)
+        .await
+        .unwrap();
+    let private = create(fixture.owner, acme, "internal").await;
+    fixture
+        .finding_in(
+            private.1,
+            "pkg:npm/a@1.0.0",
+            "CVE-2026-0001",
+            "2026-01-10T08:05:00Z",
+        )
+        .await;
+
+    let name = |(project, version): (i64, i64)| format!("nanobom-{project}-{version}.json");
+    let entries = csaf_provider::entries(database).await.unwrap();
+    let names: Vec<&str> = entries
+        .iter()
+        .map(|entry| entry.file_name.as_str())
+        .collect();
+    assert_eq!(
+        names,
+        [name((fixture.project, fixture.version)), name(other)]
+    );
+    for entry in &entries {
+        let document =
+            csaf_provider::document(database, &publisher(), entry.year, &entry.file_name)
+                .await
+                .unwrap();
+        assert_eq!(
+            document.document.tracking.current_release_date,
+            entry.current_release_date
+        );
+    }
+    for hidden in [unlisted, private] {
+        for year in [2026, entries[0].year] {
+            let result = csaf_provider::document(database, &publisher(), year, &name(hidden)).await;
+            assert!(matches!(result, Err(Error::NotFound)), "{result:?}");
+        }
+    }
 }

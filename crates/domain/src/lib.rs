@@ -11,7 +11,7 @@
 //! organization the actor does not belong to is reported as [`Error::NotFound`], never
 //! [`Error::Forbidden`], so its existence does not leak.
 //!
-//! Functions without an actor fall in three groups:
+//! Functions without an actor fall in four groups:
 //!
 //! - the caller is authenticated by other means: an upload token ([`tokens::authenticate`],
 //!   then [`inventory::ingest`] and [`vex::import`], which also check its scope), a badge key
@@ -23,7 +23,9 @@
 //! - background work of the server over the whole instance: runs ([`evaluation::Evaluator`],
 //!   which trusts its caller to have checked [`evaluation::authorize`]), exploitation data,
 //!   webhook and email deliveries, stale projects;
-//! - instance-wide counts for the metrics, which never name an organization.
+//! - instance-wide counts for the metrics, which never name an organization;
+//! - the CSAF provider ([`csaf_provider`]), which serves to anyone the public CSAF documents of
+//!   the projects that their managers listed in it.
 //!
 //! # Concepts
 //!
@@ -83,6 +85,7 @@ pub mod audit_archive;
 pub mod badges;
 pub mod chat;
 pub mod csaf;
+pub mod csaf_provider;
 pub mod database;
 pub mod deliveries;
 pub mod dependencies;

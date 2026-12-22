@@ -154,6 +154,7 @@ pub async fn enable(
         project_id: Set(project_id),
         key: Set(generate_key()),
         created_at: Set(Utc::now().fixed_offset()),
+        csaf_listed: Set(false),
     })
     .exec(database)
     .await;
@@ -215,6 +216,56 @@ pub async fn disable(
     if deleted.rows_affected > 0 {
         tracing::info!(project = %project.slug, user = actor.user_id, "public page turned off");
     }
+    Ok(())
+}
+
+/// Whether a project is listed in the CSAF provider ([`crate::csaf_provider`]); `false` while its
+/// public page is off. Requires [`Permission::ManageProjects`], like [`key`].
+pub async fn csaf_listed(
+    database: &impl ConnectionTrait,
+    actor: &Actor,
+    project_id: i64,
+) -> Result<bool> {
+    crate::projects::authorize(database, actor, project_id, Permission::ManageProjects).await?;
+    Ok(project_public_pages::Entity::find_by_id(project_id)
+        .one(database)
+        .await?
+        .is_some_and(|page| page.csaf_listed))
+}
+
+/// Lists a project in the CSAF provider, or removes it with `listed` false. The listing belongs
+/// to the public page: a page that is off is [`Error::NotFound`], so a "List" sent from a stale
+/// page does not publish a project someone has turned off, and [`disable`] removes the listing.
+/// Requires [`Permission::ManageProjects`].
+pub async fn set_csaf_listed(
+    database: &impl ConnectionTrait,
+    actor: &Actor,
+    project_id: i64,
+    listed: bool,
+) -> Result<()> {
+    let project =
+        crate::projects::authorize(database, actor, project_id, Permission::ManageProjects).await?;
+    let page = project_public_pages::Entity::find_by_id(project_id)
+        .one(database)
+        .await?
+        .ok_or(Error::NotFound)?;
+    if page.csaf_listed == listed {
+        return Ok(());
+    }
+    project_public_pages::Entity::update_many()
+        .col_expr(
+            project_public_pages::Column::CsafListed,
+            Expr::value(listed),
+        )
+        .filter(project_public_pages::Column::ProjectId.eq(project_id))
+        .exec(database)
+        .await?;
+    tracing::info!(
+        project = %project.slug,
+        user = actor.user_id,
+        listed,
+        "CSAF provider listing changed"
+    );
     Ok(())
 }
 
