@@ -15,7 +15,7 @@ use nanobom_domain::{
     access::Actor,
     findings::{self, Justification},
     inventory::{self, UploadSource},
-    organizations, passwords,
+    organizations, passwords, reporting,
     tokens::{self, Scope},
     users::{self, NewUser},
 };
@@ -1595,6 +1595,76 @@ async fn license_policies_and_violations_are_read() {
         policy_path,
         Caller::Anonymous,
         StatusCode::UNAUTHORIZED,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn reporting_candidates_are_read_with_their_drafts() {
+    let setup = setup().await;
+    let server = &setup.server;
+    let token = Caller::Bearer(&setup.acme_read);
+    let path = "/api/organizations/acme/reporting-candidates";
+    let documented = "/api/organizations/{organization}/reporting-candidates";
+    let list = read(server, path, token).await;
+    assert_documented(documented, &list);
+    assert_eq!(list, json!({"enabled": false, "items": []}));
+    let acme = organizations::find(&server.database, &setup.alice, "acme")
+        .await
+        .unwrap();
+    reporting::set_enabled(&server.database, &setup.alice, acme.id, true)
+        .await
+        .unwrap();
+    let list = read(server, path, token).await;
+    assert_documented(documented, &list);
+    let items = list["items"].as_array().unwrap();
+    // Lodash is known exploited in both projects: one candidate per product.
+    let projects: Vec<&str> = items
+        .iter()
+        .map(|item| item["project_slug"].as_str().unwrap())
+        .collect();
+    assert_eq!(projects, ["api", "web"]);
+    assert!(
+        items
+            .iter()
+            .all(|item| item["vulnerability_id"] == "CVE-2021-23337")
+    );
+    let id = items[0]["id"].as_i64().unwrap();
+
+    let candidate = format!("/api/reporting-candidates/{id}");
+    let detail = read(server, &candidate, token).await;
+    assert_documented("/api/reporting-candidates/{candidate}", &detail);
+    assert_eq!(detail["can_manage"], false);
+    assert_eq!(detail["evidence"][0]["source"], "kev");
+    assert_eq!(detail["to_complete"], "to complete");
+    assert_eq!(detail["drafts"][0]["step"], "early_warning");
+    assert_eq!(
+        detail["drafts"][0]["fields"][0],
+        json!({"label": "Product", "value": "api"})
+    );
+    let french = read(server, &format!("{candidate}?language=fr"), token).await;
+    assert_eq!(french["drafts"][0]["fields"][0]["label"], "Produit");
+    refused(
+        server,
+        &format!("{candidate}?language=de"),
+        token,
+        StatusCode::UNPROCESSABLE_ENTITY,
+    )
+    .await;
+
+    // Out of reach: another organization, another project, not a number.
+    let globex = Caller::Bearer(&setup.globex_read);
+    refused(server, &candidate, globex, StatusCode::NOT_FOUND).await;
+    refused(server, path, globex, StatusCode::NOT_FOUND).await;
+    let web_only = Caller::Bearer(&setup.acme_web_read);
+    refused(server, &candidate, web_only, StatusCode::NOT_FOUND).await;
+    let web_list = read(server, path, web_only).await;
+    assert_eq!(web_list["items"].as_array().unwrap().len(), 1);
+    refused(
+        server,
+        "/api/reporting-candidates/first",
+        token,
+        StatusCode::NOT_FOUND,
     )
     .await;
 }

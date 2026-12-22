@@ -47,6 +47,7 @@ use nanobom_domain::{
     access::{Actor, Reader, Role},
     dependencies::{ComponentRef, DependencyPaths},
     documents,
+    email::Language,
     evaluation::{self, RunSummary},
     exploitation::{Exploitation, ExploitationSource},
     findings::{
@@ -54,7 +55,7 @@ use nanobom_domain::{
     },
     inventory,
     licenses::{self, Action},
-    notifications, organizations, projects, tokens, versions,
+    notifications, organizations, projects, reporting, tokens, versions,
 };
 use nanobom_entity::upload_tokens;
 use nanobom_osv::Severity;
@@ -76,7 +77,7 @@ const DEFAULT_RUNS: u64 = 20;
 const MAXIMUM_RUNS: u64 = 100;
 
 /// Every path of the read API, as routed and as described in [`OPENAPI`].
-pub const PATHS: [&str; 12] = [
+pub const PATHS: [&str; 14] = [
     "/api/openapi.json",
     "/api/organizations",
     "/api/organizations/{organization}/projects",
@@ -89,6 +90,8 @@ pub const PATHS: [&str; 12] = [
     "/api/organizations/{organization}/projects/{project}/license-violations",
     "/api/organizations/{organization}/projects/{project}/versions",
     "/api/organizations/{organization}/projects/{project}/uploads",
+    "/api/organizations/{organization}/reporting-candidates",
+    "/api/reporting-candidates/{candidate}",
 ];
 
 pub fn router() -> Router<AppState> {
@@ -105,6 +108,8 @@ pub fn router() -> Router<AppState> {
         .route(PATHS[9], get(list_license_violations))
         .route(PATHS[10], get(list_versions))
         .route(PATHS[11], get(list_uploads))
+        .route(PATHS[12], get(list_reporting_candidates))
+        .route(PATHS[13], get(reporting_candidate))
         .layer(middleware::map_response(private_response))
 }
 
@@ -1270,6 +1275,80 @@ async fn list_uploads(
             total,
             limit,
             offset,
+        },
+    ))
+}
+
+/// The reporting candidates of an organization, and whether it tracks them.
+#[derive(Serialize)]
+struct ReportingCandidatesBody {
+    enabled: bool,
+    items: Vec<reporting::Candidate>,
+}
+
+/// `GET /api/organizations/{organization}/reporting-candidates`: the organization's reporting
+/// candidates under the Cyber Resilience Act, undecided first.
+async fn list_reporting_candidates(
+    State(state): State<AppState>,
+    ApiPath(organization): ApiPath<String>,
+    headers: HeaderMap,
+    session: AuthenticationSession,
+) -> Result<Response, ApiError> {
+    let reader = reader(&state, &headers, &session).await?;
+    let organization = organizations::find(&state.database, reader, &organization).await?;
+    let enabled = reporting::is_enabled(&state.database, reader, organization.id).await?;
+    let items = reporting::list(&state.database, reader, organization.id).await?;
+    Ok(respond(
+        &headers,
+        &ReportingCandidatesBody { enabled, items },
+    ))
+}
+
+#[derive(Deserialize)]
+struct LanguageParameter {
+    language: Option<String>,
+}
+
+/// A candidate with its pre-filled reports.
+#[derive(Serialize)]
+struct ReportingCandidateBody {
+    #[serde(flatten)]
+    detail: reporting::CandidateDetail,
+    /// The words that stand for a value a person has to complete.
+    to_complete: &'static str,
+    drafts: Vec<reporting::Draft>,
+}
+
+/// `GET /api/reporting-candidates/{candidate}`: one reporting candidate, with its evidence,
+/// findings, history and the pre-filled text of its reports in `language` (`en` by default,
+/// or `fr`).
+async fn reporting_candidate(
+    State(state): State<AppState>,
+    ApiPath(candidate): ApiPath<String>,
+    parameters: Result<Query<LanguageParameter>, QueryRejection>,
+    headers: HeaderMap,
+    session: AuthenticationSession,
+) -> Result<Response, ApiError> {
+    let Query(LanguageParameter { language }) = parameters.map_err(query_error)?;
+    let language = match language.as_deref() {
+        None => Language::English,
+        Some(value) => {
+            Language::parse(value).ok_or_else(|| invalid("language must be `en` or `fr`"))?
+        }
+    };
+    let reader = reader(&state, &headers, &session).await?;
+    // Not a number: no such candidate, answered like any other.
+    let candidate: i64 = candidate
+        .parse()
+        .map_err(|_| ApiError::from(nanobom_domain::Error::NotFound))?;
+    let detail = reporting::detail(&state.database, reader, candidate).await?;
+    let drafts = reporting::drafts(&detail, language);
+    Ok(respond(
+        &headers,
+        &ReportingCandidateBody {
+            detail,
+            to_complete: reporting::to_complete(language),
+            drafts,
         },
     ))
 }
