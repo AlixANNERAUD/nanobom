@@ -292,6 +292,18 @@ async fn each_exploited_cve_of_an_advisory_is_a_candidate_of_its_own() {
         (kept.vulnerability_id, kept.detected_at),
         (first.vulnerability_id, first.detected_at)
     );
+    // A finding belongs to every candidate whose CVE its record names.
+    let viewer = &fixture.viewer;
+    let detail = reporting::detail(database, viewer, first.id).await.unwrap();
+    assert_eq!(detail.findings.len(), 2);
+    let list = reporting::list(database, viewer, fixture.acme)
+        .await
+        .unwrap();
+    let second = list
+        .iter()
+        .find(|candidate| candidate.vulnerability_id == CVE);
+    let detail = reporting::detail(database, viewer, second.unwrap().id).await;
+    assert_eq!(detail.unwrap().findings.len(), 1);
 }
 
 #[tokio::test]
