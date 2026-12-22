@@ -82,6 +82,7 @@ pub mod access;
 pub mod audit_archive;
 pub mod badges;
 pub mod chat;
+pub mod csaf;
 pub mod database;
 pub mod deliveries;
 pub mod dependencies;
