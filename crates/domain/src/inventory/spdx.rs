@@ -559,16 +559,16 @@ pub(super) fn dependency_edges(
 }
 
 /// What the dependency and containment relationships of a document say about its elements.
-struct Relations {
+pub(super) struct Relations {
     /// The identifiers that a relationship links to another element.
-    linked: HashSet<Id>,
+    pub(super) linked: HashSet<Id>,
     /// The identifiers that start a relationship, with `NONE` as the other end allowed: the
     /// element has its own entry in the graph, as TR-03183-2 asks, even without dependencies.
-    entries: HashSet<Id>,
+    pub(super) entries: HashSet<Id>,
 }
 
 impl Relations {
-    fn new(links: &[Link]) -> Self {
+    pub(super) fn new(links: &[Link]) -> Self {
         let mut linked = HashSet::new();
         let mut entries = HashSet::new();
         for link in links {

@@ -1,0 +1,247 @@
+{
+  "@context": "https://spdx.org/rdf/3.0.1/spdx-context.jsonld",
+  "@graph": [
+    {
+      "type": "CreationInfo",
+      "@id": "_:creationInfo",
+      "specVersion": "3.0.1",
+      "created": "2026-12-01T10:00:00Z",
+      "createdBy": [
+        "https://example.org/spdx/web-1.0/agent-acme"
+      ],
+      "createdUsing": [
+        "https://example.org/spdx/web-1.0/tool"
+      ]
+    },
+    {
+      "type": "Organization",
+      "spdxId": "https://example.org/spdx/web-1.0/agent-acme",
+      "creationInfo": "_:creationInfo",
+      "name": "Acme",
+      "externalIdentifier": [
+        {
+          "type": "ExternalIdentifier",
+          "externalIdentifierType": "email",
+          "identifier": "security@acme.example"
+        }
+      ]
+    },
+    {
+      "type": "Organization",
+      "spdxId": "https://example.org/spdx/web-1.0/agent-npm",
+      "creationInfo": "_:creationInfo",
+      "name": "npm Maintainers",
+      "externalIdentifier": [
+        {
+          "type": "ExternalIdentifier",
+          "externalIdentifierType": "urlScheme",
+          "identifier": "https://www.npmjs.com"
+        }
+      ]
+    },
+    {
+      "type": "Tool",
+      "spdxId": "https://example.org/spdx/web-1.0/tool",
+      "creationInfo": "_:creationInfo",
+      "name": "acme-sbom-0.4.2"
+    },
+    {
+      "type": "SpdxDocument",
+      "spdxId": "https://example.org/spdx/web-1.0/document",
+      "creationInfo": "_:creationInfo",
+      "profileConformance": [
+        "core",
+        "software",
+        "simpleLicensing"
+      ],
+      "dataLicense": "https://spdx.org/licenses/CC0-1.0",
+      "rootElement": [
+        "https://example.org/spdx/web-1.0/sbom"
+      ]
+    },
+    {
+      "type": "software_Sbom",
+      "spdxId": "https://example.org/spdx/web-1.0/sbom",
+      "creationInfo": "_:creationInfo",
+      "software_sbomType": [
+        "build"
+      ],
+      "rootElement": [
+        "https://example.org/spdx/web-1.0/web"
+      ]
+    },
+    {
+      "type": "software_Package",
+      "spdxId": "https://example.org/spdx/web-1.0/web",
+      "creationInfo": "_:creationInfo",
+      "name": "web",
+      "software_packageVersion": "1.0.0",
+      "software_primaryPurpose": "application"
+    },
+    {
+      "type": "software_Package",
+      "spdxId": "https://example.org/spdx/web-1.0/express",
+      "creationInfo": "_:creationInfo",
+      "name": "express",
+      "software_packageVersion": "4.18.2",
+      "software_packageUrl": "pkg:npm/express@4.18.2",
+      "suppliedBy": "https://example.org/spdx/web-1.0/agent-npm",
+      "software_primaryPurpose": "library"
+    },
+    {
+      "type": "software_Package",
+      "spdxId": "https://example.org/spdx/web-1.0/lodash",
+      "creationInfo": "_:creationInfo",
+      "name": "lodash",
+      "software_packageVersion": "4.17.20",
+      "software_packageUrl": "pkg:npm/lodash@4.17.20",
+      "suppliedBy": "https://example.org/spdx/web-1.0/agent-npm",
+      "verifiedUsing": [
+        {
+          "type": "Hash",
+          "algorithm": "sha512",
+          "hashValue": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      ],
+      "software_primaryPurpose": "library"
+    },
+    {
+      "type": "software_Package",
+      "spdxId": "https://example.org/spdx/web-1.0/debug",
+      "creationInfo": "_:creationInfo",
+      "name": "debug",
+      "software_packageVersion": "2.6.8",
+      "originatedBy": "https://example.org/spdx/web-1.0/agent-npm",
+      "externalIdentifier": [
+        {
+          "type": "ExternalIdentifier",
+          "externalIdentifierType": "packageUrl",
+          "identifier": "pkg:npm/debug@2.6.8"
+        }
+      ],
+      "software_primaryPurpose": "library"
+    },
+    {
+      "type": "software_Package",
+      "spdxId": "https://example.org/spdx/web-1.0/left-pad",
+      "creationInfo": "_:creationInfo",
+      "name": "left-pad",
+      "software_packageVersion": "1.3.0"
+    },
+    {
+      "type": "software_File",
+      "spdxId": "https://example.org/spdx/web-1.0/lodash-file",
+      "creationInfo": "_:creationInfo",
+      "name": "lodash-4.17.20.tgz",
+      "verifiedUsing": [
+        {
+          "type": "Hash",
+          "algorithm": "sha512",
+          "hashValue": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+      ],
+      "software_additionalPurpose": [
+        "archive",
+        "container"
+      ]
+    },
+    {
+      "type": "simplelicensing_LicenseExpression",
+      "spdxId": "https://example.org/spdx/web-1.0/license-mit",
+      "creationInfo": "_:creationInfo",
+      "simplelicensing_licenseExpression": "MIT"
+    },
+    {
+      "type": "simplelicensing_LicenseExpression",
+      "spdxId": "https://example.org/spdx/web-1.0/license-unknown",
+      "creationInfo": "_:creationInfo",
+      "simplelicensing_licenseExpression": "NOASSERTION"
+    },
+    {
+      "type": "Relationship",
+      "spdxId": "https://example.org/spdx/web-1.0/rel-lodash-license",
+      "creationInfo": "_:creationInfo",
+      "from": "https://example.org/spdx/web-1.0/lodash",
+      "relationshipType": "hasConcludedLicense",
+      "to": [
+        "https://example.org/spdx/web-1.0/license-mit"
+      ],
+      "completeness": "complete"
+    },
+    {
+      "type": "Relationship",
+      "spdxId": "https://example.org/spdx/web-1.0/rel-express-license",
+      "creationInfo": "_:creationInfo",
+      "from": "https://example.org/spdx/web-1.0/express",
+      "relationshipType": "hasDeclaredLicense",
+      "to": [
+        "https://example.org/spdx/web-1.0/license-mit"
+      ]
+    },
+    {
+      "type": "Relationship",
+      "spdxId": "https://example.org/spdx/web-1.0/rel-debug-concluded",
+      "creationInfo": "_:creationInfo",
+      "from": "https://example.org/spdx/web-1.0/debug",
+      "relationshipType": "hasConcludedLicense",
+      "to": [
+        "https://example.org/spdx/web-1.0/license-unknown"
+      ]
+    },
+    {
+      "type": "Relationship",
+      "spdxId": "https://example.org/spdx/web-1.0/rel-debug-declared",
+      "creationInfo": "_:creationInfo",
+      "from": "https://example.org/spdx/web-1.0/debug",
+      "relationshipType": "hasDeclaredLicense",
+      "to": [
+        "https://example.org/spdx/web-1.0/license-mit"
+      ]
+    },
+    {
+      "type": "Relationship",
+      "spdxId": "https://example.org/spdx/web-1.0/rel-lodash-file",
+      "creationInfo": "_:creationInfo",
+      "from": "https://example.org/spdx/web-1.0/lodash",
+      "relationshipType": "hasDistributionArtifact",
+      "to": [
+        "https://example.org/spdx/web-1.0/lodash-file"
+      ],
+      "completeness": "complete"
+    },
+    {
+      "type": "Relationship",
+      "spdxId": "https://example.org/spdx/web-1.0/rel-web",
+      "creationInfo": "_:creationInfo",
+      "from": "https://example.org/spdx/web-1.0/web",
+      "relationshipType": "dependsOn",
+      "to": [
+        "https://example.org/spdx/web-1.0/express"
+      ],
+      "completeness": "complete"
+    },
+    {
+      "type": "Relationship",
+      "spdxId": "https://example.org/spdx/web-1.0/rel-express",
+      "creationInfo": "_:creationInfo",
+      "from": "https://example.org/spdx/web-1.0/express",
+      "relationshipType": "dependsOn",
+      "to": [
+        "https://example.org/spdx/web-1.0/lodash",
+        "https://example.org/spdx/web-1.0/debug",
+        "https://example.org/spdx/web-1.0/left-pad"
+      ],
+      "completeness": "complete"
+    },
+    {
+      "type": "Relationship",
+      "spdxId": "https://example.org/spdx/web-1.0/rel-describes",
+      "creationInfo": "_:creationInfo",
+      "from": "https://example.org/spdx/web-1.0/document",
+      "relationshipType": "describes",
+      "to": [
+        "https://example.org/spdx/web-1.0/web"
+      ]
+    }
+  ]
+}
