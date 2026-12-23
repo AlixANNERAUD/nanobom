@@ -32,11 +32,11 @@ An SPDX document gives the same information as relationships between packages (`
 `DEPENDENCY_OF`), the project being the package the document describes; generators fill them
 less consistently (see [SPDX documents](spdx.md#dependency-graph)).
 
-The components the project's own entry lists are its **direct dependencies**. An SPDX document that
-describes several packages has no single project: the described packages that are components take
-that place, when they are linked to another package. This comes from the description, not from a
-relationship between packages. If one described package depends on another, both are direct
-dependencies.
+The components the project's own entry lists are its **direct dependencies**.
+
+An SPDX document that describes several packages has no single project with such an entry. Each
+described package that is a component is then a direct dependency, when a relationship links it to
+another package. If one described package depends on another, both are direct dependencies.
 
 Each upload stores the graph between the components it keeps, and replaces the previous graph
 along with the components: like the components, the graph is always the latest SBOM's.
