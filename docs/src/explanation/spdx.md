@@ -32,6 +32,11 @@ ecosystem OSV covers, so leaving the described package out loses nothing; but a 
 own (`pkg:cargo/your-crate@0.1.0`, found in the scanned lock file) stays a component, as it does
 in their CycloneDX output.
 
+A document can also describe several packages, such as the crates of a workspace or the products of
+one release. No single one is the project then, and leaving them all out would hide their
+vulnerabilities. nanobom keeps those with a valid package URL as components, and the paths to
+what they depend on start with them (see [Dependency paths](dependency-paths.md#where-the-graph-comes-from)).
+
 SPDX `files` and `snippets` are ignored: OSV matches packages, not files.
 
 ## Dependency graph

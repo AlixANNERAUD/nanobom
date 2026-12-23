@@ -37,9 +37,10 @@ are listed in [What is not checked](#what-is-not-checked).
 
 The components counted are the packages the SBOM lists. Files and the operating system are not
 counted, and neither is the described component (the CycloneDX `metadata.component`, the SPDX
-package that the document describes, the root element of an SPDX 3 document). An SPDX 3 document
-with several root packages is an exception: they are all counted. Components that share a package URL are counted once for each entry in the SBOM,
-although the inventory stores them once.
+package that the document describes, the root element of an SPDX 3 document). An SPDX
+document that describes several packages is an exception: they are all counted. Components that
+share a package URL are counted once for each entry in the SBOM, although the inventory stores
+them once.
 
 ## Document checks
 

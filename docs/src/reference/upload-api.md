@@ -137,6 +137,10 @@ In every format:
   `name` is kept, a relationship missing one of its ends is ignored.
 - The package the document describes (a `DESCRIBES` relationship from the document, or
   `documentDescribes`) is the project, not a component.
+- When the document describes several packages, those with a valid package URL are components, and
+  direct dependencies of the project when they are linked to another package. The others are skipped
+  and counted, and keep their dependencies as those of the project. A single described package is
+  always the project, and is neither a component nor counted as skipped.
 - Packages whose `primaryPackagePurpose` is `FILE` or `OPERATING-SYSTEM` are skipped silently.
 - The graph comes from `relationships`:
 
@@ -181,10 +185,11 @@ nanobom reads these elements and ignores the others:
   and what a `describes` relationship from the document names. Only a graph without an
   `SpdxDocument` starts from each `software_Sbom`, so the SBOM of a library inside the document
   does not hide the library.
-- When the document has several root packages, those with a package URL are components
-  and not the project. A root package without a package URL is skipped and counted, and keeps its
-  dependencies as those of the project. A single root package is always the project, and is
-  neither a component nor counted as skipped. Packages with the same `spdxId` are one root.
+- When the document has several root packages, those with a valid package URL are components, and
+  direct dependencies of the project when they are linked to another package. The others are skipped
+  and counted, and keep their dependencies as those of the project. A single root package is always
+  the project, and is neither a component nor counted as skipped. Packages with the same `spdxId`
+  are one root.
 - The license is the `simplelicensing_LicenseExpression` or the listed license
   (`expandedlicensing_ListedLicense`, or only its address `https://spdx.org/licenses/<identifier>`)
   that a `hasConcludedLicense` relationship reaches, or the one of `hasDeclaredLicense` when

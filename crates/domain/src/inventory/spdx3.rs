@@ -34,8 +34,9 @@
 //! - **The project** is what the document describes: the root elements of the `SpdxDocument`,
 //!   those of the collections among them, and what the document `describes`. Without an
 //!   `SpdxDocument`, it is the root elements of each `software_Sbom`. A single root package is not
-//!   a component. Of several root packages, those with a package URL are components and not the
-//!   project, and the others are the project and are counted as skipped.
+//!   a component. Of several root packages, those with a valid package URL are components, and
+//!   direct dependencies of the project when another package is linked to them. The others are the
+//!   project and are counted as skipped.
 //! - **Licences** are the `simplelicensing_LicenseExpression` elements and the listed licences
 //!   (`expandedlicensing_ListedLicense`, or a bare identifier of the form
 //!   `https://spdx.org/licenses/<identifier>`) that a package reaches with a
@@ -57,7 +58,7 @@ use super::{
     Collector, MAXIMUM_LICENSE_LENGTH, ParsedSbom, SUPPORTED_SPDX3_VERSIONS, capped, join_licenses,
     known_license,
     quality::{MINIMUM_SPDX_VERSION, is_valid_license_expression, version_at_least},
-    spdx::{Id, Link, References, Relations, Texts, dependency_edges},
+    spdx::{Id, Link, References, Relations, Texts, dependency_edges, only_package},
 };
 use crate::{
     error::{Error, Result},
@@ -160,30 +161,6 @@ impl<'g> Graph<'g> {
             pending.extend(&element.root_elements);
         }
         described
-    }
-
-    /// The elements that are the project, whose dependencies are direct ones, and the root
-    /// package when there is only one, which is not a component. Several root packages are
-    /// listed like the other packages, because leaving them out would lose them without a word:
-    /// those with a package URL are components and not the project, and the others are the
-    /// project and count as skipped. Packages that share an identifier are one root.
-    fn projects(&self) -> (HashSet<Id>, Option<Id>) {
-        let mut projects = self.described();
-        let packages = || {
-            self.of_kind(Kind::Package)
-                .filter_map(|package| Some((package.id?, package)))
-        };
-        let roots: HashSet<Id> = packages()
-            .map(|(id, _)| id)
-            .filter(|id| projects.contains(id))
-            .collect();
-        if roots.len() > 1 {
-            for (id, _) in packages().filter(|(_, package)| package.package_url.is_some()) {
-                projects.remove(&id);
-            }
-            return (projects, None);
-        }
-        (projects, roots.into_iter().next())
     }
 
     /// The licence that an identifier names: the expression of a
@@ -343,7 +320,13 @@ pub(super) fn parse(document: &[u8], version: String) -> Result<ParsedSbom> {
         return Err(Error::invalid(Problem::Spdx3EmbeddedElement { property }));
     }
     let graph = Graph::new(&document);
-    let (projects, only_root) = graph.projects();
+    let described = graph.described();
+    let only_root = only_package(
+        &described,
+        graph
+            .of_kind(Kind::Package)
+            .filter_map(|package| package.id),
+    );
     let links = links(graph.elements);
     let relations = Relations::new(&links);
 
@@ -395,7 +378,7 @@ pub(super) fn parse(document: &[u8], version: String) -> Result<ParsedSbom> {
         }
     }
     references.forget_ambiguous();
-    let (dependencies, partial) = dependency_edges(links, &projects, &references);
+    let (dependencies, partial) = dependency_edges(links, &described, &references);
     let serial_number = graph
         .of_kind(Kind::Document)
         .next()

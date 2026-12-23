@@ -18,7 +18,9 @@
 //!   license is known. A value that is not a string is ignored, like a missing one.
 //! - **The project** is what the document describes (`DESCRIBES` relationships from the
 //!   document, `documentDescribes` in SPDX 2.2): a directory, an image or a repository. It is
-//!   not a component, like the CycloneDX `metadata.component`.
+//!   not a component, like the CycloneDX `metadata.component`. Of several described packages,
+//!   those with a valid package URL are components, and direct dependencies of the project under
+//!   the rule below. The others are the project and are counted as skipped.
 //! - **Dependencies** come from `DEPENDS_ON` and `DEPENDENCY_OF` (and its `BUILD_`, `DEV_`,
 //!   `OPTIONAL_`, `PROVIDED_`, `RUNTIME_` and `TEST_` variants), and from `CONTAINS` between
 //!   two packages (an archive bundling a library). A `CONTAINS` from the project is not an
@@ -87,6 +89,28 @@ struct Package {
     license_concluded: Option<String>,
     #[serde(default, deserialize_with = "lenient_text")]
     license_declared: Option<String>,
+}
+
+impl Package {
+    /// Whether this is a package, and not a file or an operating system written as one.
+    fn is_package(&self) -> bool {
+        !matches!(
+            self.primary_package_purpose.as_deref(),
+            Some("FILE" | "OPERATING-SYSTEM")
+        )
+    }
+
+    fn package_url(&self) -> Option<&str> {
+        self.external_refs
+            .iter()
+            .find(|reference| {
+                matches!(
+                    reference.reference_category.as_deref(),
+                    None | Some("PACKAGE-MANAGER" | "PACKAGE_MANAGER")
+                ) && reference.reference_type.as_deref() == Some("purl")
+            })
+            .and_then(|reference| reference.reference_locator.as_deref())
+    }
 }
 
 #[derive(Deserialize)]
@@ -252,7 +276,20 @@ pub(super) fn parse(bytes: &[u8], version: String) -> Result<ParsedSbom> {
     })?;
 
     let mut identifiers = Identifiers::default();
-    let projects = described(&document, &mut identifiers);
+    let described = described(&document, &mut identifiers);
+    let ids: Vec<Option<Id>> = document
+        .packages
+        .iter()
+        .map(|package| Some(identifiers.id(package.spdx_id.as_deref()?)))
+        .collect();
+    let packages = document.packages.iter().zip(&ids);
+    let only_root = only_package(
+        &described,
+        packages
+            .clone()
+            .filter(|(package, _)| package.is_package())
+            .filter_map(|(_, id)| *id),
+    );
     let links = links(&document.relationships, &mut identifiers);
     let relations = Relations::new(&links);
     let text = String::from_utf8_lossy(bytes);
@@ -266,16 +303,11 @@ pub(super) fn parse(bytes: &[u8], version: String) -> Result<ParsedSbom> {
     );
     let mut collector = Collector::default();
     let mut references = References::default();
-    for (index, package) in document.packages.iter().enumerate() {
-        let id = package.spdx_id.as_deref().map(|id| identifiers.id(id));
-        if id.is_some_and(|id| projects.contains(&id)) {
+    for (index, (package, &id)) in packages.enumerate() {
+        if id.is_some() && id == only_root {
             continue;
         }
-        let is_package = !matches!(
-            package.primary_package_purpose.as_deref(),
-            Some("FILE" | "OPERATING-SYSTEM")
-        );
-        if !is_package {
+        if !package.is_package() {
             if let Some(id) = id {
                 references.discard(id, false);
             }
@@ -287,20 +319,10 @@ pub(super) fn parse(bytes: &[u8], version: String) -> Result<ParsedSbom> {
             &facts.package(index),
             &relations,
         ));
-        let purl = package
-            .external_refs
-            .iter()
-            .find(|reference| {
-                matches!(
-                    reference.reference_category.as_deref(),
-                    None | Some("PACKAGE-MANAGER" | "PACKAGE_MANAGER")
-                ) && reference.reference_type.as_deref() == Some("purl")
-            })
-            .and_then(|reference| reference.reference_locator.as_deref());
         let kept = collector.add(
             &package.name,
             package.version_info.clone(),
-            purl,
+            package.package_url(),
             license(package),
         );
         match (id, kept) {
@@ -310,7 +332,7 @@ pub(super) fn parse(bytes: &[u8], version: String) -> Result<ParsedSbom> {
         }
     }
     references.forget_ambiguous();
-    let (dependencies, partial) = dependency_edges(links, &projects, &references);
+    let (dependencies, partial) = dependency_edges(links, &described, &references);
     Ok(collector.finish(
         version,
         document.document_namespace,
@@ -320,7 +342,19 @@ pub(super) fn parse(bytes: &[u8], version: String) -> Result<ParsedSbom> {
     ))
 }
 
-/// The SPDX identifiers of what the document describes: the project.
+/// The package that the document describes, when there is only one: it is the project, and not a
+/// component. Several described packages are listed like the other packages, because leaving them
+/// out would lose them without a word. Packages that share an identifier are one.
+pub(super) fn only_package(
+    described: &HashSet<Id>,
+    packages: impl Iterator<Item = Id>,
+) -> Option<Id> {
+    let mut roots = packages.filter(|id| described.contains(id));
+    let first = roots.next()?;
+    roots.all(|id| id == first).then_some(first)
+}
+
+/// The SPDX identifiers of what the document describes.
 fn described<'a>(document: &'a Document, identifiers: &mut Identifiers<'a>) -> HashSet<Id> {
     let document_id = document.spdx_id.as_deref().unwrap_or("SPDXRef-DOCUMENT");
     let mut described: HashSet<Id> = document
@@ -489,12 +523,28 @@ fn links<'a>(relationships: &'a [Relationship], identifiers: &mut Identifiers<'a
 
 /// The edges between kept components, and whether links were lost through packages that are
 /// not kept (see [`ParsedSbom::dependencies_partial`]).
+///
+/// What the document describes is the project, except the packages that are components: the
+/// project depends on them directly. Without that edge, a document whose described packages are
+/// all components would have no direct dependency, and no component would have a path.
 pub(super) fn dependency_edges(
     links: Vec<Link>,
-    projects: &HashSet<Id>,
+    described: &HashSet<Id>,
     references: &References,
 ) -> (Vec<DependencyEdge>, bool) {
-    let mut edges = BTreeSet::new();
+    let is_project = |id: &Id| {
+        described.contains(id)
+            && !references.resolved.contains_key(id)
+            && !references.ambiguous.contains(id)
+    };
+    let mut edges: BTreeSet<DependencyEdge> = described
+        .iter()
+        .filter_map(|id| references.resolved.get(id))
+        .map(|purl| DependencyEdge {
+            parent: None,
+            child: purl.clone(),
+        })
+        .collect();
     // The identifiers relationships lead to and from, to tell whether a path went through a
     // package that is not kept.
     let mut entered = HashSet::new();
@@ -507,18 +557,18 @@ pub(super) fn dependency_edges(
     {
         // `NONE` and `NOASSERTION` are not packages: a link to one of them leads nowhere, so it
         // must not make its other end look like a path through a package that is not kept.
-        if projects.contains(&child) || parent.is_special() || child.is_special() {
+        if is_project(&child) || parent.is_special() || child.is_special() {
             continue;
         }
         left.insert(parent);
         entered.insert(child);
-        if containment && projects.contains(&parent) {
+        if containment && is_project(&parent) {
             continue;
         }
         let Some(child) = references.resolved.get(&child) else {
             continue;
         };
-        let parent = if projects.contains(&parent) {
+        let parent = if is_project(&parent) {
             None
         } else {
             match references.resolved.get(&parent) {
