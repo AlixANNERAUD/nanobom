@@ -44,7 +44,7 @@
 //! version of a package.
 
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     str::FromStr,
     sync::Arc,
 };
@@ -74,6 +74,10 @@ pub const SPECIFICATION_VERSION: &str = "1.6";
 
 /// At most this many statements are listed in an import's outcome; all are counted.
 const MAXIMUM_LISTED_STATEMENTS: usize = 500;
+
+/// The most findings listed for one statement target in the outcome of an import. The counts of
+/// the outcome include the others.
+pub const MAXIMUM_LISTED_FINDINGS: usize = 100;
 
 /// A CycloneDX VEX document, as exported. Field names follow the CycloneDX JSON schema.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -715,11 +719,11 @@ fn percent_decode(value: &str) -> Option<String> {
 
 /// A package URL without qualifiers and subpath, the part findings are matched on. `None` when
 /// it does not parse.
-fn match_key(purl: &str) -> Option<(String, bool)> {
+fn match_key(purl: &str) -> Option<(Arc<str>, bool)> {
     let mut parsed = PackageUrl::from_str(purl).ok()?;
     let versioned = parsed.version().is_some();
     parsed.clear_qualifiers().without_subpath();
-    Some((parsed.to_string(), versioned))
+    Some((parsed.to_string().into(), versioned))
 }
 
 /// What an import did with one target of one statement.
@@ -753,7 +757,8 @@ pub struct StatementOutcome {
     pub component: Option<String>,
     pub state: State,
     pub result: StatementResult,
-    /// The findings the statement matched (ignored now or before).
+    /// The first findings the statement matched (at most [`MAXIMUM_LISTED_FINDINGS`]), ignored
+    /// now or before.
     pub findings: Vec<i64>,
 }
 
@@ -827,6 +832,55 @@ fn reason(statement: &Statement) -> String {
     }
 }
 
+/// The open and ignored findings of one vulnerability in one component: one for each form of the
+/// package URL, which differ in qualifiers and subpath.
+#[derive(Default)]
+struct FindingGroup {
+    /// All of them, in ascending order.
+    ids: Vec<i64>,
+    /// Those still to ignore. The first statement that covers the group takes them.
+    open: Vec<findings::Model>,
+}
+
+/// The findings of one component, by package URL without qualifiers and subpath.
+#[derive(Default)]
+struct ComponentFindings {
+    /// By vulnerability identifier.
+    groups: BTreeMap<String, FindingGroup>,
+    /// The keys of `groups` by identifier or alias in lower case.
+    names: HashMap<String, BTreeSet<String>>,
+}
+
+impl ComponentFindings {
+    /// The keys of the groups that one of these identifiers, in lower case, names. Reads the
+    /// smaller of the two sets, since either can be large.
+    fn named(&self, identifiers: &BTreeSet<String>) -> BTreeSet<String> {
+        if identifiers.len() < self.names.len() {
+            identifiers
+                .iter()
+                .filter_map(|identifier| self.names.get(identifier))
+                .flatten()
+                .cloned()
+                .collect()
+        } else {
+            self.names
+                .iter()
+                .filter(|(name, _)| identifiers.contains(*name))
+                .flat_map(|(_, groups)| groups)
+                .cloned()
+                .collect()
+        }
+    }
+}
+
+/// The findings that one statement covers in one component.
+#[derive(Default)]
+struct Coverage {
+    count: usize,
+    /// The first ones, at most [`MAXIMUM_LISTED_FINDINGS`].
+    listed: Vec<i64>,
+}
+
 async fn apply(
     database: &(impl ConnectionTrait + TransactionTrait),
     token: &upload_tokens::Model,
@@ -850,26 +904,33 @@ async fn apply(
             .map(|finding| finding.vulnerability_id.as_str()),
     )
     .await?;
-    // Findings by package URL without qualifiers, each with its identifiers in lower case.
-    let mut by_component: HashMap<String, Vec<(findings::Model, BTreeSet<String>)>> =
-        HashMap::new();
+    let mut components: HashMap<Arc<str>, ComponentFindings> = HashMap::new();
     for finding in candidates {
         let Some((key, _)) = match_key(&finding.purl) else {
             continue;
         };
-        let identifiers = std::iter::once(finding.vulnerability_id.as_str())
-            .chain(
-                facts
-                    .get(&finding.vulnerability_id)
-                    .into_iter()
-                    .flat_map(|facts| facts.aliases.iter().map(String::as_str)),
-            )
-            .map(str::to_ascii_lowercase)
-            .collect();
-        by_component
-            .entry(key)
-            .or_default()
-            .push((finding, identifiers));
+        let component = components.entry(key).or_default();
+        if !component.groups.contains_key(&finding.vulnerability_id) {
+            let aliases = facts
+                .get(&finding.vulnerability_id)
+                .into_iter()
+                .flat_map(|facts| facts.aliases.iter().map(String::as_str));
+            for name in std::iter::once(finding.vulnerability_id.as_str()).chain(aliases) {
+                component
+                    .names
+                    .entry(name.to_ascii_lowercase())
+                    .or_default()
+                    .insert(finding.vulnerability_id.clone());
+            }
+        }
+        let group = component
+            .groups
+            .entry(finding.vulnerability_id.clone())
+            .or_default();
+        group.ids.push(finding.id);
+        if Status::parse(&finding.status) == Status::Open {
+            group.open.push(finding);
+        }
     }
 
     let mut outcome = ImportOutcome {
@@ -892,7 +953,7 @@ async fn apply(
         }
     }
     // The match keys of the targets: many statements can name the same component.
-    let mut keys: HashMap<&str, Option<(String, bool)>> = HashMap::new();
+    let mut keys: HashMap<&str, Option<(Arc<str>, bool)>> = HashMap::new();
     for statement in statements {
         let vulnerability = statement
             .identifiers
@@ -924,6 +985,8 @@ async fn apply(
             .iter()
             .map(|id| id.to_ascii_lowercase())
             .collect();
+        // The components this statement already covered: its targets can repeat them.
+        let mut covered: HashMap<Arc<str>, Coverage> = HashMap::new();
         for target in &statement.targets {
             if !ignores {
                 record(
@@ -947,46 +1010,57 @@ async fn apply(
                 );
                 continue;
             };
-            if !versioned {
+            if !*versioned {
                 record(
                     &mut outcome,
                     outcome_for(Some(target), StatementResult::NoVersion, Vec::new()),
                 );
                 continue;
             }
-            let mut matched = Vec::new();
             let mut ignored_now = 0;
-            for (finding, finding_identifiers) in by_component.get_mut(key).into_iter().flatten() {
-                if finding_identifiers.is_disjoint(&identifiers) {
-                    continue;
+            if !covered.contains_key(key) {
+                let mut coverage = Coverage::default();
+                if let Some(component) = components.get_mut(key) {
+                    for name in component.named(&identifiers) {
+                        let Some(group) = component.groups.get_mut(&name) else {
+                            continue;
+                        };
+                        coverage.count += group.ids.len();
+                        coverage
+                            .listed
+                            .extend(group.ids.iter().take(MAXIMUM_LISTED_FINDINGS));
+                        for finding in std::mem::take(&mut group.open) {
+                            crate::findings::mark_ignored(
+                                &transaction,
+                                finding,
+                                IgnoredBy::UploadToken(token.id),
+                                &reason(statement),
+                                statement.justification,
+                                None,
+                            )
+                            .await?;
+                            ignored_now += 1;
+                        }
+                    }
                 }
-                matched.push(finding.id);
-                if Status::parse(&finding.status) == Status::Open {
-                    crate::findings::mark_ignored(
-                        &transaction,
-                        finding.clone(),
-                        IgnoredBy::UploadToken(token.id),
-                        &reason(statement),
-                        statement.justification,
-                        None,
-                    )
-                    .await?;
-                    // Later statements about the same finding see it ignored.
-                    finding.status = Status::Ignored.as_str().to_owned();
-                    ignored_now += 1;
-                } else {
-                    outcome.already_ignored += 1;
-                }
+                coverage.listed.sort_unstable();
+                coverage.listed.truncate(MAXIMUM_LISTED_FINDINGS);
+                covered.insert(key.clone(), coverage);
             }
+            let coverage = &covered[key];
+            outcome.already_ignored += coverage.count - ignored_now;
             outcome.ignored += ignored_now;
-            let result = if matched.is_empty() {
+            let result = if coverage.count == 0 {
                 StatementResult::NoMatchingFinding
             } else if ignored_now > 0 {
                 StatementResult::Ignored
             } else {
                 StatementResult::AlreadyIgnored
             };
-            record(&mut outcome, outcome_for(Some(target), result, matched));
+            record(
+                &mut outcome,
+                outcome_for(Some(target), result, coverage.listed.clone()),
+            );
         }
     }
     transaction.commit().await?;

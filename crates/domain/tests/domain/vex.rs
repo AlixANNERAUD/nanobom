@@ -676,6 +676,111 @@ async fn outcomes_cut_long_identifiers() {
 }
 
 #[tokio::test]
+async fn outcomes_list_the_first_findings_and_count_all() {
+    let fixture = fixture().await;
+    let database = &fixture.database;
+    let mut covered = Vec::new();
+    for variant in 0..=vex::MAXIMUM_LISTED_FINDINGS {
+        covered.push(
+            finding(
+                database,
+                fixture.project,
+                &format!("pkg:npm/lodash@4.17.20?variant={variant}"),
+                "GHSA-aaaa-aaaa-aaaa",
+                &[],
+                Status::Open,
+            )
+            .await,
+        );
+    }
+    let token = token(database, &fixture.owner, fixture.organization, None).await;
+    let statements = vex::parse(&vex_document(&[(
+        "GHSA-aaaa-aaaa-aaaa",
+        &[],
+        "not_affected",
+        Some("code_not_present"),
+        None,
+        &["lodash", "lodash"],
+    )]))
+    .unwrap();
+    let outcome = vex::import(database, &token, "acme", "web", None, &statements)
+        .await
+        .unwrap();
+    assert_eq!(outcome.ignored, covered.len());
+    assert_eq!(outcome.already_ignored, covered.len());
+    for result in &outcome.results {
+        assert_eq!(result.findings, covered[..vex::MAXIMUM_LISTED_FINDINGS]);
+    }
+    let last = *covered.last().unwrap();
+    assert_eq!(status(database, last).await.status, "ignored");
+}
+
+#[tokio::test]
+async fn a_statement_counts_each_finding_once() {
+    let fixture = fixture().await;
+    let database = &fixture.database;
+    // Two records of the same vulnerability: they share an alias.
+    let mut covered = Vec::new();
+    for (id, status) in [
+        ("GHSA-bbbb-bbbb-bbbb", Status::Ignored),
+        ("GHSA-aaaa-aaaa-aaaa", Status::Open),
+    ] {
+        covered.push(
+            finding(
+                database,
+                fixture.project,
+                "pkg:npm/lodash@4.17.20",
+                id,
+                &["CVE-2021-23337"],
+                status,
+            )
+            .await,
+        );
+    }
+    let unrelated = finding(
+        database,
+        fixture.project,
+        "pkg:npm/lodash@4.17.20",
+        "GHSA-cccc-cccc-cccc",
+        &[],
+        Status::Open,
+    )
+    .await;
+    let token = token(database, &fixture.owner, fixture.organization, None).await;
+    // The first statement names one record twice, by its identifier and by the alias.
+    let statement = (
+        "CVE-2021-23337",
+        &["GHSA-aaaa-aaaa-aaaa"][..],
+        "not_affected",
+        Some("code_not_present"),
+        None,
+        &["lodash", "pkg:npm/lodash@4.17.20?arch=x64"][..],
+    );
+    let statements = vex::parse(&vex_document(&[statement, statement])).unwrap();
+    let outcome = vex::import(database, &token, "acme", "web", None, &statements)
+        .await
+        .unwrap();
+    assert_eq!(outcome.ignored, 1);
+    // One in the first target, then both in each of the three others.
+    assert_eq!(outcome.already_ignored, 7);
+    assert_eq!(outcome.skipped, 0);
+    let results: Vec<_> = outcome.results.iter().map(|result| result.result).collect();
+    assert_eq!(
+        results,
+        [
+            StatementResult::Ignored,
+            StatementResult::AlreadyIgnored,
+            StatementResult::AlreadyIgnored,
+            StatementResult::AlreadyIgnored,
+        ]
+    );
+    for result in &outcome.results {
+        assert_eq!(result.findings, covered);
+    }
+    assert_eq!(status(database, unrelated).await.status, "open");
+}
+
+#[tokio::test]
 async fn tokens_and_members_reach_only_their_projects() {
     let fixture = fixture().await;
     let database = &fixture.database;
