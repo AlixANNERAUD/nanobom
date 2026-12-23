@@ -639,6 +639,13 @@ async fn a_confirmed_candidate_counts_from_awareness_and_records_reports() {
     assert!(!early_warning.provisional);
     assert_eq!(early_warning.due_at, Some(earlier + TimeDelta::hours(24)));
     assert_eq!(early_warning.sent_at, Some(sent_at));
+    // The detection time is later than the recorded one: it moves the deadlines later.
+    let detected_at = detail.candidate.detected_at;
+    let result = reporting::confirm(database, member, id, Some(detected_at), None).await;
+    assert!(matches!(
+        result,
+        Err(Error::Invalid(Problem::ReportingReasonRequired))
+    ));
     reporting::confirm(database, member, id, None, None)
         .await
         .unwrap();

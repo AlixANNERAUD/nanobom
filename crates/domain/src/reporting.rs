@@ -803,12 +803,12 @@ fn required_reason(reason: &str) -> Result<String> {
 }
 
 /// Refuses a time in the future: each time a person enters (awareness, measure, report sent)
-/// has already happened.
+/// has already happened. Returns it in UTC, because timestamps are compared as text on SQLite.
 fn past(time: DateTime<FixedOffset>) -> Result<DateTime<FixedOffset>> {
     if time > Utc::now() {
         return Err(Error::invalid(Problem::TimeInFuture));
     }
-    Ok(time)
+    Ok(time.to_utc().fixed_offset())
 }
 
 /// Loads a candidate for a change and checks [`Permission::ManageReporting`] in its project's
@@ -860,8 +860,8 @@ async fn confirmed(
 
 /// Confirms that a report is due and sets the time of awareness: `aware_at`, or when `None` the
 /// time recorded before a dismissal, or the detection time. The time must not be in the future;
-/// it may be before detection, when the manufacturer knew earlier. A time after detection moves
-/// the deadlines later than nanobom's own, so it needs a reason. Requires
+/// it may be before detection, when the manufacturer knew earlier. A time that moves the deadlines
+/// later, after the time recorded before or else after detection, needs a reason. Requires
 /// [`Permission::ManageReporting`]; only an undecided candidate can be confirmed
 /// ([`Problem::OnlyCandidateCanBeConfirmed`]).
 pub async fn confirm(
@@ -878,12 +878,11 @@ pub async fn confirm(
     if State::parse(&candidate.state) != State::Candidate {
         return Err(Error::conflict(Problem::OnlyCandidateCanBeConfirmed));
     }
-    if aware_at.is_some_and(|aware_at| aware_at > candidate.detected_at) && reason.is_none() {
+    let current = candidate.aware_at.unwrap_or(candidate.detected_at);
+    let aware_at = aware_at.unwrap_or(current);
+    if aware_at > current && reason.is_none() {
         return Err(Error::invalid(Problem::ReportingReasonRequired));
     }
-    let aware_at = aware_at
-        .or(candidate.aware_at)
-        .unwrap_or(candidate.detected_at);
     let mut active: reporting_candidates::ActiveModel = candidate.into();
     active.state = Set(State::Confirmed.as_str().to_owned());
     active.aware_at = Set(Some(aware_at));
