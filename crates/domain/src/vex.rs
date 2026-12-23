@@ -46,6 +46,7 @@
 use std::{
     collections::{BTreeSet, HashMap},
     str::FromStr,
+    sync::Arc,
 };
 
 use chrono::{DateTime, FixedOffset, SecondsFormat, Utc};
@@ -567,8 +568,10 @@ impl State {
 pub struct Target {
     /// The reference as written in the document.
     pub reference: String,
-    /// The package URL it resolves to, if any.
-    pub purl: Option<String>,
+    /// The package URL it resolves to, if any, at most
+    /// [`inventory::MAXIMUM_PACKAGE_URL_LENGTH`] bytes as written. The targets that name a
+    /// component of the document share its package URL.
+    pub purl: Option<Arc<str>>,
 }
 
 /// One analysed vulnerability of a CycloneDX document.
@@ -659,13 +662,17 @@ pub(crate) fn statements(bom: &Bom) -> Vec<Statement> {
         .collect()
 }
 
-/// `bom-ref` to package URL, for every component of a document, nested ones included.
-fn collect_references(components: &[Component], references: &mut HashMap<String, String>) {
+/// `bom-ref` to package URL, for every component of a document, nested ones included. A package
+/// URL that is too long for the inventory is left out here too.
+fn collect_references(components: &[Component], references: &mut HashMap<String, Arc<str>>) {
     for component in components {
         if let (Some(reference), Some(purl)) = (&component.bom_ref, &component.purl) {
-            references
-                .entry(reference.clone())
-                .or_insert_with(|| purl.to_string());
+            let purl = purl.to_string();
+            if purl.len() <= inventory::MAXIMUM_PACKAGE_URL_LENGTH {
+                references
+                    .entry(reference.clone())
+                    .or_insert_with(|| purl.into());
+            }
         }
         if let Some(children) = &component.components {
             collect_references(&children.0, references);
@@ -676,17 +683,16 @@ fn collect_references(components: &[Component], references: &mut HashMap<String,
 /// The package URL an `affects[].ref` points to: a component of the document, or the reference
 /// itself when it is a package URL. A BOM-Link (`urn:cdx:serial/version#ref`) points to an
 /// element of another document, read the same way from its percent-encoded fragment.
-fn resolve(reference: &str, references: &HashMap<String, String>) -> Option<String> {
+fn resolve(reference: &str, references: &HashMap<String, Arc<str>>) -> Option<Arc<str>> {
     let reference = match reference.strip_prefix("urn:cdx:") {
         Some(link) => percent_decode(link.split_once('#')?.1)?,
         None => reference.to_owned(),
     };
     references.get(&reference).cloned().or_else(|| {
-        reference
-            .starts_with("pkg:")
+        (reference.starts_with("pkg:") && reference.len() <= inventory::MAXIMUM_PACKAGE_URL_LENGTH)
             .then(|| PackageUrl::from_str(&reference).ok())
             .flatten()
-            .map(|purl| purl.to_string())
+            .map(|purl| purl.to_string().into())
     })
 }
 
@@ -728,7 +734,8 @@ pub enum StatementResult {
     NoMatchingFinding,
     /// The state does not ignore findings (`resolved`, `exploitable`, `in_triage`…).
     Informational,
-    /// The reference names neither a component of the document nor a package URL.
+    /// The reference names neither a component of the document nor a package URL, or the package
+    /// URL is longer than [`inventory::MAXIMUM_PACKAGE_URL_LENGTH`] bytes.
     UnresolvedReference,
     /// The package URL has no version, so it would match every version of the package.
     NoVersion,

@@ -33,9 +33,29 @@ fn sbom_document(name: &str) -> Vec<u8> {
 
 fn edge(parent: Option<&str>, child: &str) -> DependencyEdge {
     DependencyEdge {
-        parent: parent.map(str::to_owned),
-        child: child.to_owned(),
+        parent: parent.map(Into::into),
+        child: child.into(),
     }
+}
+
+/// The edges that name a component hold one copy of its package URL.
+pub fn assert_package_urls_are_shared(sbom: &ParsedSbom) {
+    let mut seen: Vec<&Arc<str>> = Vec::new();
+    let mut shared = 0;
+    for purl in sbom
+        .dependencies
+        .iter()
+        .flat_map(|edge| edge.parent.iter().chain([&edge.child]))
+    {
+        match seen.iter().find(|known| **known == purl) {
+            Some(known) => {
+                assert!(Arc::ptr_eq(known, purl), "{purl} is copied");
+                shared += 1;
+            }
+            None => seen.push(purl),
+        }
+    }
+    assert!(shared > 0, "no component has several edges");
 }
 
 /// `shop` depends on `web-framework` -> `template-engine` -> `lodash`, on `left-pad`, and on a
@@ -229,6 +249,12 @@ fn shop_spdx() -> serde_json::Value {
 }
 
 #[test]
+fn edges_share_package_urls() {
+    assert_package_urls_are_shared(&parse(&shop_document()));
+    assert_package_urls_are_shared(&parse(&shop_spdx()));
+}
+
+#[test]
 fn spdx_relationships_follow_the_same_rules() {
     let spdx = parse(&shop_spdx());
     // The same edges, except the project's to `left-pad`, which nothing links to another
@@ -352,7 +378,7 @@ fn spdx_generators_give_what_their_relationships_allow() {
         .dependencies
         .iter()
         .filter(|edge| edge.parent.is_none())
-        .map(|edge| edge.child.as_str())
+        .map(|edge| &*edge.child)
         .collect();
     assert_eq!(
         direct,

@@ -166,7 +166,7 @@ nothing. The whole import is one transaction.
 | `already_ignored` | The covered findings were already ignored |
 | `no_matching_finding` | No open or ignored finding of the project version is covered |
 | `informational` | The state does not ignore findings |
-| `unresolved_reference` | The reference is neither a `bom-ref` of the document nor a package URL |
+| `unresolved_reference` | The reference is neither a `bom-ref` of the document nor a package URL, or its package URL is longer than 2,048 bytes |
 | `no_version` | The package URL has no version |
 | `no_target` | `affects` is empty |
 

@@ -10,8 +10,9 @@
 //!
 //! Components are identified by their package URL (purl), the only identifier OSV can match.
 //! Components without a valid purl, or whose purl gives a version requirement (`^1.2`) rather
-//! than a version, are counted and reported back to CI as skipped; files and the operating
-//! system entry are ignored altogether. Two components with the same purl are stored once.
+//! than a version, are counted and reported back to CI as skipped, and so are those whose purl is
+//! longer than [`MAXIMUM_PACKAGE_URL_LENGTH`]; files and the operating system entry are ignored
+//! altogether. Two components with the same purl are stored once.
 //!
 //! The SBOM's dependency graph is kept with the components, between the components stored: see
 //! [`crate::dependencies`] for what is derived from it and how incomplete graphs are handled.
@@ -28,6 +29,7 @@
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     str::FromStr,
+    sync::Arc,
 };
 
 use chrono::{NaiveDate, Utc};
@@ -94,6 +96,12 @@ pub const SUPPORTED_VEX_VERSIONS: [&str; 4] = ["1.4", "1.5", "1.6", "1.7"];
 /// At most this many skipped components are listed in an upload's response; all are counted.
 const MAXIMUM_LISTED_SKIPPED_COMPONENTS: usize = 100;
 
+/// A component whose package URL is longer than this many bytes, as written or in canonical form,
+/// is skipped. The value leaves room for the qualifiers that generators write, and keeps the
+/// entries of the database indexes on package URLs below the limit of PostgreSQL (about 2,700
+/// bytes).
+pub const MAXIMUM_PACKAGE_URL_LENGTH: usize = 2048;
+
 /// A component's license longer than this many characters is dropped (stored as unknown), so
 /// an SBOM cannot bloat the database with license texts pasted as names. It is dropped rather
 /// than cut: a truncated expression would name other licenses than the SBOM does.
@@ -102,7 +110,8 @@ pub const MAXIMUM_LICENSE_LENGTH: usize = 1000;
 /// A component of an SBOM, identified by its package URL.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InventoryComponent {
-    /// The package URL in canonical form, qualifiers included.
+    /// The package URL in canonical form, qualifiers included, at most
+    /// [`MAXIMUM_PACKAGE_URL_LENGTH`] bytes.
     pub purl: String,
     /// The package URL sent to OSV: without qualifiers or subpath.
     pub query_purl: String,
@@ -122,7 +131,7 @@ pub struct InventoryComponent {
 pub struct SkippedComponent {
     pub name: String,
     pub version: Option<String>,
-    /// Why, in English: no package URL, or why it did not parse.
+    /// Why, in English: no package URL, or why it is not usable.
     pub reason: String,
 }
 
@@ -159,13 +168,14 @@ pub struct ParsedSbom {
     pub quality: Option<Report>,
 }
 
-/// An edge of an SBOM's dependency graph, between package URLs in canonical form.
+/// An edge of an SBOM's dependency graph, between package URLs in canonical form. The edges of a
+/// component share its package URL: a graph has many more edges than components.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct DependencyEdge {
     /// The component that depends on `child`; `None` for the project itself (the CycloneDX
     /// `metadata.component`, the package an SPDX document describes).
-    pub parent: Option<String>,
-    pub child: String,
+    pub parent: Option<Arc<str>>,
+    pub child: Arc<str>,
 }
 
 /// Parses a CycloneDX, SPDX 2 or SPDX 3 JSON document, telling them apart by their content,
@@ -393,7 +403,7 @@ pub(crate) fn read_vex(document: &[u8]) -> Result<Bom> {
 #[derive(Debug, Default)]
 struct References {
     /// `bom-ref` to package URL, for the components kept.
-    resolved: HashMap<String, String>,
+    resolved: HashMap<String, Arc<str>>,
     /// `bom-ref`s of components that are not kept for lack of a usable package URL.
     unstored: HashSet<String>,
     /// `bom-ref`s given to several components with different package URLs (or to one kept and
@@ -403,18 +413,16 @@ struct References {
 }
 
 impl References {
-    fn keep(&mut self, reference: &str, purl: &str) {
+    fn keep(&mut self, reference: &str, purl: Arc<str>) {
         if self.unstored.contains(reference)
             || self
                 .resolved
                 .get(reference)
-                .is_some_and(|known| known != purl)
+                .is_some_and(|known| *known != purl)
         {
             self.ambiguous.insert(reference.to_owned());
         }
-        self.resolved
-            .entry(reference.to_owned())
-            .or_insert_with(|| purl.to_owned());
+        self.resolved.entry(reference.to_owned()).or_insert(purl);
     }
 
     fn skip(&mut self, reference: &str) {
@@ -587,7 +595,7 @@ fn collect(components: &[Component], collector: &mut Collector, references: &mut
             let kept = collector.add(&component.name, version, purl.as_deref(), license);
             if let Some(reference) = &component.bom_ref {
                 match kept {
-                    Some(purl) => references.keep(reference, &purl),
+                    Some(purl) => references.keep(reference, purl),
                     None => references.skip(reference),
                 }
             }
@@ -616,12 +624,14 @@ impl Collector {
         version: Option<String>,
         purl: Option<&str>,
         license: Option<String>,
-    ) -> Option<String> {
+    ) -> Option<Arc<str>> {
         match inventory_component(purl) {
             Ok(mut inventory) => {
                 inventory.license = license;
-                let purl = inventory.purl.clone();
-                self.by_purl.entry(purl.clone()).or_insert(inventory);
+                let purl = Arc::from(inventory.purl.as_str());
+                self.by_purl
+                    .entry(inventory.purl.clone())
+                    .or_insert(inventory);
                 Some(purl)
             }
             Err(reason) => {
@@ -663,6 +673,10 @@ impl Collector {
 
 fn inventory_component(purl: Option<&str>) -> std::result::Result<InventoryComponent, String> {
     let purl = purl.ok_or_else(|| "no package URL".to_owned())?;
+    let too_long = || format!("package URL longer than {MAXIMUM_PACKAGE_URL_LENGTH} bytes");
+    if purl.len() > MAXIMUM_PACKAGE_URL_LENGTH {
+        return Err(too_long());
+    }
     let mut parsed = PackageUrl::from_str(purl)
         .map_err(|error| format!("invalid package URL {purl:?}: {error}"))?;
     if let Some(version) = parsed.version() {
@@ -680,6 +694,11 @@ fn inventory_component(purl: Option<&str>) -> std::result::Result<InventoryCompo
                 .map_err(|error| format!("invalid package URL {purl:?}: {error}"))?;
         }
     }
+    // The canonical form encodes more characters than a document may have done.
+    let canonical = parsed.to_string();
+    if canonical.len() > MAXIMUM_PACKAGE_URL_LENGTH {
+        return Err(too_long());
+    }
     let mut query = parsed.clone();
     query.clear_qualifiers().without_subpath();
     let name = match parsed.namespace() {
@@ -687,7 +706,7 @@ fn inventory_component(purl: Option<&str>) -> std::result::Result<InventoryCompo
         None => parsed.name().to_owned(),
     };
     Ok(InventoryComponent {
-        purl: parsed.to_string(),
+        purl: canonical,
         query_purl: query.to_string(),
         ecosystem: parsed.ty().to_owned(),
         name,
@@ -1023,9 +1042,9 @@ async fn store_dependencies(
     let rows: Vec<component_dependencies::ActiveModel> = dependencies
         .iter()
         .filter_map(|edge| {
-            let child = *identifiers.get(&edge.child)?;
+            let child = *identifiers.get(&*edge.child)?;
             let parent = match &edge.parent {
-                Some(purl) => Some(*identifiers.get(purl)?),
+                Some(purl) => Some(*identifiers.get(&**purl)?),
                 None => None,
             };
             Some(component_dependencies::ActiveModel {
