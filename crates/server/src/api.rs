@@ -74,8 +74,8 @@ use nanobom_entity::upload_tokens;
 use nanobom_osv::Severity;
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
-use std::time::Duration;
-use tokio::sync::OwnedSemaphorePermit;
+use std::{sync::Arc, time::Duration};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use crate::{
     runner::{RunRequest, Waited},
@@ -190,12 +190,27 @@ pub(crate) async fn parse_document<T: Send + 'static>(
     document: Bytes,
     parse: fn(&[u8]) -> nanobom_domain::Result<T>,
 ) -> Result<nanobom_domain::Result<T>, tokio::task::JoinError> {
-    let _permit = state
-        .sbom_parsing
-        .acquire()
+    run_blocking(&state.sbom_parsing, move || parse(&document)).await
+}
+
+/// Runs `work` on the blocking thread pool with a permit of `limit`. The error is a `work` that
+/// panicked.
+///
+/// The permit belongs to `work`, not to the caller: blocking work continues when the future
+/// that waits for it is dropped, and the permit must stay taken until the work returns.
+async fn run_blocking<T: Send + 'static>(
+    limit: &Arc<Semaphore>,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, tokio::task::JoinError> {
+    let permit = Arc::clone(limit)
+        .acquire_owned()
         .await
         .expect("the semaphore is never closed");
-    tokio::task::spawn_blocking(move || parse(&document)).await
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        work()
+    })
+    .await
 }
 
 /// The active token of the `Authorization` header, if it may upload: anything else is `401`,
@@ -460,7 +475,7 @@ const WAITING_UPLOADS_RETRY_AFTER_SECONDS: u64 = 30;
 /// send it again unchanged.
 fn waiting_slot(state: &AppState) -> Result<OwnedSemaphorePermit, ApiError> {
     // The semaphore is never closed, so the only failure is that no permit is left.
-    std::sync::Arc::clone(&state.waiting_uploads)
+    Arc::clone(&state.waiting_uploads)
         .try_acquire_owned()
         .map_err(|_| ApiError {
             retry_after: Some(WAITING_UPLOADS_RETRY_AFTER_SECONDS),
@@ -827,7 +842,36 @@ async fn upload_sbom(
 
 #[cfg(test)]
 mod tests {
+    use std::sync::mpsc;
+
     use super::*;
+
+    #[tokio::test]
+    async fn blocking_work_keeps_its_permit_when_the_caller_stops_waiting() {
+        let limit = Arc::new(Semaphore::new(1));
+        let (started, mut has_started) = tokio::sync::mpsc::unbounded_channel();
+        let (finish, may_finish) = mpsc::channel::<()>();
+        let caller = tokio::spawn({
+            let limit = Arc::clone(&limit);
+            async move {
+                run_blocking(&limit, move || {
+                    started.send(()).unwrap();
+                    // An error means that the test failed and dropped the sender.
+                    let _ = may_finish.recv();
+                })
+                .await
+            }
+        });
+        has_started.recv().await.unwrap();
+
+        caller.abort();
+        assert!(caller.await.unwrap_err().is_cancelled());
+        assert_eq!(limit.available_permits(), 0, "the work still runs");
+
+        finish.send(()).unwrap();
+        let freed = tokio::time::timeout(Duration::from_secs(10), limit.acquire()).await;
+        assert!(freed.is_ok(), "the permit is free when the work returns");
+    }
 
     #[test]
     fn fail_on_takes_a_list() {
