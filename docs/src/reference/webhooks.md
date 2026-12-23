@@ -428,7 +428,9 @@ exploited option, since every candidate is actively exploited:
 - the reports whose deadline is less than its [reminder lead](cra-reporting.md#deadlines) away,
   or passed, and not recorded as sent (`reason`: the report).
 
-nanobom prepares them after each run and every five minutes.
+nanobom prepares them after each run and every five minutes. One candidate has one entry for each
+reason, with the same `url`, for example when two of its reports are overdue. The headline of a
+chat message or an email counts the candidates.
 
 ```json
 {
