@@ -761,6 +761,7 @@ mod tests {
             image_tag: Some("ghcr.io/acme/web:1.0".to_owned()),
             component_count: 3,
             components_without_purl: 1,
+            quality: None,
         });
         data.counts = SeverityCounts {
             critical: 1,
