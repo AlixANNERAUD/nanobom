@@ -1153,6 +1153,9 @@ pub struct ReportingCandidateData {
     /// The viewer may change the candidate (members and above).
     pub can_manage: bool,
     pub drafts: Vec<ReportingDraft>,
+    /// The server's time when the page was prepared, shown next to the time fields so that
+    /// nobody enters a local time as UTC.
+    pub now: DateTime<FixedOffset>,
 }
 
 #[cfg(test)]

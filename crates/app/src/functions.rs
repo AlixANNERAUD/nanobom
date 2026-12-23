@@ -23,6 +23,8 @@
 
 use leptos::prelude::*;
 
+#[cfg(feature = "ssr")]
+use crate::components::format_time;
 use crate::model::*;
 #[cfg(feature = "ssr")]
 use crate::server::{actor, back, context, failure, finish, redirect_with};
@@ -1827,6 +1829,7 @@ pub async fn load_reporting_candidate(
             .collect(),
         can_manage: detail.can_manage,
         drafts,
+        now: chrono::Utc::now().fixed_offset(),
     })
 }
 
@@ -1861,5 +1864,207 @@ pub async fn set_reporting(organization: String, enabled: String) -> Result<(), 
         Err(error) => Err(error),
     };
     finish(result, &fallback);
+    Ok(())
+}
+
+/// Reads a time entered in a `datetime-local` field, in UTC. `Ok(None)` when blank.
+#[cfg(feature = "ssr")]
+fn utc_time(value: Option<&str>) -> Result<Option<chrono::DateTime<chrono::FixedOffset>>, String> {
+    let Some(value) = value.map(str::trim).filter(|value| !value.is_empty()) else {
+        return Ok(None);
+    };
+    ["%Y-%m-%dT%H:%M", "%Y-%m-%dT%H:%M:%S"]
+        .iter()
+        .find_map(|format| chrono::NaiveDateTime::parse_from_str(value, format).ok())
+        .map(|time| Some(time.and_utc().fixed_offset()))
+        .ok_or_else(|| crate::t!("notices.invalid_time").to_owned())
+}
+
+/// Reads a mandatory time, or sends the browser back with an error.
+#[cfg(feature = "ssr")]
+fn required_time(value: &str, fallback: &str) -> Option<chrono::DateTime<chrono::FixedOffset>> {
+    match utc_time(Some(value)) {
+        Ok(Some(time)) => Some(time),
+        Ok(None) => {
+            back(Err(crate::t!("notices.invalid_time").to_owned()), fallback);
+            None
+        }
+        Err(error) => {
+            back(Err(error), fallback);
+            None
+        }
+    }
+}
+
+/// The page of a reporting candidate, where its forms return when the browser does not send the
+/// page they were on. The list of organizations when the actor cannot read the candidate.
+#[cfg(feature = "ssr")]
+async fn candidate_page(
+    database: &sea_orm::DatabaseConnection,
+    actor: &nanobom_domain::access::Actor,
+    candidate: i64,
+) -> String {
+    match nanobom_domain::reporting::detail(database, actor, candidate).await {
+        Ok(detail) => format!(
+            "/organizations/{}/reporting/{candidate}",
+            detail.organization_slug
+        ),
+        Err(_) => "/organizations".to_owned(),
+    }
+}
+
+#[server(endpoint = "confirm_reporting_candidate")]
+pub async fn confirm_reporting_candidate(
+    candidate: i64,
+    aware_at: Option<String>,
+    reason: Option<String>,
+) -> Result<(), ServerFnError> {
+    let actor = actor().await?;
+    let database = &context()?.database;
+    let fallback = &candidate_page(database, &actor, candidate).await;
+    let aware_at = match utc_time(aware_at.as_deref()) {
+        Ok(aware_at) => aware_at,
+        Err(error) => {
+            back(Err(error), fallback);
+            return Ok(());
+        }
+    };
+    let confirmed = nanobom_domain::reporting::confirm(
+        database,
+        &actor,
+        candidate,
+        aware_at,
+        reason.as_deref(),
+    )
+    .await;
+    // The notice gives the time the deadlines count from, which may be the detection time or a
+    // time recorded before.
+    let result = match confirmed {
+        Ok(()) => nanobom_domain::reporting::detail(database, &actor, candidate)
+            .await
+            .map(|detail| {
+                let time = detail.candidate.aware_at.map(format_time);
+                crate::tf!(
+                    "notices.reporting_confirmed",
+                    time = time.unwrap_or_default()
+                )
+            }),
+        Err(error) => Err(error),
+    };
+    finish(result, fallback);
+    Ok(())
+}
+
+#[server(endpoint = "dismiss_reporting_candidate")]
+pub async fn dismiss_reporting_candidate(
+    candidate: i64,
+    reason: String,
+) -> Result<(), ServerFnError> {
+    let actor = actor().await?;
+    let database = &context()?.database;
+    let result = nanobom_domain::reporting::dismiss(database, &actor, candidate, &reason)
+        .await
+        .map(|()| crate::t!("notices.reporting_dismissed").to_owned());
+    finish(result, &candidate_page(database, &actor, candidate).await);
+    Ok(())
+}
+
+#[server(endpoint = "reopen_reporting_candidate")]
+pub async fn reopen_reporting_candidate(
+    candidate: i64,
+    reason: String,
+) -> Result<(), ServerFnError> {
+    let actor = actor().await?;
+    let database = &context()?.database;
+    let result = nanobom_domain::reporting::reopen(database, &actor, candidate, &reason)
+        .await
+        .map(|()| crate::t!("notices.reporting_reopened").to_owned());
+    finish(result, &candidate_page(database, &actor, candidate).await);
+    Ok(())
+}
+
+#[server(endpoint = "change_reporting_awareness")]
+pub async fn change_reporting_awareness(
+    candidate: i64,
+    aware_at: String,
+    reason: String,
+) -> Result<(), ServerFnError> {
+    let actor = actor().await?;
+    let database = &context()?.database;
+    let fallback = &candidate_page(database, &actor, candidate).await;
+    let Some(aware_at) = required_time(&aware_at, fallback) else {
+        return Ok(());
+    };
+    let result =
+        nanobom_domain::reporting::change_awareness(database, &actor, candidate, aware_at, &reason)
+            .await
+            .map(|()| {
+                let time = format_time(aware_at);
+                crate::tf!("notices.reporting_awareness_changed", time = time)
+            });
+    finish(result, fallback);
+    Ok(())
+}
+
+#[server(endpoint = "record_reporting_measure")]
+pub async fn record_reporting_measure(
+    candidate: i64,
+    available_at: String,
+    note: Option<String>,
+) -> Result<(), ServerFnError> {
+    let actor = actor().await?;
+    let database = &context()?.database;
+    let fallback = &candidate_page(database, &actor, candidate).await;
+    let Some(available_at) = required_time(&available_at, fallback) else {
+        return Ok(());
+    };
+    let result = nanobom_domain::reporting::record_measure(
+        database,
+        &actor,
+        candidate,
+        available_at,
+        note.as_deref(),
+    )
+    .await
+    .map(|()| {
+        let due = available_at + nanobom_domain::reporting::FINAL_REPORT_DELAY;
+        crate::tf!(
+            "notices.reporting_measure_recorded",
+            time = format_time(available_at),
+            due = format_time(due)
+        )
+    });
+    finish(result, fallback);
+    Ok(())
+}
+
+#[server(endpoint = "record_reporting_report")]
+pub async fn record_reporting_report(
+    candidate: i64,
+    step: String,
+    sent_at: String,
+    note: Option<String>,
+) -> Result<(), ServerFnError> {
+    use nanobom_domain::reporting::{self, Step};
+    let actor = actor().await?;
+    let database = &context()?.database;
+    let fallback = &candidate_page(database, &actor, candidate).await;
+    let Some(step) = Step::parse(&step) else {
+        back(Err(crate::t!("notices.invalid_step").to_owned()), fallback);
+        return Ok(());
+    };
+    let Some(sent_at) = required_time(&sent_at, fallback) else {
+        return Ok(());
+    };
+    let result =
+        reporting::record_report(database, &actor, candidate, step, sent_at, note.as_deref())
+            .await
+            .map(|()| {
+                crate::tf!(
+                    "notices.reporting_report_recorded",
+                    time = format_time(sent_at)
+                )
+            });
+    finish(result, fallback);
     Ok(())
 }

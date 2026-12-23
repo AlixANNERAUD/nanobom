@@ -745,7 +745,15 @@
       "other": "Reporting turned on; {count} candidates detected."
     },
     "reporting_disabled": "Reporting turned off; existing candidates stay.",
-    "invalid_switch": "Choose to turn reporting on or off."
+    "invalid_switch": "Choose to turn reporting on or off.",
+    "reporting_confirmed": "Candidate confirmed: the deadlines count from {time}.",
+    "reporting_dismissed": "Candidate dismissed.",
+    "reporting_reopened": "Candidate reopened.",
+    "reporting_awareness_changed": "Time of awareness changed to {time}.",
+    "reporting_measure_recorded": "Corrective measure available since {time}: the final report is due by {due}.",
+    "reporting_report_recorded": "Report recorded as sent at {time}.",
+    "invalid_time": "Enter a date and time.",
+    "invalid_step": "Choose a report."
   },
   "reporting": {
     "title": "CRA reporting",
@@ -809,6 +817,21 @@
       "other": "{count} fields to complete."
     },
     "history": "History",
-    "by": "by {user}"
+    "by": "by {user}",
+    "aware_at_hint": "Leave it empty to use the time recorded before, or else the detection time. Set an earlier time when the organization knew before; a later time needs a reason.",
+    "utc_hint": "In UTC, not your local time. It is now {now}.",
+    "reason": "Reason",
+    "reason_optional": "Reason (optional)",
+    "dismiss_reason": "Why no report is due",
+    "note": "Note (optional), for example the reference on the platform",
+    "confirm": "Confirm: a report is due",
+    "dismiss": "Dismiss",
+    "reopen": "Reopen",
+    "report": "Report",
+    "sent_at": "Sent",
+    "record_report": "Record the report as sent",
+    "record_measure": "Record the measure",
+    "change_awareness": "Change the time of awareness",
+    "decisions": "Decisions"
   }
 }

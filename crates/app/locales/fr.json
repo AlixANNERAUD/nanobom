@@ -745,7 +745,15 @@
       "other": "Signalement activé ; {count} candidats détectés."
     },
     "reporting_disabled": "Signalement désactivé ; les candidats existants restent.",
-    "invalid_switch": "Choisissez d’activer ou de désactiver le signalement."
+    "invalid_switch": "Choisissez d’activer ou de désactiver le signalement.",
+    "reporting_confirmed": "Candidat confirmé : les échéances comptent depuis le {time}.",
+    "reporting_dismissed": "Candidat écarté.",
+    "reporting_reopened": "Candidat rouvert.",
+    "reporting_awareness_changed": "Heure de prise de connaissance modifiée : {time}.",
+    "reporting_measure_recorded": "Mesure corrective disponible depuis le {time} : le rapport final est dû avant le {due}.",
+    "reporting_report_recorded": "Rapport enregistré comme envoyé le {time}.",
+    "invalid_time": "Saisissez une date et une heure.",
+    "invalid_step": "Choisissez un rapport."
   },
   "reporting": {
     "title": "Signalement CRA",
@@ -809,6 +817,21 @@
       "other": "{count} champs à compléter."
     },
     "history": "Historique",
-    "by": "par {user}"
+    "by": "par {user}",
+    "aware_at_hint": "Laissez vide pour utiliser l’heure déjà enregistrée ou, à défaut, l’heure de détection. Indiquez une heure antérieure si l’organisation le savait avant ; une heure postérieure nécessite une raison.",
+    "utc_hint": "En UTC, pas en heure locale. Il est maintenant {now}.",
+    "reason": "Raison",
+    "reason_optional": "Raison (facultative)",
+    "dismiss_reason": "Pourquoi aucun rapport n’est dû",
+    "note": "Note (facultative), par exemple la référence sur la plateforme",
+    "confirm": "Confirmer : un rapport est dû",
+    "dismiss": "Écarter",
+    "reopen": "Rouvrir",
+    "report": "Rapport",
+    "sent_at": "Envoyé",
+    "record_report": "Enregistrer le rapport comme envoyé",
+    "record_measure": "Enregistrer la mesure",
+    "change_awareness": "Modifier l’heure de prise de connaissance",
+    "decisions": "Décisions"
   }
 }

@@ -1,5 +1,5 @@
 //! Reporting under the EU Cyber Resilience Act (Article 14): the candidates of an organization,
-//! and the page of one candidate with its deadlines, history and the pre-filled text
+//! and the page of one candidate with its deadlines, decisions, history and the pre-filled text
 //! of its reports. Every control is a plain form; the domain checks each action again.
 
 use leptos::prelude::*;
@@ -9,7 +9,11 @@ use crate::{
     components::{
         Empty, Heading, Loaded, Page, PageTitle, StatusBadge, action, format_time, ui::*,
     },
-    functions::{SetReporting, load_reporting, load_reporting_candidate},
+    functions::{
+        ChangeReportingAwareness, ConfirmReportingCandidate, DismissReportingCandidate,
+        RecordReportingMeasure, RecordReportingReport, ReopenReportingCandidate, SetReporting,
+        load_reporting, load_reporting_candidate,
+    },
     model::{ReportingCandidateData, ReportingCandidateRow, ReportingData, ReportingDeadline},
     t, tf, tp,
 };
@@ -194,6 +198,104 @@ pub fn ReportingPage() -> impl IntoView {
     }
 }
 
+/// A `datetime-local` field in UTC.
+#[component]
+fn TimeField(
+    #[prop(into)] label: String,
+    /// The current time, in the hint.
+    #[prop(into)]
+    now: String,
+    #[prop(into)] id: String,
+    #[prop(into)] name: String,
+    #[prop(optional)] required: bool,
+) -> impl IntoView {
+    view! {
+        <Field label input_id=id.clone() hint=tf!("reporting.utc_hint", now = now)>
+            <input id=id name=name type="datetime-local" class=format!("{INPUT} w-fit") required=required />
+        </Field>
+    }
+}
+
+/// A reason or a note.
+#[component]
+fn TextField(
+    #[prop(into)] label: String,
+    #[prop(into)] id: String,
+    #[prop(into)] name: String,
+    #[prop(optional)] required: bool,
+) -> impl IntoView {
+    view! {
+        <Field label input_id=id.clone()>
+            <textarea id=id name=name class=TEXTAREA required=required></textarea>
+        </Field>
+    }
+}
+
+/// The forms that fit the candidate's state.
+#[component]
+fn Decisions(page: ReportingCandidateData) -> impl IntoView {
+    let candidate = page.candidate.id.to_string();
+    let now = format_time(page.now);
+    let dismiss = view! {
+        <form method="post" action={action::<DismissReportingCandidate>()} class="grid gap-4">
+            <input type="hidden" name="candidate" value=candidate.clone() />
+            <TextField label=t!("reporting.dismiss_reason") id="dismiss-reason" name="reason" required=true />
+            <div><Button variant=ButtonVariant::Secondary>{t!("reporting.dismiss")}</Button></div>
+        </form>
+    };
+    match page.candidate.state.as_str() {
+        "candidate" => view! {
+            <form method="post" action={action::<ConfirmReportingCandidate>()} class="grid gap-4">
+                <input type="hidden" name="candidate" value=candidate.clone() />
+                <TimeField now=now.clone() label=t!("reporting.aware_at") id="confirm-aware-at" name="aware_at" />
+                <p class="text-muted-foreground text-sm">{t!("reporting.aware_at_hint")}</p>
+                <TextField label=t!("reporting.reason_optional") id="confirm-reason" name="reason" />
+                <div><Button>{t!("reporting.confirm")}</Button></div>
+            </form>
+            {dismiss}
+        }
+        .into_any(),
+        "confirmed" => view! {
+            <form method="post" action={action::<RecordReportingReport>()} class="grid gap-4">
+                <input type="hidden" name="candidate" value=candidate.clone() />
+                <Field label=t!("reporting.report") input_id="report-step">
+                    <select id="report-step" name="step" class=format!("{SELECT} w-fit")>
+                        {["early_warning", "notification", "final_report"]
+                            .into_iter()
+                            .map(|step| view! { <option value=step>{step_label(step)}</option> })
+                            .collect_view()}
+                    </select>
+                </Field>
+                <TimeField now=now.clone() label=t!("reporting.sent_at") id="report-sent-at" name="sent_at" required=true />
+                <TextField label=t!("reporting.note") id="report-note" name="note" />
+                <div><Button>{t!("reporting.record_report")}</Button></div>
+            </form>
+            <form method="post" action={action::<RecordReportingMeasure>()} class="grid gap-4">
+                <input type="hidden" name="candidate" value=candidate.clone() />
+                <TimeField now=now.clone() label=t!("reporting.measure_at") id="measure-at" name="available_at" required=true />
+                <TextField label=t!("reporting.note") id="measure-note" name="note" />
+                <div><Button variant=ButtonVariant::Secondary>{t!("reporting.record_measure")}</Button></div>
+            </form>
+            <form method="post" action={action::<ChangeReportingAwareness>()} class="grid gap-4">
+                <input type="hidden" name="candidate" value=candidate.clone() />
+                <TimeField now=now.clone() label=t!("reporting.aware_at") id="awareness-at" name="aware_at" required=true />
+                <TextField label=t!("reporting.reason") id="awareness-reason" name="reason" required=true />
+                <div><Button variant=ButtonVariant::Secondary>{t!("reporting.change_awareness")}</Button></div>
+            </form>
+            {dismiss}
+        }
+        .into_any(),
+        _ => view! {
+            <form method="post" action={action::<ReopenReportingCandidate>()} class="grid gap-4">
+                <input type="hidden" name="candidate" value=candidate />
+                <TextField label=t!("reporting.reason") id="reopen-reason" name="reason" required=true />
+                <div><Button variant=ButtonVariant::Secondary>{t!("reporting.reopen")}</Button></div>
+            </form>
+        }
+        .into_any(),
+    }
+}
+
 #[component]
 pub fn ReportingCandidatePage() -> impl IntoView {
     let params = use_params_map();
@@ -212,6 +314,15 @@ pub fn ReportingCandidatePage() -> impl IntoView {
                 render={|page: ReportingCandidateData| {
                     let candidate = page.candidate.clone();
                     let back = format!("/organizations/{}/reporting", page.organization_slug);
+                    let decisions = page.can_manage.then({
+                        let page = page.clone();
+                        move || view! {
+                            <Card>
+                                <CardHeader><CardTitle>{t!("reporting.decisions")}</CardTitle></CardHeader>
+                                <CardContent><div class="grid gap-8"><Decisions page /></div></CardContent>
+                            </Card>
+                        }
+                    });
                     let evidence = page
                         .evidence
                         .iter()
@@ -325,6 +436,7 @@ pub fn ReportingCandidatePage() -> impl IntoView {
                             <CardHeader><CardTitle>{t!("reporting.findings")}</CardTitle></CardHeader>
                             <CardContent>{findings}</CardContent>
                         </Card>
+                        {decisions}
                         <Card>
                             <CardHeader>
                                 <CardTitle>{t!("reporting.drafts")}</CardTitle>
