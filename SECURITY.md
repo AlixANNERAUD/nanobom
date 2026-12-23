@@ -9,18 +9,20 @@ Only the latest release gets security fixes. To get a fix, update to the latest 
 Do not open a public issue or pull request for a vulnerability.
 
 [Report it privately](https://github.com/AlixANNERAUD/nanobom/security/advisories/new) on GitHub. You
-need a GitHub account. Only you and the maintainer can read the report.
+need a GitHub account. The report is not public.
 
 Include, if you can:
 
 - the version of nanobom (the About page shows it) and how you installed it;
-- the access that the attack needs: none, an API token and its scope, or an account and its role;
+- the access that the attack needs: none, an API token and its scope, or an account and its
+  role in the organization;
 - the steps or a small document that show the problem;
 - the effect that you observed.
 
 Do not include real secrets or the SBOM of a private product.
 
-The maintainer answers in the report. After a release with the fix, the problem is published as a
+One person maintains nanobom, so an answer can take some days. The answer comes in the report. After
+a release with the fix, the problem is normally published as a
 [security advisory](https://github.com/AlixANNERAUD/nanobom/security/advisories), with your name if you
 want it.
 
