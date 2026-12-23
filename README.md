@@ -243,6 +243,8 @@ toolchain (`mise install`, then `mise run check` for what CI runs); pull request
 changelog are made. See [develop and contribute](https://alixanneraud.github.io/nanobom/how-to/develop.html)
 and [RELEASING.md](RELEASING.md).
 
+Report a vulnerability privately, not in an issue: see [SECURITY.md](SECURITY.md).
+
 ## License
 
 [Apache-2.0](LICENSE).
