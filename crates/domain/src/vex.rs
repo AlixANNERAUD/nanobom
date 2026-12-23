@@ -746,7 +746,8 @@ pub enum StatementResult {
 /// One target of one statement, and what the import did with it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StatementOutcome {
-    /// The statement's vulnerability identifier.
+    /// The statement's vulnerability identifier, cut to 200 characters: every target of the
+    /// statement repeats it.
     pub vulnerability: String,
     /// The `affects[].ref`, as written.
     pub component: Option<String>,
@@ -890,8 +891,14 @@ async fn apply(
             outcome.results.push(result);
         }
     }
+    // The match keys of the targets: many statements can name the same component.
+    let mut keys: HashMap<&str, Option<(String, bool)>> = HashMap::new();
     for statement in statements {
-        let vulnerability = statement.identifiers.first().cloned().unwrap_or_default();
+        let vulnerability = statement
+            .identifiers
+            .first()
+            .map(|identifier| inventory::capped(identifier))
+            .unwrap_or_default();
         let ignores = matches!(statement.state, State::NotAffected | State::FalsePositive);
         let outcome_for =
             |component: Option<&Target>, result: StatementResult, findings: Vec<i64>| {
@@ -925,7 +932,11 @@ async fn apply(
                 );
                 continue;
             }
-            let Some((key, versioned)) = target.purl.as_deref().and_then(match_key) else {
+            let key = target
+                .purl
+                .as_deref()
+                .and_then(|purl| keys.entry(purl).or_insert_with(|| match_key(purl)).as_ref());
+            let Some((key, versioned)) = key else {
                 record(
                     &mut outcome,
                     outcome_for(
@@ -945,7 +956,7 @@ async fn apply(
             }
             let mut matched = Vec::new();
             let mut ignored_now = 0;
-            for (finding, finding_identifiers) in by_component.get_mut(&key).into_iter().flatten() {
+            for (finding, finding_identifiers) in by_component.get_mut(key).into_iter().flatten() {
                 if finding_identifiers.is_disjoint(&identifiers) {
                     continue;
                 }
