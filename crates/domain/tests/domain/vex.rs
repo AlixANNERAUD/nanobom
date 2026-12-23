@@ -1,6 +1,6 @@
 //! VEX: exporting a project's findings as CycloneDX and importing statements from one.
 
-use std::str::FromStr;
+use std::{str::FromStr, sync::Arc};
 
 use chrono::Utc;
 use cyclonedx_bom::{
@@ -752,4 +752,34 @@ fn sboms_carry_their_analysed_vulnerabilities() {
         sbom.vex[0].targets[0].purl.as_deref(),
         Some("pkg:npm/lodash@4.17.20")
     );
+}
+
+#[test]
+fn targets_share_package_urls_and_leave_out_those_that_are_too_long() {
+    let long = format!(
+        "pkg:npm/minimist@1.2.0?note={}",
+        "a".repeat(inventory::MAXIMUM_PACKAGE_URL_LENGTH)
+    );
+    let mut document: Value = serde_json::from_slice(&vex_document(&[(
+        "GHSA-aaaa-aaaa-aaaa",
+        &[],
+        "not_affected",
+        None,
+        None,
+        &["lodash", "lodash", "minimist", &long],
+    )]))
+    .unwrap();
+    document["components"].as_array_mut().unwrap().push(
+        json!({ "type": "library", "bom-ref": "minimist", "name": "minimist", "purl": long }),
+    );
+    let statements = vex::parse(&serde_json::to_vec(&document).unwrap()).unwrap();
+    let purls: Vec<_> = statements[0]
+        .targets
+        .iter()
+        .map(|target| target.purl.as_ref())
+        .collect();
+    let [Some(first), Some(second), None, None] = purls[..] else {
+        panic!("expected two package URLs, got {purls:?}");
+    };
+    assert!(Arc::ptr_eq(first, second));
 }

@@ -5,6 +5,8 @@ use std::{sync::mpsc, thread, time::Duration};
 use nanobom_domain::{documents::SPDX_MEDIA_TYPE, error::Error, inventory, problem::Problem};
 use serde_json::{Value, json};
 
+use crate::dependencies::assert_package_urls_are_shared;
+
 const BASE: &str = "https://example.org/spdx/web-1.0";
 const CONTEXT: &str = "https://spdx.org/rdf/3.0.1/spdx-context.jsonld";
 
@@ -80,6 +82,11 @@ pub fn parse_in_time(document: &Value) -> inventory::ParsedSbom {
 }
 
 #[test]
+fn edges_share_package_urls() {
+    assert_package_urls_are_shared(&parse(&document()));
+}
+
+#[test]
 fn packages_licenses_and_dependencies_are_read() {
     let sbom = parse(&document());
     assert_eq!(sbom.specification_version, "SPDX-3.0.1");
@@ -106,7 +113,7 @@ fn packages_licenses_and_dependencies_are_read() {
     let edges: Vec<(Option<&str>, &str)> = sbom
         .dependencies
         .iter()
-        .map(|edge| (edge.parent.as_deref(), edge.child.as_str()))
+        .map(|edge| (edge.parent.as_deref(), &*edge.child))
         .collect();
     assert_eq!(
         edges,
@@ -222,7 +229,7 @@ fn relationship(kind: &str, from: Value, to: Value) -> Value {
 fn edges(sbom: &inventory::ParsedSbom) -> Vec<(Option<&str>, &str)> {
     sbom.dependencies
         .iter()
-        .map(|edge| (edge.parent.as_deref(), edge.child.as_str()))
+        .map(|edge| (edge.parent.as_deref(), &*edge.child))
         .collect()
 }
 

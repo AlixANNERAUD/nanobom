@@ -358,6 +358,52 @@ fn version_requirements_are_skipped_in_every_format() {
 }
 
 #[test]
+fn package_urls_that_are_too_long_are_skipped_in_every_format() {
+    let limit = inventory::MAXIMUM_PACKAGE_URL_LENGTH;
+    let purl = |length: usize| {
+        let start = "pkg:npm/ava@1.0.0?note=";
+        format!("{start}{}", "a".repeat(length - start.len()))
+    };
+    let documents = |purl: &str| {
+        [
+            json!({"bomFormat": "CycloneDX", "specVersion": "1.6", "version": 1,
+                "components": [{"type": "library", "name": "ava", "purl": purl}]})
+            .to_string()
+            .into_bytes(),
+            spdx(
+                json!([spdx_package("SPDXRef-ava", "ava", Some(purl))]),
+                json!([]),
+            ),
+            json!({"@context": "https://spdx.org/rdf/3.0.1/spdx-context.jsonld",
+                "@graph": [{"type": "software_Package", "spdxId": "https://example.org/ava",
+                    "name": "ava", "software_packageUrl": purl}]})
+            .to_string()
+            .into_bytes(),
+        ]
+    };
+
+    let longest = purl(limit);
+    for document in documents(&longest) {
+        let sbom = inventory::parse(&document).unwrap();
+        assert_eq!(purls(&sbom), [longest.as_str()]);
+        assert_eq!(sbom.skipped_count, 0);
+    }
+
+    // The canonical form of the second one encodes each `é` with six characters.
+    let encoded = format!("pkg:npm/ava@1.0.0?note={}", "é".repeat(limit / 4));
+    assert!(encoded.len() < limit);
+    for purl in [purl(limit + 1), encoded] {
+        for document in documents(&purl) {
+            let sbom = inventory::parse(&document).unwrap();
+            assert!(sbom.components.is_empty());
+            assert_eq!(sbom.skipped_count, 1);
+            assert_eq!(sbom.skipped[0].name, "ava");
+            assert_eq!(sbom.skipped[0].reason, "package URL longer than 2048 bytes");
+        }
+    }
+}
+
+#[test]
 fn versions_are_not_mistaken_for_requirements() {
     for (purl, version) in [
         // Debian versions contain a tilde, and epochs a colon.

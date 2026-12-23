@@ -37,6 +37,7 @@
 use std::{
     borrow::Cow,
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
+    sync::Arc,
 };
 
 use serde::{Deserialize, Deserializer, de::IgnoredAny};
@@ -412,7 +413,7 @@ impl<'a> Texts<'a> {
 #[derive(Default)]
 pub(super) struct References {
     /// `SPDXID` to package URL, for the packages kept.
-    resolved: HashMap<Id, String>,
+    resolved: HashMap<Id, Arc<str>>,
     /// `SPDXID`s of packages without a usable package URL.
     skipped: HashSet<Id>,
     /// `SPDXID`s of packages not kept, skipped or not packages at all (files, the operating
@@ -425,7 +426,7 @@ pub(super) struct References {
 }
 
 impl References {
-    pub(super) fn keep(&mut self, id: Id, purl: String) {
+    pub(super) fn keep(&mut self, id: Id, purl: Arc<str>) {
         if self.dropped.contains(&id) || self.resolved.get(&id).is_some_and(|known| *known != purl)
         {
             self.ambiguous.insert(id);
@@ -538,12 +539,12 @@ pub(super) fn dependency_edges(
     // flat list of every package of a lock file does not make them all direct dependencies.
     let linked: HashSet<&str> = edges
         .iter()
-        .filter_map(|edge| Some([edge.parent.as_deref()?, edge.child.as_str()]))
+        .filter_map(|edge| Some([edge.parent.as_deref()?, &*edge.child]))
         .flatten()
         .collect();
     let edges = edges
         .iter()
-        .filter(|edge| edge.parent.is_some() || linked.contains(edge.child.as_str()))
+        .filter(|edge| edge.parent.is_some() || linked.contains(&*edge.child))
         .cloned()
         .collect();
 
