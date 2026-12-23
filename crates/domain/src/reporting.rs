@@ -46,6 +46,7 @@
 use std::collections::{BTreeSet, HashMap};
 
 use chrono::{DateTime, FixedOffset, TimeDelta, Utc};
+use embedded_i18n::{Locale, t};
 use nanobom_entity::{
     findings, organizations, project_versions, projects, reporting_candidates, reporting_events,
 };
@@ -60,8 +61,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     access::{Actor, Permission, Reader},
+    email::Language,
     error::{Error, Result},
-    exploitation::{self, Evidence, QUERY_CHUNK, vulnerability_facts},
+    exploitation::{self, Evidence, ExploitationSource, QUERY_CHUNK, vulnerability_facts},
     findings::{Justification, Status},
     problem::Problem,
 };
@@ -1070,4 +1072,184 @@ pub async fn record_report(
     record(&transaction, candidate_id, kind, actor, change).await?;
     transaction.commit().await?;
     Ok(())
+}
+
+/// One field of a pre-filled report.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DraftField {
+    /// What the field asks, in the draft's language.
+    pub label: String,
+    /// What nanobom knows; `None` when a person has to complete it.
+    pub value: Option<String>,
+    /// A fact that helps to complete a field without answering it, for example the time a
+    /// measure became available where the field asks what the measure is.
+    pub hint: Option<String>,
+}
+
+/// The text of one report, to copy into the single reporting platform.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Draft {
+    pub step: Step,
+    pub fields: Vec<DraftField>,
+}
+
+impl Draft {
+    /// The draft as plain text, one `label: value` line per field, with `to_complete` in
+    /// place of an unknown value, followed by its hint in parentheses.
+    pub fn text(&self, to_complete: &str) -> String {
+        self.fields
+            .iter()
+            .map(|field| match (&field.value, &field.hint) {
+                (Some(value), _) => format!("{}: {value}", field.label),
+                (None, Some(hint)) => format!("{}: {to_complete} ({hint})", field.label),
+                (None, None) => format!("{}: {to_complete}", field.label),
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+}
+
+/// What the person writes where a draft has no value, in a language.
+pub fn to_complete(language: Language) -> &'static str {
+    t!("reporting.to_complete", locale = language.locale())
+}
+
+/// The pre-filled text of the three reports of a candidate, in a language. Each field of
+/// Article 14(2) gets what nanobom knows, or `None`. A field that nanobom can only help with
+/// (the measure, the severity and impact, the malicious actor) stays `None`, with the fact as
+/// its hint. Computed when read, so it follows the latest data; nanobom never submits it.
+pub fn drafts(detail: &CandidateDetail, language: Language) -> Vec<Draft> {
+    let locale = language.locale();
+    let candidate = &detail.candidate;
+    let field = |key: &str, value: Option<String>| DraftField {
+        label: label(key, locale),
+        value,
+        hint: None,
+    };
+    let to_complete = |key: &str, hint: Option<String>| DraftField {
+        label: label(key, locale),
+        value: None,
+        hint,
+    };
+    let product = Some(candidate.project_name.clone());
+    let vulnerability = Some(match &detail.summary {
+        Some(summary) => format!("{}: {}", candidate.vulnerability_id, summary),
+        None => candidate.vulnerability_id.clone(),
+    });
+    let aware_at = candidate.aware_at.map(crate::chat::utc);
+    let evidence = (!detail.evidence.is_empty()).then(|| {
+        detail
+            .evidence
+            .iter()
+            .map(|evidence| {
+                let source = match evidence.source {
+                    ExploitationSource::Kev => t!("reporting.sources.kev", locale = locale),
+                    ExploitationSource::Euvd => t!("reporting.sources.euvd", locale = locale),
+                };
+                match evidence.since {
+                    Some(since) => t!(
+                        "reporting.evidence_since",
+                        source = source,
+                        identifier = evidence.identifier,
+                        since = since,
+                        locale = locale
+                    )
+                    .to_string(),
+                    None => format!("{source}: {}", evidence.identifier),
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("; ")
+    });
+    // The general nature of the vulnerability and of its exploitation: the record's summary and
+    // the evidence.
+    let nature = [detail.summary.clone(), evidence.clone()]
+        .into_iter()
+        .flatten()
+        .reduce(|summary, evidence| format!("{summary}. {evidence}"));
+    let components = (!detail.findings.is_empty()).then(|| {
+        detail
+            .findings
+            .iter()
+            .map(|finding| match finding.version.as_str() {
+                "" => finding.purl.clone(),
+                version => format!("{} ({version})", finding.purl),
+            })
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect::<Vec<_>>()
+            .join(", ")
+    });
+    let measure = candidate.measure_available_at.map(|available| {
+        t!(
+            "reporting.measure_available",
+            time = crate::chat::utc(available),
+            locale = locale
+        )
+        .to_string()
+    });
+    let severity = detail.cvss_score.map(|score| {
+        t!(
+            "reporting.cvss",
+            score = format!("{score:.1}"),
+            locale = locale
+        )
+        .to_string()
+    });
+    let actor = detail
+        .evidence
+        .iter()
+        .any(|evidence| evidence.ransomware)
+        .then(|| t!("reporting.ransomware", locale = locale).to_owned());
+    Step::ALL
+        .into_iter()
+        .map(|step| {
+            let fields = match step {
+                Step::EarlyWarning => vec![
+                    field("product", product.clone()),
+                    field("vulnerability", vulnerability.clone()),
+                    field("aware_at", aware_at.clone()),
+                    field("evidence", evidence.clone()),
+                    field("member_states", None),
+                ],
+                Step::Notification => vec![
+                    field("product", product.clone()),
+                    field("vulnerability", vulnerability.clone()),
+                    field("components", components.clone()),
+                    field("nature", nature.clone()),
+                    to_complete("measures_taken", measure.clone()),
+                    field("user_measures", None),
+                    field("sensitivity", None),
+                ],
+                Step::FinalReport => vec![
+                    field("product", product.clone()),
+                    field("description", vulnerability.clone()),
+                    to_complete("severity", severity.clone()),
+                    to_complete("malicious_actor", actor.clone()),
+                    to_complete("security_update", measure.clone()),
+                ],
+            };
+            Draft { step, fields }
+        })
+        .collect()
+}
+
+fn label(key: &str, locale: Locale) -> String {
+    match key {
+        "product" => t!("reporting.fields.product", locale = locale),
+        "vulnerability" => t!("reporting.fields.vulnerability", locale = locale),
+        "aware_at" => t!("reporting.fields.aware_at", locale = locale),
+        "evidence" => t!("reporting.fields.evidence", locale = locale),
+        "member_states" => t!("reporting.fields.member_states", locale = locale),
+        "components" => t!("reporting.fields.components", locale = locale),
+        "nature" => t!("reporting.fields.nature", locale = locale),
+        "measures_taken" => t!("reporting.fields.measures_taken", locale = locale),
+        "user_measures" => t!("reporting.fields.user_measures", locale = locale),
+        "sensitivity" => t!("reporting.fields.sensitivity", locale = locale),
+        "description" => t!("reporting.fields.description", locale = locale),
+        "severity" => t!("reporting.fields.severity", locale = locale),
+        "malicious_actor" => t!("reporting.fields.malicious_actor", locale = locale),
+        _ => t!("reporting.fields.security_update", locale = locale),
+    }
+    .to_owned()
 }
