@@ -8,7 +8,9 @@ use nanobom_domain::{
     email::Language,
     exploitation::ExploitationSource,
     findings::Status,
-    memberships, notifications, organizations, projects,
+    memberships,
+    notifications::{self, Delivery, PayloadReportingCandidate, ReportsDuePayload},
+    organizations, projects,
     reporting::{self, EventKind, State, Step},
     testing, tokens,
     users::{self, NewUser},
@@ -1007,17 +1009,16 @@ async fn sent_reports_and_dismissed_candidates_are_not_reminded() {
     let deliveries = notifications::reports_due_deliveries(database, false, later, &url, false)
         .await
         .unwrap();
-    let reasons: Vec<&str> = deliveries[0]
-        .payload
-        .candidates
-        .iter()
-        .map(|candidate| candidate.reason.as_str())
-        .collect();
-    assert_eq!(reasons, ["notification", "final_report"]);
+    // Confirmed before any preparation: a person already saw it, so it is not announced.
+    assert_eq!(reasons(&deliveries), ["notification", "final_report"]);
     assert!(!deliveries[0].payload.candidates[0].provisional);
+    assert!(deliveries[0].payload.candidates[0].overdue);
     // Rendered for Slack when queued.
     let body = notifications::Payload::render(&deliveries[0].payload, notifications::Format::Slack);
-    assert!(body.contains("vulnerability notification due"), "{body}");
+    assert!(
+        body.contains("vulnerability notification overdue since"),
+        "{body}"
+    );
 
     let (fixture, id) = with_candidate().await;
     let database = &fixture.database;
@@ -1032,4 +1033,110 @@ async fn sent_reports_and_dismissed_candidates_are_not_reminded() {
             .unwrap()
             .is_empty()
     );
+}
+
+fn reasons(deliveries: &[Delivery<ReportsDuePayload>]) -> Vec<&str> {
+    let candidates = deliveries
+        .iter()
+        .flat_map(|delivery| &delivery.payload.candidates);
+    candidates
+        .map(|candidate| candidate.reason.as_str())
+        .collect()
+}
+
+#[tokio::test]
+async fn reminders_follow_the_lead_times_and_the_moved_deadlines() {
+    let (fixture, id) = with_candidate().await;
+    let database = &fixture.database;
+    let member = &fixture.member;
+    let url = nanobom_domain::Url::parse("https://nanobom.example.org/").unwrap();
+    let due = |now| notifications::reports_due_deliveries(database, false, now, &url, false);
+    let aware = ago(TimeDelta::hours(1));
+    reporting::confirm(database, member, id, Some(aware), None)
+        .await
+        .unwrap();
+    // Without a destination the announcement is marked, and a webhook added later gets none.
+    assert!(due(Utc::now()).await.unwrap().is_empty());
+    let json = notifications::Format::Json;
+    webhook(database, &fixture.owner, fixture.acme, json).await;
+    assert!(due(Utc::now()).await.unwrap().is_empty());
+
+    // The notification is due 72 hours after awareness, reminded 24 hours before.
+    let notification = aware.to_utc() + TimeDelta::hours(48);
+    let early = due(notification - TimeDelta::minutes(1)).await.unwrap();
+    assert_eq!(reasons(&early), ["early_warning"]);
+    assert_eq!(reasons(&due(notification).await.unwrap()), ["notification"]);
+    // The final report is due 14 days after the measure, reminded 3 days before.
+    let available = ago(TimeDelta::minutes(30));
+    reporting::record_measure(database, member, id, available, None)
+        .await
+        .unwrap();
+    let final_report = available.to_utc() + TimeDelta::days(11);
+    assert!(
+        due(final_report - TimeDelta::minutes(1))
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(reasons(&due(final_report).await.unwrap()), ["final_report"]);
+
+    // A later time of awareness moves both deadlines: they are reminded again.
+    let later = ago(TimeDelta::minutes(10));
+    reporting::change_awareness(database, member, id, later, "Triage started later")
+        .await
+        .unwrap();
+    let moved = due(later.to_utc() + TimeDelta::hours(48)).await.unwrap();
+    assert_eq!(reasons(&moved), ["early_warning", "notification"]);
+}
+
+#[test]
+fn reports_due_render_for_teams_and_email() {
+    let candidate = |reason: &str| PayloadReportingCandidate {
+        project: "web".to_owned(),
+        vulnerability_id: CVE.to_owned(),
+        state: "candidate".to_owned(),
+        reason: reason.to_owned(),
+        due_at: chrono::DateTime::parse_from_rfc3339("2026-12-01T08:30:00Z").ok(),
+        provisional: true,
+        overdue: true,
+        url: "https://nanobom.example.org/organizations/acme/reporting/1".to_owned(),
+    };
+    let mut payload = ReportsDuePayload {
+        event: "reports.due".to_owned(),
+        organization: notifications::PayloadOrganization {
+            slug: "acme".to_owned(),
+            name: "Acme".to_owned(),
+            url: "https://nanobom.example.org/organizations/acme".to_owned(),
+        },
+        candidates: vec![candidate("early_warning")],
+    };
+    let email = |payload: &ReportsDuePayload, language| {
+        notifications::Payload::email(payload, language).unwrap()
+    };
+    let english = email(&payload, Language::English);
+    assert_eq!(
+        english.subject,
+        "nanobom: 1 CRA report needs attention in Acme"
+    );
+    assert!(
+        english
+            .text
+            .contains("early warning overdue since 2026-12-01 08:30 UTC"),
+        "{}",
+        english.text
+    );
+    payload.candidates.push(candidate("candidate"));
+    let french = email(&payload, Language::French);
+    assert_eq!(
+        french.subject,
+        "nanobom : 2 signalements CRA demandent votre attention dans Acme"
+    );
+    assert!(french.text.contains("alerte précoce en retard depuis le"));
+    assert!(french.text.contains("nouveau candidat au signalement"));
+    let teams = notifications::Payload::render(&payload, notifications::Format::Teams);
+    assert!(
+        teams.contains("Acme: 2 reporting candidates need attention"),
+        "{teams}"
+    );
+    assert!(teams.contains("early warning overdue since 2026-12-01 08:30 UTC (provisional"));
 }

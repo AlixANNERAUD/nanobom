@@ -634,7 +634,12 @@ fn reporting_reason(candidate: &PayloadReportingCandidate) -> String {
     } else {
         ""
     };
-    format!("{report} due{due}{provisional}")
+    let due_word = if candidate.overdue {
+        "overdue since"
+    } else {
+        "due"
+    };
+    format!("{report} {due_word}{due}{provisional}")
 }
 
 /// The Slack message of a `reports.due` document.

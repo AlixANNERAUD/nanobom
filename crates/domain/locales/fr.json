@@ -165,6 +165,7 @@
     "candidate_line": "{vulnerability} dans {project} : {reason}",
     "new_reporting_candidate": "nouveau candidat au signalement, activement exploité",
     "report_due": "{report} à envoyer avant le {time}",
+    "report_overdue": "{report} en retard depuis le {time}",
     "provisional": "provisoire, compté depuis la détection",
     "reports": {
       "early_warning": "alerte précoce",

@@ -4,9 +4,9 @@
 //! First attempts are made by the run worker right after a run; this loop only picks up what
 //! is due afterwards (retries, and deliveries whose first attempt a restart cut short). Every
 //! [`TICKS_PER_REMINDERS`] ticks it also queues the reminders of reports due soon under the
-//! Cyber Resilience Act ([`notifications::queue_reports_due`]). It
-//! attempts a few deliveries per tick, one after the other, so a receiver that hangs delays the
-//! queue by a tick rather than blocking it. Attempts claim their row first
+//! Cyber Resilience Act ([`notifications::queue_reports_due`]). It attempts a few deliveries per
+//! tick, one after the other, so a receiver that hangs delays the queue by a tick rather than
+//! blocking it. Attempts claim their row first
 //! ([`deliveries::claim`]), so the loop and the worker never post the same delivery at once.
 
 use std::time::Duration;

@@ -1505,16 +1505,19 @@ fn log(row: &webhook_deliveries::Model, channel: Channel, attempt: &Attempt) {
 pub struct PayloadReportingCandidate {
     pub project: String,
     pub vulnerability_id: String,
-    /// `candidate`, `confirmed`.
+    /// `candidate` or `confirmed`; a dismissed candidate is never sent.
     pub state: String,
     /// `candidate` for a new candidate, or the report whose deadline is near or passed:
     /// `early_warning`, `notification`, `final_report`.
     pub reason: String,
     /// The deadline of the report; `None` for a new candidate.
     pub due_at: Option<DateTime<FixedOffset>>,
-    /// The deadline counts from the detection time, because nobody confirmed the time of
-    /// awareness yet.
+    /// The deadline counts from the detection time, because no time of awareness is recorded
+    /// yet.
     pub provisional: bool,
+    /// The deadline had passed when the document was prepared.
+    #[serde(default)]
+    pub overdue: bool,
     pub url: String,
 }
 
@@ -1551,6 +1554,7 @@ impl Payload for ReportsDuePayload {
 async fn reminder_deliveries(
     database: &impl ConnectionTrait,
     reminders: Vec<reporting::Reminder>,
+    now: DateTime<Utc>,
     public_url: &Url,
     email: bool,
 ) -> Result<Vec<Delivery<ReportsDuePayload>>> {
@@ -1601,6 +1605,7 @@ async fn reminder_deliveries(
                         reason: reminder.reason.as_str().to_owned(),
                         due_at: deadline.and_then(|deadline| deadline.due_at),
                         provisional: deadline.is_some_and(|deadline| deadline.provisional),
+                        overdue: deadline.is_some_and(|deadline| deadline.is_overdue(now)),
                     }
                 })
                 .collect(),
@@ -1621,10 +1626,11 @@ async fn reminder_deliveries(
     Ok(deliveries)
 }
 
-/// The `reports.due` deliveries to make at `now`: new candidates when `detect` (after a run,
-/// see [`reporting::detect`]) and the reports whose deadline is near or passed (see
-/// [`reporting::reminder_lead`]). The reminders are marked as sent, also in organizations
-/// without a destination, so a destination added later does not replay them.
+/// The `reports.due` deliveries to make at `now`: the candidates not announced yet, after a
+/// detection when `detect` (after a run, see [`reporting::detect`]), and the reports whose
+/// deadline is near or passed (see [`reporting::reminder_lead`]). The announcements and
+/// reminders are marked as sent, also in organizations without a destination, so a destination
+/// added later does not replay them.
 pub async fn reports_due_deliveries(
     database: &(impl ConnectionTrait + TransactionTrait),
     detect: bool,
@@ -1632,19 +1638,18 @@ pub async fn reports_due_deliveries(
     public_url: &Url,
     email: bool,
 ) -> Result<Vec<Delivery<ReportsDuePayload>>> {
-    let created = if detect {
-        reporting::detect(database, None).await?
-    } else {
-        Vec::new()
-    };
-    let mut reminders = reporting::announcements(database, &created).await?;
+    if detect {
+        reporting::detect(database, None).await?;
+    }
+    let mut reminders = reporting::announcements(database, now).await?;
     reminders.extend(reporting::due_reminders(database, now).await?);
-    reminder_deliveries(database, reminders, public_url, email).await
+    reminder_deliveries(database, reminders, now, public_url, email).await
 }
 
 /// Prepares the `reports.due` deliveries ([`reports_due_deliveries`]) and records them in the
 /// queue, in the transaction that creates the candidates and marks the reminders: a crash
-/// cannot lose a reminder nor send it twice. Returns the ids to attempt.
+/// cannot lose a reminder, and the conditional marks keep two callers at once (the delivery
+/// loop and the run worker) from sending it twice. Returns the ids to attempt.
 pub async fn queue_reports_due(
     database: &DatabaseConnection,
     detect: bool,

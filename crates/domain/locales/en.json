@@ -165,6 +165,7 @@
     "candidate_line": "{vulnerability} in {project}: {reason}",
     "new_reporting_candidate": "new reporting candidate, actively exploited",
     "report_due": "{report} due {time}",
+    "report_overdue": "{report} overdue since {time}",
     "provisional": "provisional, counted from detection",
     "reports": {
       "early_warning": "early warning",

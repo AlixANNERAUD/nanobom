@@ -802,10 +802,12 @@ pub fn reports_due(payload: &ReportsDuePayload, language: Language) -> Message {
             };
             let reason = match (report, candidate.due_at) {
                 (Some(report), Some(due_at)) => {
-                    let mut reason = fill(
-                        t!("email.report_due", locale = locale),
-                        &[("report", report), ("time", &utc(due_at))],
-                    );
+                    let key = if candidate.overdue {
+                        t!("email.report_overdue", locale = locale)
+                    } else {
+                        t!("email.report_due", locale = locale)
+                    };
+                    let mut reason = fill(key, &[("report", report), ("time", &utc(due_at))]);
                     if candidate.provisional {
                         reason = format!("{reason} ({})", t!("email.provisional", locale = locale));
                     }
