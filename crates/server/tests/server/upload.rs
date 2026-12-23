@@ -857,3 +857,179 @@ async fn waiting_uploads_beyond_the_limit_are_refused_until_one_finishes() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["evaluation"]["status"], "succeeded", "{body}");
 }
+
+#[tokio::test]
+async fn uploads_report_the_quality_of_the_sbom() {
+    let server = server(&[]).await;
+    let token = acme_token(&server).await;
+    let (status, body) = upload_web(&server, &token, "").await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let quality = &body["quality"];
+    assert!(quality["components"].as_u64().unwrap() > 0, "{body}");
+    assert!(quality["scores"]["minimum_elements"].as_u64().unwrap() <= 100);
+    assert!(quality["scores"]["tr_03183"].as_u64().unwrap() <= 100);
+    let checks = quality["checks"].as_array().unwrap();
+    assert!(
+        checks
+            .iter()
+            .any(|check| check["id"] == "component_version"),
+        "{body}"
+    );
+}
+
+#[tokio::test]
+async fn minimum_quality_fails_uploads_that_score_lower() {
+    let server = server(&[]).await;
+    let token = acme_token(&server).await;
+    let (_, body) = upload_web(&server, &token, "").await;
+    let score = body["quality"]["scores"]["minimum_elements"]
+        .as_u64()
+        .unwrap();
+    assert!(score < 100, "the fixture is not complete: {body}");
+
+    let (status, body) = upload_web(&server, &token, &format!("?minimum_quality={score}")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.get("error").is_none(), "{body}");
+
+    let (status, body) =
+        upload_web(&server, &token, &format!("?minimum_quality={}", score + 1)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(
+        body["error"],
+        format!(
+            "the minimum_elements quality score is {score}, below the minimum {}",
+            score + 1
+        )
+    );
+    // The inventory is up to date even when the gate fails.
+    assert!(body["component_count"].as_u64().unwrap() > 0);
+    assert!(body["quality"].is_object());
+}
+
+#[tokio::test]
+async fn the_quality_gate_applies_to_the_chosen_profile_and_to_waiting_uploads() {
+    let server = server(&[]).await;
+    let token = acme_token(&server).await;
+    let (status, body) = upload_web(
+        &server,
+        &token,
+        "?minimum_quality=100&quality_profile=TR-03183",
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(
+        body["error"]
+            .as_str()
+            .unwrap()
+            .starts_with("the tr_03183 quality score is "),
+        "{body}"
+    );
+    assert!(
+        body.get("evaluation").is_none(),
+        "no wait was asked: {body}"
+    );
+
+    let (status, body) = upload_web(&server, &token, "?minimum_quality=100&fail_on=critical").await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(
+        body["error"]
+            .as_str()
+            .unwrap()
+            .starts_with("the minimum_elements quality score is "),
+        "{body}"
+    );
+    assert_eq!(body["evaluation"]["status"], "succeeded");
+
+    let (status, body) = upload_web(&server, &token, "?minimum_quality=0").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+/// The quality gate fails an SBOM that lists no component, whatever the profile says, unless
+/// the minimum is 0. A generator that found nothing must not pass a gate.
+#[tokio::test]
+async fn the_quality_gate_fails_an_sbom_without_components() {
+    let server = server(&[]).await;
+    let token = acme_token(&server).await;
+    let empty =
+        br#"{"bomFormat": "CycloneDX", "specVersion": "1.6", "version": 1, "components": []}"#;
+    let send = |query: &'static str| {
+        let request = upload(
+            &format!("/api/organizations/acme/projects/web/sbom{query}"),
+            Some(&token),
+            empty.to_vec(),
+        );
+        let server = &server;
+        async move {
+            let response = server.send(request).await;
+            (response.status(), body_json(response).await)
+        }
+    };
+    let (status, body) = send("?minimum_quality=1").await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(
+        body["error"],
+        "the SBOM lists no component, so the quality gate cannot pass"
+    );
+    assert_eq!(body["quality"]["components"], 0, "{body}");
+    let (status, body) = send("?minimum_quality=0").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+/// The score does not depend on the run: when it is too low, the answer is `409` even though
+/// the evaluation did not complete, because a retry could not pass.
+#[tokio::test]
+async fn a_quality_failure_keeps_the_conflict_status_when_the_run_fails() {
+    let server = server(&[]).await;
+    server.source.set_failing(true);
+    let token = acme_token(&server).await;
+    let (status, body) = upload_web(&server, &token, "?fail_on=critical&minimum_quality=100").await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    let error = body["error"].as_str().unwrap();
+    assert!(
+        error
+            .starts_with("the evaluation did not complete; the minimum_elements quality score is "),
+        "{body}"
+    );
+    // Without a quality failure, the failed run still answers 503.
+    let (status, body) = upload_web(&server, &token, "?fail_on=critical&minimum_quality=0").await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+}
+
+#[tokio::test]
+async fn invalid_quality_parameters_are_refused_before_storing_anything() {
+    let server = server(&[]).await;
+    let token = acme_token(&server).await;
+    for (query, message) in [
+        (
+            "?minimum_quality=101",
+            "minimum_quality must be a whole number from 0 to 100",
+        ),
+        (
+            "?minimum_quality=-1",
+            "minimum_quality must be a whole number from 0 to 100",
+        ),
+        (
+            "?minimum_quality=high",
+            "minimum_quality must be a whole number from 0 to 100",
+        ),
+        (
+            "?minimum_quality=50&quality_profile=cra",
+            "quality_profile must be minimum_elements or tr_03183",
+        ),
+        (
+            "?quality_profile=tr_03183",
+            "quality_profile needs minimum_quality",
+        ),
+    ] {
+        let (status, body) = upload_web(&server, &token, query).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{query}");
+        assert_eq!(body, json!({"error": message}), "{query}");
+    }
+    assert_eq!(
+        nanobom_entity::sbom_uploads::Entity::find()
+            .count(&server.database)
+            .await
+            .unwrap(),
+        0
+    );
+}

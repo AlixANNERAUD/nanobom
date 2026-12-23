@@ -78,7 +78,8 @@ upload call endpoints nanobom does not have:
 Those answer `404`. [Upload with Dependency-Track clients](../how-to/dependency-track-clients.md)
 says how to configure each client to stay within uploads. Failing a build on vulnerabilities is
 done with the native API's `fail_on` ([Fail CI on vulnerabilities](../how-to/fail-ci.md)),
-which answers in the same request.
+which answers in the same request. The Dependency-Track routes ignore `minimum_quality`: the
+quality gate exists only on the native API.
 
 The answers follow Dependency-Track's shapes where clients read them: `200` with a token,
 plain-text error messages that clients print to the build log, and an RFC 9457 problem for an

@@ -27,7 +27,8 @@ See [SBOM quality checks](../reference/sbom-quality.md) for the list of checks.
 Most SBOMs in use today do not meet either list. A server that refused them would make an
 upload fail for a reason that the person who runs the pipeline often cannot change: the fields
 come from the generator. nanobom accepts the document, reports what is missing and lets the
-organization decide.
+organization decide. A pipeline that wants a hard limit can set one with the `minimum_quality`
+parameter of the [upload API](../reference/upload-api.md#query-parameters).
 
 ## Why the check runs at upload time
 
