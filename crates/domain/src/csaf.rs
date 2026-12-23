@@ -80,7 +80,9 @@ pub const CSAF_VERSION: &str = "2.0";
 /// The product identifier of the version a document is about.
 const VERSION_PRODUCT: &str = "version";
 
-/// Who publishes the documents: the CSAF `document.publisher`, always of category `vendor`.
+/// Who publishes documents: the CSAF `document.publisher`, always of category `vendor`. The
+/// functions that make documents take the publisher of the instance as `instance`, which an
+/// organization can replace by its own ([`crate::csaf_publisher`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Publisher {
     pub name: String,
@@ -323,13 +325,13 @@ pub async fn export(
     organization_slug: &str,
     project_slug: &str,
     version: Option<&str>,
-    publisher: &Publisher,
+    instance: &Publisher,
 ) -> Result<Document> {
     let reader = reader.into();
     let organization = crate::organizations::find(database, reader, organization_slug).await?;
     let project = crate::projects::find(database, reader, organization.id, project_slug).await?;
     let version = crate::versions::select(database, project.id, version).await?;
-    version_document(database, &project, &version, Audience::Members, publisher).await
+    version_document(database, &project, &version, Audience::Members, instance).await
 }
 
 /// Who a document is for, which decides what it may say beyond the findings themselves.
@@ -348,8 +350,10 @@ pub(crate) async fn version_document(
     project: &projects::Model,
     version: &project_versions::Model,
     audience: Audience,
-    publisher: &Publisher,
+    instance: &Publisher,
 ) -> Result<Document> {
+    let publisher =
+        crate::csaf_publisher::effective(database, project.organization_id, instance).await?;
     let mut findings = crate::findings::version_findings(
         database,
         project.clone(),
@@ -435,7 +439,7 @@ pub(crate) async fn version_document(
             }),
             lang: "en".to_owned(),
             notes,
-            publisher: document_publisher(publisher),
+            publisher: document_publisher(&publisher),
             title: format!("Vulnerability status of {product_name}"),
             tracking: Tracking {
                 current_release_date: last.date.clone(),

@@ -1,6 +1,6 @@
 //! The web interface over HTTP: pages, sign-in redirects, isolation and forms.
 
-use crate::common::{TestServer, body_text, local_user, sbom_document, server};
+use crate::common::{TestServer, body_text, local_user, options, sbom_document, server};
 use axum::{
     body::Body,
     http::{Request, Response, StatusCode, header},
@@ -3309,7 +3309,8 @@ async fn the_public_page_is_managed_from_the_project_page_and_the_badge_links_to
         "{}",
         location(&response)
     );
-    let listed = || public_pages::csaf_listed(&server.database, &owner, project.id);
+    let instance = nanobom::csaf::publisher(&options(&[]));
+    let listed = || public_pages::csaf_listed(&server.database, &owner, project.id, &instance);
     assert!(listed().await.unwrap());
     assert!(
         alice

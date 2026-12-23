@@ -23,14 +23,15 @@ use chrono::{DateTime, FixedOffset, Utc};
 use nanobom_entity::{project_public_pages, projects};
 use nanobom_osv::Severity;
 use sea_orm::{
-    ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, sea_query::Expr,
+    ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, TransactionSession,
+    TransactionTrait, sea_query::Expr,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::{
     access::{Actor, Permission},
     badges::{generate_key, well_formed},
-    csaf,
+    csaf, csaf_provider, csaf_publisher,
     error::{Error, Result},
     exploitation::Exploitation,
     findings::{Justification, SeverityCounts},
@@ -219,34 +220,44 @@ pub async fn disable(
     Ok(())
 }
 
-/// Whether a project is listed in the CSAF provider ([`crate::csaf_provider`]); `false` while its
-/// public page is off. Requires [`Permission::ManageProjects`], like [`key`].
+/// Whether the CSAF provider of `instance` ([`crate::csaf_provider`]) lists a project; `false`
+/// while its public page is off or its organization has another publisher. Requires [`Permission::ManageProjects`], like [`key`].
 pub async fn csaf_listed(
     database: &impl ConnectionTrait,
     actor: &Actor,
     project_id: i64,
+    instance: &csaf::Publisher,
 ) -> Result<bool> {
     crate::projects::authorize(database, actor, project_id, Permission::ManageProjects).await?;
-    Ok(project_public_pages::Entity::find_by_id(project_id)
+    Ok(csaf_provider::pages(instance)
+        .filter(project_public_pages::Column::ProjectId.eq(project_id))
         .one(database)
         .await?
-        .is_some_and(|page| page.csaf_listed))
+        .is_some())
 }
 
 /// Lists a project in the CSAF provider, or removes it with `listed` false. The listing belongs
 /// to the public page: a page that is off is [`Error::NotFound`], so a "List" sent from a stale
 /// page does not publish a project someone has turned off, and [`disable`] removes the listing.
+/// An organization whose publisher has another namespace than `instance`, the publisher of the
+/// instance, cannot list its projects ([`crate::csaf_publisher`]).
 /// Requires [`Permission::ManageProjects`].
 pub async fn set_csaf_listed(
-    database: &impl ConnectionTrait,
+    database: &(impl ConnectionTrait + TransactionTrait),
     actor: &Actor,
     project_id: i64,
     listed: bool,
+    instance: &csaf::Publisher,
 ) -> Result<()> {
+    let transaction = crate::database::begin_write(database).await?;
     let project =
-        crate::projects::authorize(database, actor, project_id, Permission::ManageProjects).await?;
+        crate::projects::authorize(&transaction, actor, project_id, Permission::ManageProjects)
+            .await?;
+    if listed {
+        csaf_publisher::authorize_listing(&transaction, project.organization_id, instance).await?;
+    }
     let page = project_public_pages::Entity::find_by_id(project_id)
-        .one(database)
+        .one(&transaction)
         .await?
         .ok_or(Error::NotFound)?;
     if page.csaf_listed == listed {
@@ -258,8 +269,9 @@ pub async fn set_csaf_listed(
             Expr::value(listed),
         )
         .filter(project_public_pages::Column::ProjectId.eq(project_id))
-        .exec(database)
+        .exec(&transaction)
         .await?;
+    transaction.commit().await?;
     tracing::info!(
         project = %project.slug,
         user = actor.user_id,
@@ -391,7 +403,7 @@ pub async fn csaf(
     database: &impl ConnectionTrait,
     key: &str,
     version: Option<&str>,
-    publisher: &csaf::Publisher,
+    instance: &csaf::Publisher,
 ) -> Result<csaf::Document> {
     let project = project(database, key).await?;
     let version = crate::versions::select(database, project.id, version).await?;
@@ -400,7 +412,7 @@ pub async fn csaf(
         &project,
         &version,
         csaf::Audience::Public,
-        publisher,
+        instance,
     )
     .await
 }

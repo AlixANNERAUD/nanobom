@@ -292,16 +292,21 @@ pub async fn load_project(
     });
     let organization = crate::server::organization(found);
     let public_page = if organization.role.can_manage() {
-        let public_url = context()?.settings.public_url;
+        let settings = context()?.settings;
         match nanobom_domain::public_pages::key(database, &actor, model.id)
             .await
             .map_err(failure)?
         {
             Some(key) => Some(ProjectPublicPage {
-                url: public_page_url(&public_url, &key),
-                csaf_listed: nanobom_domain::public_pages::csaf_listed(database, &actor, model.id)
-                    .await
-                    .map_err(failure)?,
+                url: public_page_url(&settings.public_url, &key),
+                csaf_listed: nanobom_domain::public_pages::csaf_listed(
+                    database,
+                    &actor,
+                    model.id,
+                    &settings.csaf_publisher,
+                )
+                .await
+                .map_err(failure)?,
             }),
             None => None,
         }
@@ -1468,11 +1473,14 @@ pub async fn list_in_csaf_provider(
     remove: Option<String>,
 ) -> Result<(), ServerFnError> {
     let actor = actor().await?;
-    let database = &context()?.database;
+    let context = context()?;
+    let database = &context.database;
+    let instance = &context.settings.csaf_publisher;
     let result = async {
         let id = project_id(database, &actor, &organization, &project).await?;
         let listed = remove.is_none();
-        nanobom_domain::public_pages::set_csaf_listed(database, &actor, id, listed).await?;
+        nanobom_domain::public_pages::set_csaf_listed(database, &actor, id, listed, instance)
+            .await?;
         Ok(if listed {
             crate::t!("notices.csaf_listed")
         } else {

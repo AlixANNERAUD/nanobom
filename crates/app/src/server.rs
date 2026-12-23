@@ -50,6 +50,8 @@ pub struct InterfaceSettings {
     pub stale_after_days: u32,
     /// The address users reach nanobom at, for the links of test emails.
     pub public_url: nanobom_domain::Url,
+    /// The publisher of the CSAF documents of the organizations that do not set their own.
+    pub csaf_publisher: nanobom_domain::csaf::Publisher,
 }
 
 /// The [`InterfaceContext`] of the current request; an error outside a request.

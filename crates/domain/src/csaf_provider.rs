@@ -9,6 +9,10 @@
 //! A version that turns inactive leaves the provider: its document is no longer listed or
 //! served, and its last state stays only in the copies that tools and aggregators made.
 //!
+//! The provider distributes only documents under the namespace of its own publisher: the
+//! projects of an organization with another one ([`crate::csaf_publisher`]) are never in it,
+//! listed or not.
+//!
 //! Nothing here takes an actor: everything the provider serves is public by the decision of a
 //! project's managers, and a document that is not listed is [`Error::NotFound`], whatever the
 //! reason.
@@ -20,11 +24,12 @@
 
 use chrono::{DateTime, Datelike};
 use nanobom_entity::{project_public_pages, project_versions, projects};
-use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder};
+use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, Select};
 use serde::{Deserialize, Serialize};
 
 use crate::{
     csaf::{self, Audience, Document, DocumentPublisher, Publisher},
+    csaf_publisher,
     error::{Error, Result},
 };
 
@@ -80,19 +85,27 @@ pub struct Aggregators {
     pub mirror: bool,
 }
 
-/// Whether any project is listed: the provider exists only then.
-pub async fn active(database: &impl ConnectionTrait) -> Result<bool> {
-    Ok(project_public_pages::Entity::find()
+/// The listed projects that the provider of this publisher may distribute.
+pub(crate) fn pages(publisher: &Publisher) -> Select<project_public_pages::Entity> {
+    project_public_pages::Entity::find()
         .filter(project_public_pages::Column::CsafListed.eq(true))
-        .one(database)
-        .await?
-        .is_some())
+        .filter(
+            project_public_pages::Column::ProjectId
+                .in_subquery(csaf_publisher::distributed_projects(publisher)),
+        )
+}
+
+/// Whether any project is listed: the provider exists only then.
+pub async fn active(database: &impl ConnectionTrait, publisher: &Publisher) -> Result<bool> {
+    Ok(pages(publisher).one(database).await?.is_some())
 }
 
 /// The documents of the active versions of every listed project, by project then version.
-pub async fn entries(database: &impl ConnectionTrait) -> Result<Vec<ProviderEntry>> {
-    let listed: Vec<i64> = project_public_pages::Entity::find()
-        .filter(project_public_pages::Column::CsafListed.eq(true))
+pub async fn entries(
+    database: &impl ConnectionTrait,
+    publisher: &Publisher,
+) -> Result<Vec<ProviderEntry>> {
+    let listed: Vec<i64> = pages(publisher)
         .order_by_asc(project_public_pages::Column::ProjectId)
         .all(database)
         .await?
@@ -122,13 +135,18 @@ pub async fn entries(database: &impl ConnectionTrait) -> Result<Vec<ProviderEntr
 /// [`Error::NotFound`] unless `file_name` is the document of an active version of a listed
 /// project. A copy of a document must pass this check each time it is served: a project that
 /// leaves the provider then leaves it at once.
-pub async fn check(database: &impl ConnectionTrait, file_name: &str) -> Result<()> {
-    listed(database, file_name).await.map(drop)
+pub async fn check(
+    database: &impl ConnectionTrait,
+    publisher: &Publisher,
+    file_name: &str,
+) -> Result<()> {
+    listed(database, publisher, file_name).await.map(drop)
 }
 
 /// The project and version whose document is `file_name`, per [`check`].
 async fn listed(
     database: &impl ConnectionTrait,
+    publisher: &Publisher,
     file_name: &str,
 ) -> Result<(projects::Model, project_versions::Model)> {
     let (project_id, version_id) = identifiers(file_name).ok_or(Error::NotFound)?;
@@ -137,8 +155,8 @@ async fn listed(
     if csaf::file_name(&csaf::tracking_id(project_id, version_id)) != file_name {
         return Err(Error::NotFound);
     }
-    project_public_pages::Entity::find_by_id(project_id)
-        .filter(project_public_pages::Column::CsafListed.eq(true))
+    pages(publisher)
+        .filter(project_public_pages::Column::ProjectId.eq(project_id))
         .one(database)
         .await?
         .ok_or(Error::NotFound)?;
@@ -163,10 +181,14 @@ pub async fn document(
     year: i32,
     file_name: &str,
 ) -> Result<Document> {
-    let (project, version) = listed(database, file_name).await?;
+    let (project, version) = listed(database, publisher, file_name).await?;
     let document =
         csaf::version_document(database, &project, &version, Audience::Public, publisher).await?;
-    if self::year(&document.document.tracking.initial_release_date) != year {
+    // The organization may have changed its publisher after the check: the provider must not
+    // give the document, nor a cache keep it.
+    if document.document.publisher.namespace != publisher.namespace
+        || self::year(&document.document.tracking.initial_release_date) != year
+    {
         return Err(Error::NotFound);
     }
     Ok(document)

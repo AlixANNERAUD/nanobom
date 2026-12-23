@@ -1,11 +1,13 @@
 //! The CSAF export of the API.
 
-use crate::common::{TestServer, body_json, body_text, sbom_document, server, user};
+use crate::common::{TestServer, body_json, body_text, options, sbom_document, server, user};
 use axum::{
     body::Body,
     http::{Request, Response, StatusCode, header},
 };
-use nanobom_domain::{access::Actor, organizations, projects, public_pages, tokens};
+use nanobom_domain::{
+    access::Actor, csaf, csaf_publisher, organizations, projects, public_pages, tokens,
+};
 use nanobom_entity::{project_versions, projects as projects_entity};
 use sea_orm::{ActiveModelTrait, ActiveValue::Set};
 use serde_json::json;
@@ -154,11 +156,22 @@ async fn published_project(server: &TestServer, listed: bool) -> (Actor, i64) {
         .await
         .unwrap();
     if listed {
-        public_pages::set_csaf_listed(&server.database, &owner, project.id, true)
-            .await
-            .unwrap();
+        public_pages::set_csaf_listed(
+            &server.database,
+            &owner,
+            project.id,
+            true,
+            &instance_publisher(),
+        )
+        .await
+        .unwrap();
     }
     (owner, project.id)
+}
+
+/// The publisher of a server started without the options that set it.
+fn instance_publisher() -> csaf::Publisher {
+    nanobom::csaf::publisher(&options(&[]))
 }
 
 const PROVIDER: &str = "/.well-known/csaf/";
@@ -343,7 +356,7 @@ async fn the_provider_lists_only_listed_projects_by_year() {
     public_pages::enable(database, &stranger, shop)
         .await
         .unwrap();
-    public_pages::set_csaf_listed(database, &stranger, shop, true)
+    public_pages::set_csaf_listed(database, &stranger, shop, true, &instance_publisher())
         .await
         .unwrap();
     let api = projects::create(database, &owner, acme, "api", "API")
@@ -462,4 +475,70 @@ async fn aggregators_are_asked_only_when_configured() {
             expected
         );
     }
+}
+
+#[tokio::test]
+async fn a_project_leaves_the_provider_when_its_organization_has_another_publisher() {
+    let server = server(&[]).await;
+    let (owner, project) = published_project(&server, true).await;
+    let index = provider_file(&server, "white/index.txt", "text/plain; charset=utf-8").await;
+    let document = format!("white/{}", index.trim());
+    // Kept by the provider from now on.
+    provider_file(&server, &document, "application/json").await;
+    // Another organization keeps the provider open.
+    let stranger = user(&server.database, "stranger").await;
+    let globex = organizations::create(&server.database, &stranger, "globex", "Globex")
+        .await
+        .unwrap();
+    let shop = projects::create(&server.database, &stranger, globex.id, "shop", "Shop")
+        .await
+        .unwrap()
+        .id;
+    public_pages::enable(&server.database, &stranger, shop)
+        .await
+        .unwrap();
+    public_pages::set_csaf_listed(
+        &server.database,
+        &stranger,
+        shop,
+        true,
+        &instance_publisher(),
+    )
+    .await
+    .unwrap();
+
+    let acme = organizations::find(&server.database, &owner, "acme")
+        .await
+        .unwrap();
+    let publisher = csaf::Publisher {
+        name: "Acme Product Security".to_owned(),
+        namespace: "https://www.acme.example".to_owned(),
+    };
+    csaf_publisher::set(
+        &server.database,
+        &owner,
+        acme.id,
+        Some(&publisher),
+        &instance_publisher(),
+    )
+    .await
+    .unwrap();
+
+    // The document leaves at once, kept or not. The public page still gives it.
+    provider_missing(&server, &document).await;
+    provider_missing(&server, &format!("{document}.sha256")).await;
+    provider_file(&server, "provider-metadata.json", "application/json").await;
+    let key = public_pages::key(&server.database, &owner, project)
+        .await
+        .unwrap()
+        .expect("a public page");
+    let response = server
+        .send(get(&format!("/public/{key}/csaf.json"), None))
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let document = body_json(response).await;
+    assert_eq!(
+        document["document"]["publisher"]["namespace"],
+        "https://www.acme.example"
+    );
 }

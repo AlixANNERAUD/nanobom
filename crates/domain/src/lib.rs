@@ -89,6 +89,7 @@ pub mod badges;
 pub mod chat;
 pub mod csaf;
 pub mod csaf_provider;
+pub mod csaf_publisher;
 pub mod database;
 pub mod deliveries;
 pub mod dependencies;

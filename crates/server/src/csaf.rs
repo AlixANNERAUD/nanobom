@@ -4,8 +4,9 @@
 //! ([`read_api::reader`]) and `?version=` (the latest version when absent), like the VEX export
 //! ([`crate::vex`]), and sits behind the session layer for the same reason.
 //!
-//! The publisher of the documents comes from `--csaf-publisher-name` and
-//! `--csaf-publisher-namespace` ([`publisher`]).
+//! The publisher of the instance comes from `--csaf-publisher-name` and
+//! `--csaf-publisher-namespace` ([`publisher`]). An organization can replace it in its own
+//! documents ([`nanobom_domain::csaf_publisher`]).
 
 use axum::{
     Json, Router,
