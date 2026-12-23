@@ -321,6 +321,7 @@ def test_runs(mock):
 
     run = Run(mock, {"project": "empty", "minimum-quality": "80"})
     check("an SBOM without components fails with the reason", run.code != 0 and "ERROR: the SBOM lists no component" in run.log, run)
+    check("it lists the missing checks whatever the score", "sbom_author" in run.after("Missing for the profile"), run)
 
     run = Run(mock, {"project": "good-gated", "fail-on": "high", "minimum-quality": "80"})
     check("a threshold crossed with enough quality lists the finding", "GHSA-high" in run.after("Over the threshold"), run)

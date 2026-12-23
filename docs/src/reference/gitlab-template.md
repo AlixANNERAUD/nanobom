@@ -13,7 +13,9 @@ include:
       organization: acme
 ```
 
-The template is in releases from v0.1.0 on: an older tag answers 404.
+The template is in releases from v0.1.0 on: an older tag answers 404. The inputs
+`minimum-quality` and `quality-profile` are in the releases after v0.2.1: GitLab refuses them with
+an older tag.
 
 How to use it is in [Upload from CI](../how-to/upload-from-ci.md#gitlab-ci).
 
@@ -124,5 +126,5 @@ with `needs` or `dependencies` to the job it reads. Values are checked before th
 The job also fails before uploading on an empty `url`, `organization` or `project`, a missing
 `NANOBOM_TOKEN`, an invalid `wait`, `latest` or `minimum-quality`, a `quality-profile` without
 `minimum-quality`, a missing SBOM file, or when Syft cannot generate the SBOM. Like
-[nanobom-action](https://github.com/AlixANNERAUD/nanobom-action), `curl` sends the upload again up to twice after a `503` or a connection error, which uploads the
-SBOM again.
+[nanobom-action](https://github.com/AlixANNERAUD/nanobom-action), `curl` sends the upload again up
+to twice after a `503` or a connection error, which uploads the SBOM again.

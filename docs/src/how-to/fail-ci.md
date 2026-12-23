@@ -104,7 +104,7 @@ The [GitHub Action](upload-from-ci.md#github-actions) and the
     minimum-quality: 60
 ```
 
-For the template, where the number needs quotes:
+For the template, where the number needs quotes, from the first release after v0.2.1 on:
 
 ```yaml
 include:
