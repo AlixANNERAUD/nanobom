@@ -213,7 +213,7 @@ where
 }
 
 /// Reads a string, and any other JSON value as absent.
-fn lenient_text<'de, D>(deserializer: D) -> std::result::Result<Option<String>, D::Error>
+pub(super) fn lenient_text<'de, D>(deserializer: D) -> std::result::Result<Option<String>, D::Error>
 where
     D: Deserializer<'de>,
 {
@@ -248,7 +248,8 @@ pub(super) fn parse(bytes: &[u8], version: String) -> Result<ParsedSbom> {
     })?;
 
     let projects = described(&document);
-    let relations = Relations::new(&document.relationships);
+    let links = links(&document.relationships);
+    let relations = Relations::new(&links);
     let text = String::from_utf8_lossy(bytes);
     let facts = QualityFields::read(&text);
     let mut tally = Tally::default();
@@ -299,7 +300,7 @@ pub(super) fn parse(bytes: &[u8], version: String) -> Result<ParsedSbom> {
         }
     }
     references.forget_ambiguous();
-    let (dependencies, partial) = dependency_edges(&document.relationships, &projects, &references);
+    let (dependencies, partial) = dependency_edges(links, &projects, &references);
     Ok(collector.finish(
         version,
         document.document_namespace,
@@ -340,7 +341,7 @@ fn described(document: &Document) -> HashSet<&str> {
 
 /// How the `SPDXID`s of a document resolve to the components kept.
 #[derive(Default)]
-struct References<'a> {
+pub(super) struct References<'a> {
     /// `SPDXID` to package URL, for the packages kept.
     resolved: HashMap<&'a str, String>,
     /// `SPDXID`s of packages without a usable package URL.
@@ -355,14 +356,14 @@ struct References<'a> {
 }
 
 impl<'a> References<'a> {
-    fn keep(&mut self, id: &'a str, purl: String) {
+    pub(super) fn keep(&mut self, id: &'a str, purl: String) {
         if self.dropped.contains(id) || self.resolved.get(id).is_some_and(|known| *known != purl) {
             self.ambiguous.insert(id);
         }
         self.resolved.entry(id).or_insert(purl);
     }
 
-    fn discard(&mut self, id: &'a str, skipped: bool) {
+    pub(super) fn discard(&mut self, id: &'a str, skipped: bool) {
         if self.resolved.contains_key(id) {
             self.ambiguous.insert(id);
         }
@@ -373,16 +374,52 @@ impl<'a> References<'a> {
     }
 
     /// Run once every package was seen: ambiguous identifiers resolve to nothing.
-    fn forget_ambiguous(&mut self) {
+    pub(super) fn forget_ambiguous(&mut self) {
         let ambiguous = &self.ambiguous;
         self.resolved.retain(|id, _| !ambiguous.contains(id));
     }
 }
 
+/// A dependency or containment between two elements of a document, by identifier: `parent`
+/// depends on, or contains, `child`.
+pub(super) struct Link<'a> {
+    pub(super) parent: &'a str,
+    pub(super) child: &'a str,
+    pub(super) containment: bool,
+}
+
+/// The dependency and containment relationships of an SPDX 2 document.
+fn links(relationships: &[Relationship]) -> Vec<Link<'_>> {
+    relationships
+        .iter()
+        .filter_map(|relationship| {
+            let (from, kind, to) = (
+                relationship.spdx_element_id.as_deref()?,
+                relationship.relationship_type.as_deref()?,
+                relationship.related_spdx_element.as_deref()?,
+            );
+            let (parent, child, containment) = match kind {
+                "DEPENDS_ON" => (from, to, false),
+                "CONTAINS" => (from, to, true),
+                "CONTAINED_BY" => (to, from, true),
+                kind if kind == "DEPENDENCY_OF" || kind.ends_with("_DEPENDENCY_OF") => {
+                    (to, from, false)
+                }
+                _ => return None,
+            };
+            Some(Link {
+                parent,
+                child,
+                containment,
+            })
+        })
+        .collect()
+}
+
 /// The edges between kept components, and whether links were lost through packages that are
 /// not kept (see [`ParsedSbom::dependencies_partial`]).
-fn dependency_edges(
-    relationships: &[Relationship],
+pub(super) fn dependency_edges(
+    links: Vec<Link>,
     projects: &HashSet<&str>,
     references: &References,
 ) -> (Vec<DependencyEdge>, bool) {
@@ -391,23 +428,12 @@ fn dependency_edges(
     // package that is not kept.
     let mut entered = HashSet::new();
     let mut left = HashSet::new();
-    for relationship in relationships {
-        let (Some(from), Some(kind), Some(to)) = (
-            relationship.spdx_element_id.as_deref(),
-            relationship.relationship_type.as_deref(),
-            relationship.related_spdx_element.as_deref(),
-        ) else {
-            continue;
-        };
-        let (parent, child, containment) = match kind {
-            "DEPENDS_ON" => (from, to, false),
-            "CONTAINS" => (from, to, true),
-            "CONTAINED_BY" => (to, from, true),
-            kind if kind == "DEPENDENCY_OF" || kind.ends_with("_DEPENDENCY_OF") => {
-                (to, from, false)
-            }
-            _ => continue,
-        };
+    for Link {
+        parent,
+        child,
+        containment,
+    } in links
+    {
         if projects.contains(child) {
             continue;
         }
@@ -462,7 +488,7 @@ fn dependency_edges(
 
 /// What the dependency and containment relationships of a document say about its elements.
 struct Relations<'a> {
-    /// The identifiers that a relationship names, on either side.
+    /// The identifiers that a relationship links to another element.
     linked: HashSet<&'a str>,
     /// The identifiers that start a relationship, with `NONE` as the other end allowed: the
     /// element has its own entry in the graph, as TR-03183-2 asks, even without dependencies.
@@ -470,30 +496,18 @@ struct Relations<'a> {
 }
 
 impl<'a> Relations<'a> {
-    fn new(relationships: &'a [Relationship]) -> Self {
+    fn new(links: &[Link<'a>]) -> Self {
         let mut linked = HashSet::new();
         let mut entries = HashSet::new();
-        for relationship in relationships {
-            let (Some(from), Some(kind), Some(to)) = (
-                relationship.spdx_element_id.as_deref(),
-                relationship.relationship_type.as_deref(),
-                relationship.related_spdx_element.as_deref(),
-            ) else {
-                continue;
-            };
-            // `NOASSERTION` says nothing; `NONE` says that there is no dependency.
-            let (parent, child) = match kind {
-                "DEPENDS_ON" | "CONTAINS" => (from, to),
-                "CONTAINED_BY" => (to, from),
-                kind if kind == "DEPENDENCY_OF" || kind.ends_with("_DEPENDENCY_OF") => (to, from),
-                _ => continue,
-            };
-            if parent == "NOASSERTION" || child == "NOASSERTION" {
+        for link in links {
+            // `NOASSERTION` says nothing. `NONE` says that there is no dependency: it gives
+            // the parent an entry and links nothing.
+            if link.parent == "NOASSERTION" || link.child == "NOASSERTION" {
                 continue;
             }
-            entries.insert(parent);
-            if parent != "NONE" && child != "NONE" {
-                linked.extend([parent, child]);
+            entries.insert(link.parent);
+            if link.parent != "NONE" && link.child != "NONE" {
+                linked.extend([link.parent, link.child]);
             }
         }
         Self { linked, entries }
