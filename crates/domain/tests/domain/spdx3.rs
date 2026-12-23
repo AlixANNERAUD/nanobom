@@ -452,6 +452,64 @@ fn elements_that_share_an_identifier_do_not_repeat_its_relationships() {
 }
 
 #[test]
+fn ai_and_dataset_packages_are_packages() {
+    let document = graph(vec![
+        json!({"type": "ai_AIPackage", "spdxId": "urn:model", "name": "model",
+               "software_packageUrl": "pkg:huggingface/acme/model@1.0.0"}),
+        json!({"type": "dataset_DatasetPackage", "spdxId": "urn:data", "name": "data",
+               "software_packageUrl": "pkg:generic/data@2.0.0"}),
+    ]);
+    assert_eq!(parse(&document).components.len(), 2);
+}
+
+#[test]
+fn listed_licenses_are_read_from_an_element_or_from_their_address() {
+    let listed = |name: &str| {
+        json!({
+            "type": "expandedlicensing_ListedLicense",
+            "spdxId": format!("https://spdx.org/licenses/{name}"), "name": name
+        })
+    };
+    let document = graph(vec![
+        package("urn:one", Some("pkg:cargo/one@1.0.0")),
+        package("urn:two", Some("pkg:cargo/two@1.0.0")),
+        package("urn:three", Some("pkg:cargo/three@1.0.0")),
+        listed("Apache-2.0"),
+        relationship(
+            "hasConcludedLicense",
+            json!("urn:one"),
+            json!(["https://spdx.org/licenses/Apache-2.0"]),
+        ),
+        // Only the address, with no element for it.
+        relationship(
+            "hasDeclaredLicense",
+            json!("urn:two"),
+            json!(["https://spdx.org/licenses/MIT"]),
+        ),
+        // An address that does not name a licence of the list.
+        relationship(
+            "hasDeclaredLicense",
+            json!("urn:three"),
+            json!(["https://example.org/licenses/MIT"]),
+        ),
+    ]);
+    let sbom = parse(&document);
+    let licenses: Vec<(&str, Option<&str>)> = sbom
+        .components
+        .iter()
+        .map(|component| (component.purl.as_str(), component.license.as_deref()))
+        .collect();
+    assert_eq!(
+        licenses,
+        [
+            ("pkg:cargo/one@1.0.0", Some("Apache-2.0")),
+            ("pkg:cargo/three@1.0.0", None),
+            ("pkg:cargo/two@1.0.0", Some("MIT")),
+        ]
+    );
+}
+
+#[test]
 fn a_licence_longer_than_the_bound_is_dropped_whatever_its_form() {
     let long = "A".repeat(1_500);
     let document = graph(vec![
@@ -478,4 +536,40 @@ fn a_licence_longer_than_the_bound_is_dropped_whatever_its_form() {
         ),
     ]);
     assert_eq!(licenses(&parse(&document)), [Some(name.as_str())]);
+}
+
+/// The declared licence does not replace a concluded one that nanobom cannot read, and neither
+/// does a part of the concluded licences.
+#[test]
+fn a_concluded_licence_that_cannot_be_read_gives_no_licence() {
+    let with = |concluded: Value| {
+        let document = graph(vec![
+            package("urn:lib", Some("pkg:cargo/lib@1.0.0")),
+            expression("urn:mit", "MIT"),
+            expression("urn:apache", "Apache-2.0"),
+            json!({"type": "expandedlicensing_CustomLicense", "spdxId": "urn:custom",
+                   "simplelicensing_licenseText": "All rights reserved"}),
+            json!({"type": "expandedlicensing_DisjunctiveLicenseSet", "spdxId": "urn:set",
+                   "expandedlicensing_member": ["urn:mit", "urn:apache"]}),
+            relationship("hasConcludedLicense", json!("urn:lib"), concluded),
+            relationship("hasDeclaredLicense", json!("urn:lib"), json!("urn:apache")),
+        ]);
+        parse(&document).components[0].license.clone()
+    };
+    assert_eq!(with(json!("urn:mit")).as_deref(), Some("MIT"));
+    for unreadable in ["urn:custom", "urn:set", "urn:not-in-the-document"] {
+        assert_eq!(with(json!(unreadable)), None, "{unreadable}");
+        assert_eq!(with(json!(["urn:mit", unreadable])), None, "{unreadable}");
+    }
+    for absent in [
+        "https://spdx.org/rdf/3.0.1/terms/Core/NoAssertionElement",
+        "https://spdx.org/rdf/3.0.1/terms/ExpandedLicensing/NoneLicense",
+        "expandedlicensing_NoAssertionLicense",
+    ] {
+        assert_eq!(
+            with(json!(absent)).as_deref(),
+            Some("Apache-2.0"),
+            "{absent}"
+        );
+    }
 }

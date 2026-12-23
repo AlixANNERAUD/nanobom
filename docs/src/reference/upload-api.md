@@ -170,10 +170,10 @@ nanobom reads these elements and ignores the others:
   writes an element inside `rootElement`, `element`, `from`, `to`, `subject` or
   `security_assessedElement`, where an identifier belongs, is refused for the same reason. An
   embedded `creationInfo` is accepted.
-- A `software_Package` with a package URL is a component: `software_packageUrl`, or an external
-  identifier of the type `packageUrl`. A package without one is skipped and counted. A package
-  whose `software_primaryPurpose` is `file` or `operatingSystem` is skipped silently. Files and
-  snippets are not components.
+- A `software_Package`, an `ai_AIPackage` or a `dataset_DatasetPackage` with a package URL is a
+  component: `software_packageUrl`, or an external identifier of the type `packageUrl`. A
+  package without one is skipped and counted. A package whose `software_primaryPurpose` is
+  `file` or `operatingSystem` is skipped silently. Files and snippets are not components.
 - The elements the document is about are the project, not components: the `rootElement` of the
   `SpdxDocument`, the `rootElement` of a collection found that way (such as a `software_Sbom`),
   and what a `describes` relationship from the document names. Only a graph without an
@@ -183,12 +183,17 @@ nanobom reads these elements and ignores the others:
   and not the project. A root package without a package URL is skipped and counted, and keeps its
   dependencies as those of the project. A single root package is always the project, and is
   neither a component nor counted as skipped. Packages with the same `spdxId` are one root.
-- The license is the `simplelicensing_LicenseExpression` that a `hasConcludedLicense`
-  relationship reaches, or the one of `hasDeclaredLicense` when there is no concluded license.
-  Several licenses are joined as for CycloneDX. `NOASSERTION`, `NONE` and the special elements
-  `NoAssertionElement` and `NoneElement` mean no license. When one of the licenses has another
-  form, the component has no license: the declared license does not replace a concluded one that
-  nanobom cannot read.
+- The license is the `simplelicensing_LicenseExpression` or the listed license
+  (`expandedlicensing_ListedLicense`, or only its address `https://spdx.org/licenses/<identifier>`)
+  that a `hasConcludedLicense` relationship reaches, or the one of `hasDeclaredLicense` when
+  there is no concluded license. Several licenses are joined as for CycloneDX. `NOASSERTION`,
+  `NONE` and the special elements `NoAssertionElement`, `NoneElement`, `NoAssertionLicense` and
+  `NoneLicense` mean no license.
+- The other forms of the expanded licensing profile are not read: a custom license
+  (`CustomLicense`), a license set (`ConjunctiveLicenseSet`, `DisjunctiveLicenseSet`) and an
+  operator (`OrLaterOperator`, `WithAdditionOperator`). When one of the licenses has such a form,
+  or is not in the document, the component has no license: the declared license does not replace
+  a concluded one that nanobom cannot read.
 - The graph comes from relationships:
 
   | Relationship | Edge |
