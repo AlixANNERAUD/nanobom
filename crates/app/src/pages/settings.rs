@@ -8,9 +8,9 @@ use crate::{
     components::{Empty, Heading, Loaded, Page, PageTitle, action, format_time, ui::*},
     functions::{
         AddMember, CreateToken, CreateUser, DeleteEmail, DeleteOrganization, DeleteWebhook,
-        RemoveMember, RenameOrganization, ResetPassword, RevokeToken, SaveEmail, SaveLicensePolicy,
-        SaveWebhook, SendTestEmail, SetMemberRole, SetUserAdministrator, SetUserDisabled,
-        load_administration, load_settings,
+        RemoveMember, RenameOrganization, ResetPassword, RevokeToken, SaveCsafPublisher, SaveEmail,
+        SaveLicensePolicy, SaveWebhook, SendTestEmail, SetMemberRole, SetUserAdministrator,
+        SetUserDisabled, load_administration, load_settings,
     },
     model::{
         AdministrationData, DeliveryState, LicenseAction, Role, SettingsData, Severity,
@@ -669,6 +669,59 @@ fn LicensePolicySettings(page: SettingsData) -> impl IntoView {
 }
 
 #[component]
+fn CsafPublisherSettings(page: SettingsData) -> impl IntoView {
+    let instance = page.instance_csaf_publisher;
+    let description = tf!(
+        "settings.csaf_publisher_description",
+        name = instance.name.clone(),
+        namespace = instance.namespace.clone(),
+    );
+    let (name, namespace) = page
+        .csaf_publisher
+        .map(|publisher| (publisher.name, publisher.namespace))
+        .unwrap_or_default();
+    view! {
+        <Card>
+            <CardHeader>
+                <CardTitle>{t!("settings.csaf_publisher_title")}</CardTitle>
+                <CardDescription>{description}</CardDescription>
+            </CardHeader>
+            <CardContent>
+                <form
+                    method="post"
+                    action={action::<SaveCsafPublisher>()}
+                    class="grid gap-4 sm:grid-cols-[1fr_1fr_auto] sm:items-end"
+                >
+                    <input type="hidden" name="organization" value=page.organization.slug />
+                    <Field label=t!("settings.csaf_publisher_name") input_id="csaf-publisher-name">
+                        <input
+                            id="csaf-publisher-name"
+                            name="name"
+                            class=INPUT
+                            autocomplete="off"
+                            placeholder=instance.name
+                            value=name
+                        />
+                    </Field>
+                    <Field label=t!("settings.csaf_publisher_namespace") input_id="csaf-publisher-namespace">
+                        <input
+                            id="csaf-publisher-namespace"
+                            name="namespace"
+                            type="url"
+                            class=INPUT
+                            autocomplete="off"
+                            placeholder=instance.namespace
+                            value=namespace
+                        />
+                    </Field>
+                    <Button>{t!("settings.save_csaf_publisher")}</Button>
+                </form>
+            </CardContent>
+        </Card>
+    }
+}
+
+#[component]
 fn OrganizationSettings(page: SettingsData) -> impl IntoView {
     let organization = page.organization.clone();
     let slug = organization.slug.clone();
@@ -748,6 +801,7 @@ pub fn SettingsPage() -> impl IntoView {
                         <EmailNotificationSettings page=page.clone() />
                         <Deliveries deliveries=page.deliveries.clone() />
                         <LicensePolicySettings page=page.clone() />
+                        <CsafPublisherSettings page=page.clone() />
                         <OrganizationSettings page />
                     }
                 }}

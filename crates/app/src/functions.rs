@@ -716,6 +716,13 @@ pub async fn load_settings(organization: String) -> Result<SettingsData, ServerF
         warned: rules(nanobom_domain::licenses::Action::Warn),
         forbidden: rules(nanobom_domain::licenses::Action::Forbid),
     };
+    let csaf_publisher = nanobom_domain::csaf_publisher::find(database, &actor, found.id)
+        .await
+        .map_err(failure)?;
+    let publisher = |publisher: nanobom_domain::csaf::Publisher| CsafPublisher {
+        name: publisher.name,
+        namespace: publisher.namespace,
+    };
     let session = crate::server::session().await?.session;
     let new_token: Option<String> = session.remove(NEW_TOKEN).await.ok().flatten();
     Ok(SettingsData {
@@ -762,6 +769,8 @@ pub async fn load_settings(organization: String) -> Result<SettingsData, ServerF
             exploited_only: email.exploited_only,
         }),
         email_available: context()?.mailer.is_some(),
+        csaf_publisher: csaf_publisher.map(publisher),
+        instance_csaf_publisher: publisher(context()?.settings.csaf_publisher),
         deliveries: deliveries
             .into_iter()
             .map(|delivery| WebhookDelivery {
@@ -1300,6 +1309,36 @@ pub async fn save_license_policy(
         )
         .await?;
         Ok(crate::t!("notices.license_policy_saved").to_owned())
+    }
+    .await;
+    finish(result, &format!("/organizations/{organization}/settings"));
+    Ok(())
+}
+
+/// Sets the publisher of the organization's CSAF documents; both fields empty return to the
+/// publisher of the instance.
+#[server(endpoint = "save_csaf_publisher")]
+pub async fn save_csaf_publisher(
+    organization: String,
+    name: String,
+    namespace: String,
+) -> Result<(), ServerFnError> {
+    use nanobom_domain::{csaf::Publisher, csaf_publisher};
+    let actor = actor().await?;
+    let context = context()?;
+    let database = &context.database;
+    let instance = &context.settings.csaf_publisher;
+    let result = async {
+        let id = organization_id(database, &actor, &organization).await?;
+        let publisher = (!name.trim().is_empty() || !namespace.trim().is_empty())
+            .then_some(Publisher { name, namespace });
+        let removed =
+            csaf_publisher::set(database, &actor, id, publisher.as_ref(), instance).await?;
+        Ok(match (publisher, removed) {
+            (None, _) => crate::t!("notices.csaf_publisher_removed").to_owned(),
+            (Some(_), 0) => crate::t!("notices.csaf_publisher_saved").to_owned(),
+            (Some(_), removed) => crate::tp!("notices.csaf_publisher_unlisted", removed),
+        })
     }
     .await;
     finish(result, &format!("/organizations/{organization}/settings"));

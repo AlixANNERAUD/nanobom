@@ -922,8 +922,18 @@ pub struct SettingsData {
     /// The latest deliveries to the webhook and by email, the newest first.
     pub deliveries: Vec<WebhookDelivery>,
     pub license_policy: LicensePolicy,
+    /// The publisher that the organization sets for its CSAF documents.
+    pub csaf_publisher: Option<CsafPublisher>,
+    /// The publisher of the instance, used without one of the organization.
+    pub instance_csaf_publisher: CsafPublisher,
     /// A token created just before, shown once.
     pub new_token: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CsafPublisher {
+    pub name: String,
+    pub namespace: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

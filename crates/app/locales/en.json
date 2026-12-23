@@ -670,7 +670,12 @@
     "licenses_hint": "SPDX license identifiers (https://spdx.org/licenses), in any case, or LicenseRef-… names, separated by spaces, commas or new lines. Saving replaces every list.",
     "licenses_unlisted": "Licenses not listed",
     "licenses_unknown": "Unknown licenses",
-    "save_license_policy": "Save license policy"
+    "save_license_policy": "Save license policy",
+    "csaf_publisher_title": "CSAF publisher",
+    "csaf_publisher_description": "The publisher of the CSAF documents of this organization. Leave both fields empty to use the publisher of the instance: {name}, {namespace}. The CSAF provider of the instance distributes only documents with its own namespace: saving another namespace removes the projects of this organization from it.",
+    "csaf_publisher_name": "Name",
+    "csaf_publisher_namespace": "Namespace (URL, such as your website)",
+    "save_csaf_publisher": "Save publisher"
   },
   "administration": {
     "title": "Administration",
@@ -773,6 +778,12 @@
     "administrator_updated": "Administration rights updated.",
     "password_changed": "Password changed.",
     "license_policy_saved": "License policy saved.",
+    "csaf_publisher_saved": "CSAF publisher saved.",
+    "csaf_publisher_removed": "The organization uses the CSAF publisher of the instance.",
+    "csaf_publisher_unlisted": {
+      "one": "CSAF publisher saved. {count} project left the CSAF provider of the instance.",
+      "other": "CSAF publisher saved. {count} projects left the CSAF provider of the instance."
+    },
     "version_latest": "Version marked latest.",
     "version_inactive": "Version made inactive.",
     "version_active": "Version made active; a run has started to check it.",
