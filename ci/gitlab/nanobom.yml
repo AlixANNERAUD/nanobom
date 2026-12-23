@@ -33,6 +33,12 @@ spec:
     fail-on:
       description: Fail the job on critical, high, medium or low (open findings at or above that severity), exploited (a known-exploited finding) or license (a forbidden license), or several separated by commas. Implies wait.
       default: ""
+    minimum-quality:
+      description: Fail the job when the quality score of the SBOM is lower, a whole number from 0 to 100; empty, no check.
+      default: ""
+    quality-profile:
+      description: The profile minimum-quality applies to, minimum_elements or tr_03183; empty, the server's default (minimum_elements).
+      default: ""
     wait:
       description: Wait for the project's evaluation and report it.
       default: "true"
@@ -76,6 +82,8 @@ spec:
     NANOBOM_INPUT_SCAN_PATH: $[[ inputs.scan-path ]]
     NANOBOM_INPUT_SCAN_IMAGE: $[[ inputs.scan-image ]]
     NANOBOM_INPUT_FAIL_ON: $[[ inputs.fail-on ]]
+    NANOBOM_INPUT_MINIMUM_QUALITY: $[[ inputs.minimum-quality ]]
+    NANOBOM_INPUT_QUALITY_PROFILE: $[[ inputs.quality-profile ]]
     NANOBOM_INPUT_WAIT: $[[ inputs.wait ]]
     NANOBOM_INPUT_VERSION: $[[ inputs.version ]]
     NANOBOM_INPUT_LATEST: $[[ inputs.latest ]]
@@ -136,6 +144,8 @@ spec:
       project="${NANOBOM_INPUT_PROJECT:-}"
       [ -n "$project" ] || fail "the project input is empty"
       fail_on="$(printf '%s' "${NANOBOM_INPUT_FAIL_ON:-}" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
+      minimum_quality="$(printf '%s' "${NANOBOM_INPUT_MINIMUM_QUALITY:-}" | tr -d '[:space:]')"
+      quality_profile="$(printf '%s' "${NANOBOM_INPUT_QUALITY_PROFILE:-}" | tr '[:upper:]-' '[:lower:]_' | tr -d '[:space:]')"
       wait="${NANOBOM_INPUT_WAIT:-true}"
       version="${NANOBOM_INPUT_VERSION:-}"
       latest="${NANOBOM_INPUT_LATEST:-}"
@@ -149,6 +159,13 @@ spec:
         "" | true | false) ;;
         *) fail "latest must be true, false or empty, not '$latest'" ;;
       esac
+      case "$minimum_quality" in
+        "" | [0-9] | [1-9][0-9] | 100) ;;
+        *) fail "minimum-quality must be a whole number from 0 to 100, not '$minimum_quality'" ;;
+      esac
+      if [ -n "$quality_profile" ] && [ -z "$minimum_quality" ]; then
+        fail "quality-profile needs minimum-quality"
+      fi
 
       sbom="${NANOBOM_INPUT_SBOM:-}"
       if [ -z "$sbom" ]; then
@@ -207,6 +224,8 @@ spec:
           --arg source_commit "$source_commit" \
           --arg image_tag "$image_tag" \
           --arg fail_on "$fail_on" \
+          --arg minimum_quality "$minimum_quality" \
+          --arg quality_profile "$quality_profile" \
           --arg wait "$wait" \
           '[
             {key: "version", value: $version},
@@ -214,6 +233,8 @@ spec:
             {key: "source_commit", value: $source_commit},
             {key: "image_tag", value: $image_tag},
             {key: "fail_on", value: $fail_on},
+            {key: "minimum_quality", value: $minimum_quality},
+            {key: "quality_profile", value: $quality_profile},
             {key: "wait", value: (if $wait == "true" and $fail_on == "" then "true" else "" end)}
           ]
           | map(select(.value != "") | "\(.key)=\(.value | @uri)")
@@ -275,7 +296,16 @@ spec:
       components="$(field '.component_count')"
       echo "Uploaded $components components to $project_url (HTTP $status)"
 
-      # jq definitions, shared by the two reports: rows of cells as aligned, indented lines.
+      # A server older than the quality checks ignores minimum_quality: the job must not pass
+      # as if the SBOM had been checked. An error answer keeps its own reason.
+      quality="$(field '.quality.scores | select(. != null) | to_entries | map("\(.key) \(.value)") | join(", ")')"
+      if [ -n "$quality" ]; then
+        echo "SBOM quality: $quality"
+      elif [ -n "$minimum_quality" ] && [ "$status" != 409 ] && [ "$status" != 503 ]; then
+        fail "this nanobom does not check the quality of SBOMs: minimum-quality needs nanobom 0.2.0 or later"
+      fi
+
+      # jq definitions, shared by the reports: rows of cells as aligned, indented lines.
       # shellcheck disable=SC2016
       table='def table:
         . as $rows
@@ -306,13 +336,13 @@ spec:
       case "$status" in
         409)
           # fail_on is a comma-separated list, such as high,license.
-          echo "Over the threshold ($fail_on):"
-          jq --raw-output --arg fail_on "$fail_on" "$table"'
+          # The findings of an evaluation that did not complete are those of an earlier run.
+          over="$(jq --raw-output --arg fail_on "$fail_on" "$table"'
             ["critical", "high", "medium", "low"] as $levels
             | ($fail_on | split(",")) as $items
             | ([$items[] | . as $item | $levels | index($item) | select(. != null)] | max) as $threshold
             | ($items | index("exploited") != null) as $exploited
-            | ([.evaluation.findings[]?
+            | ([.evaluation | select(.status == "succeeded") | .findings[]?
                 | select((.known_exploited and $exploited)
                          or ($threshold != null
                              and (.severity as $severity | ($levels | index($severity)) as $i
@@ -324,7 +354,17 @@ spec:
                  | map(["forbidden license", .component, (.license // "unknown"), (.licenses | join(", "))])
                  | table
                else empty end)
-          ' "$response"
+          ' "$response")"
+          if [ -n "$over" ]; then printf 'Over the threshold (%s):\n%s\n' "$fail_on" "$over"; fi
+          if [ -n "$minimum_quality" ] && [ -n "$quality" ]; then
+            jq --raw-output --arg profile "${quality_profile:-minimum_elements}" --arg minimum "$minimum_quality" "$table"'
+              .quality
+              | select(.scores[$profile] < ($minimum | tonumber) or .components == 0)
+              | "Missing for the profile \($profile):",
+                ([.checks[] | select((.profiles | index($profile)) and .met < .total)]
+                 | map([.id, "\(.met) of \(.total)"]) | table)
+            ' "$response"
+          fi
           fail "$error"
           ;;
         503) fail "${error:-the evaluation did not complete}" ;;

@@ -87,6 +87,7 @@ The project defaults to the repository's name. Useful inputs:
 | `scan-path` | `.` | Directory Syft scans |
 | `scan-image` | | Container image Syft scans instead |
 | `fail-on` | | `critical`, `high`, `medium`, `low`, `exploited` or `license`, or several separated by commas (`high,license`); see [Fail CI](fail-ci.md) |
+| `minimum-quality`, `quality-profile` | | Fail below a [quality score](../reference/sbom-quality.md#score) from 0 to 100, on the profile `minimum_elements` (default) or `tr_03183`; see [Fail CI](fail-ci.md#fail-on-the-quality-of-the-sbom) |
 | `wait` | `true` | Wait for the evaluation and report it |
 | `source-commit`, `image-tag` | the commit; the Git tag, if any | Shown in the upload history |
 | `summary` | `true` | Write the evaluation to the job summary |

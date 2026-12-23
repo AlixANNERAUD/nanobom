@@ -217,7 +217,7 @@ def test_runs(mock):
     check("the commit defaults to CI_COMMIT_SHA", run.query("source_commit") == "abc123")
     check(
         "it sends no empty parameter, nor an undefined CI_COMMIT_TAG",
-        not set(run.request["query"]) & {"image_tag", "fail_on", "version", "latest"},
+        not set(run.request["query"]) & {"image_tag", "fail_on", "version", "latest", "minimum_quality", "quality_profile"},
         run,
     )
     check("reports the status", run.dotenv.get("NANOBOM_HTTP_STATUS") == "201", run)
@@ -295,6 +295,49 @@ def test_runs(mock):
     over = run.after("Over the threshold")
     check("a severity and exploited list the exploited finding", "CVE-2021-44228" in over, run)
     check("they do not list below the threshold", "GHSA-high" not in over, run)
+
+    run = Run(mock, {"project": "good", "minimum-quality": "80", "quality-profile": " TR-03183 "})
+    check("an SBOM above the minimum quality succeeds", run.code == 0, run)
+    check("it sends the minimum quality", run.query("minimum_quality") == "80")
+    check("it sends the profile normalized", run.query("quality_profile") == "tr_03183")
+    check("a minimum quality does not change wait", run.query("wait") == "true")
+    check("logs the quality scores", "SBOM quality: minimum_elements 90, tr_03183 85" in run.log, run)
+
+    run = Run(mock, {"project": "poor", "fail-on": "high", "minimum-quality": "80"})
+    missing = run.after("Missing for the profile minimum_elements")
+    check("an SBOM below the minimum quality fails", run.code != 0, run)
+    check("it reports the scores of the server's error", "ERROR: the minimum_elements quality score is 50, below the minimum 80" in run.log, run)
+    check("it lists the missing check", re.search(r"sbom_author +0 of 1", missing) is not None, run)
+    check("it lists no check that is met", "component_name" not in missing, run)
+    check("it lists no check of another profile", "component_hash_sha512" not in missing, run)
+    check("it names no threshold that is not crossed", "Over the threshold" not in run.log, run)
+
+    run = Run(mock, {"project": "poor", "minimum-quality": "80", "quality-profile": "tr_03183"})
+    missing = run.after("Missing for the profile tr_03183")
+    check("it lists the missing checks of the profile given", re.search(r"component_hash_sha512 +12 of 42", missing) is not None and "sbom_author" not in missing, run)
+
+    run = Run(mock, {"project": "poor-late", "fail-on": "high", "minimum-quality": "80"})
+    check("findings of an earlier run are not over the threshold", run.code != 0 and "Over the threshold" not in run.log, run)
+
+    run = Run(mock, {"project": "empty", "minimum-quality": "80"})
+    check("an SBOM without components fails with the reason", run.code != 0 and "ERROR: the SBOM lists no component" in run.log, run)
+    check("it lists the missing checks whatever the score", "sbom_author" in run.after("Missing for the profile"), run)
+
+    run = Run(mock, {"project": "good-gated", "fail-on": "high", "minimum-quality": "80"})
+    check("a threshold crossed with enough quality lists the finding", "GHSA-high" in run.after("Over the threshold"), run)
+    check("it lists no missing check", "Missing for the profile" not in run.log, run)
+
+    run = Run(mock, {"project": "plain", "minimum-quality": "80"})
+    check("a server that does not check the quality fails the job", run.code != 0 and "does not check the quality" in run.log, run)
+
+    run = Run(mock, {"project": "incomplete", "fail-on": "critical", "minimum-quality": "80"})
+    check("a 503 keeps the server's reason", "ERROR: the evaluation did not complete" in run.log and "does not check the quality" not in run.log, run)
+
+    for value in ("101", "-1", "60%", "6.5", "$UNDEFINED"):
+        run = Run(mock, {"minimum-quality": value})
+        check(f"the minimum quality {value} fails before uploading", run.code != 0 and run.request is None and "whole number from 0 to 100" in run.log, run)
+    run = Run(mock, {"quality-profile": "tr_03183"})
+    check("a profile without a minimum fails before uploading", run.code != 0 and run.request is None and "quality-profile needs minimum-quality" in run.log, run)
 
     run = Run(mock, {"project": "incomplete", "fail-on": "critical"})
     check("an incomplete evaluation fails", run.code != 0, run)
