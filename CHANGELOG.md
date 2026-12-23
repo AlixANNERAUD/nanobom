@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - store a CSAF publisher for each organization ([#187](https://github.com/AlixANNERAUD/nanobom/pull/187))
 - set the CSAF publisher of an organization in its settings ([#188](https://github.com/AlixANNERAUD/nanobom/pull/188))
+- fail GitLab jobs on the quality of the SBOM ([#184](https://github.com/AlixANNERAUD/nanobom/pull/184))
 
 ### Miscellaneous
 
