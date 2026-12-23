@@ -34,8 +34,8 @@ in their CycloneDX output.
 
 A document can also describe several packages, such as the crates of a workspace or the products of
 one release. No single one is the project then, and leaving them all out would hide their
-vulnerabilities. nanobom keeps those with a valid package URL as components, and shows them as
-direct dependencies of the project, so the paths to what they depend on start with them.
+vulnerabilities. nanobom keeps those with a valid package URL as components, and the paths to
+what they depend on start with them (see [Dependency paths](dependency-paths.md#where-the-graph-comes-from)).
 
 SPDX `files` and `snippets` are ignored: OSV matches packages, not files.
 

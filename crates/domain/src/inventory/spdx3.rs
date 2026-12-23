@@ -34,8 +34,9 @@
 //! - **The project** is what the document describes: the root elements of the `SpdxDocument`,
 //!   those of the collections among them, and what the document `describes`. Without an
 //!   `SpdxDocument`, it is the root elements of each `software_Sbom`. A single root package is not
-//!   a component. Of several root packages, those with a valid package URL are components and
-//!   direct dependencies of the project. The others are the project and are counted as skipped.
+//!   a component. Of several root packages, those with a valid package URL are components, and
+//!   direct dependencies of the project when another package is linked to them. The others are the
+//!   project and are counted as skipped.
 //! - **Licences** are the `simplelicensing_LicenseExpression` elements and the listed licences
 //!   (`expandedlicensing_ListedLicense`, or a bare identifier of the form
 //!   `https://spdx.org/licenses/<identifier>`) that a package reaches with a

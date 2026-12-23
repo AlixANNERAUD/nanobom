@@ -19,8 +19,8 @@
 //! - **The project** is what the document describes (`DESCRIBES` relationships from the
 //!   document, `documentDescribes` in SPDX 2.2): a directory, an image or a repository. It is
 //!   not a component, like the CycloneDX `metadata.component`. Of several described packages,
-//!   those with a valid package URL are components and direct dependencies of the project. The
-//!   others are the project and are counted as skipped.
+//!   those with a valid package URL are components, and direct dependencies of the project under
+//!   the rule below. The others are the project and are counted as skipped.
 //! - **Dependencies** come from `DEPENDS_ON` and `DEPENDENCY_OF` (and its `BUILD_`, `DEV_`,
 //!   `OPTIONAL_`, `PROVIDED_`, `RUNTIME_` and `TEST_` variants), and from `CONTAINS` between
 //!   two packages (an archive bundling a library). A `CONTAINS` from the project is not an

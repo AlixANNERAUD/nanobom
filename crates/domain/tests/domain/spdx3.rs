@@ -418,6 +418,28 @@ fn root_packages_that_are_components_are_direct_dependencies() {
 }
 
 #[test]
+fn a_root_package_with_an_invalid_package_url_is_the_project() {
+    let document = json!({"@context": CONTEXT, "@graph": [
+        {"type": "SpdxDocument", "spdxId": "urn:doc", "rootElement": ["urn:a", "urn:b"]},
+        package("urn:a", Some("not a package URL")),
+        package("urn:b", Some("pkg:cargo/b@1.0.0")),
+        package("urn:lib", Some("pkg:cargo/lib@1.0.0")),
+        package("urn:dep", Some("pkg:cargo/dep@1.0.0")),
+        relationship("dependsOn", json!("urn:a"), json!(["urn:lib"])),
+        relationship("dependsOn", json!("urn:lib"), json!(["urn:dep"])),
+    ]});
+    let sbom = parse(&document);
+    assert_eq!(sbom.skipped_count, 1);
+    assert_eq!(
+        edges(&sbom),
+        [
+            (None, "pkg:cargo/lib@1.0.0"),
+            (Some("pkg:cargo/lib@1.0.0"), "pkg:cargo/dep@1.0.0"),
+        ]
+    );
+}
+
+#[test]
 fn several_root_packages_without_a_package_url_are_counted_as_skipped() {
     let document = json!({"@context": CONTEXT, "@graph": [
         {"type": "SpdxDocument", "spdxId": "urn:doc", "rootElement": ["urn:a", "urn:b"]},
