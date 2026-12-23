@@ -137,6 +137,10 @@ In every format:
   `name` is kept, a relationship missing one of its ends is ignored.
 - The package the document describes (a `DESCRIBES` relationship from the document, or
   `documentDescribes`) is the project, not a component.
+- When the document describes several packages, those with a package URL are components and not
+  the project. A described package without a package URL is skipped and counted, and keeps its
+  dependencies as those of the project. A single described package is always the project, and is
+  neither a component nor counted as skipped.
 - Packages whose `primaryPackagePurpose` is `FILE` or `OPERATING-SYSTEM` are skipped silently.
 - The graph comes from `relationships`:
 

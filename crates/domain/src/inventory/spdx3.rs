@@ -57,7 +57,7 @@ use super::{
     Collector, MAXIMUM_LICENSE_LENGTH, ParsedSbom, SUPPORTED_SPDX3_VERSIONS, capped, join_licenses,
     known_license,
     quality::{MINIMUM_SPDX_VERSION, is_valid_license_expression, version_at_least},
-    spdx::{Id, Link, References, Relations, Texts, dependency_edges},
+    spdx::{Id, Link, References, Relations, Texts, dependency_edges, project},
 };
 use crate::{
     error::{Error, Result},
@@ -162,28 +162,13 @@ impl<'g> Graph<'g> {
         described
     }
 
-    /// The elements that are the project, whose dependencies are direct ones, and the root
-    /// package when there is only one, which is not a component. Several root packages are
-    /// listed like the other packages, because leaving them out would lose them without a word:
-    /// those with a package URL are components and not the project, and the others are the
-    /// project and count as skipped. Packages that share an identifier are one root.
+    /// The project and its only package, as [`super::spdx::project`] gives them.
     fn projects(&self) -> (HashSet<Id>, Option<Id>) {
-        let mut projects = self.described();
-        let packages = || {
-            self.of_kind(Kind::Package)
-                .filter_map(|package| Some((package.id?, package)))
-        };
-        let roots: HashSet<Id> = packages()
-            .map(|(id, _)| id)
-            .filter(|id| projects.contains(id))
+        let packages: Vec<_> = self
+            .of_kind(Kind::Package)
+            .filter_map(|package| Some((package.id?, package.package_url.is_some())))
             .collect();
-        if roots.len() > 1 {
-            for (id, _) in packages().filter(|(_, package)| package.package_url.is_some()) {
-                projects.remove(&id);
-            }
-            return (projects, None);
-        }
-        (projects, roots.into_iter().next())
+        project(self.described(), &packages)
     }
 
     /// The licence that an identifier names: the expression of a

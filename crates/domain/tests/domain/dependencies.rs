@@ -280,6 +280,118 @@ fn spdx_relationships_follow_the_same_rules() {
     assert_eq!(parse(&document).dependencies, spdx.dependencies);
 }
 
+/// An SPDX 2 document that describes several packages, with these relationships besides.
+fn several_described(packages: &[(&str, Option<&str>)], relationships: &[[&str; 3]]) -> ParsedSbom {
+    let packages: Vec<_> = packages
+        .iter()
+        .map(|(id, purl)| {
+            let references = purl.map(|purl| {
+                json!({"referenceCategory": "PACKAGE-MANAGER", "referenceType": "purl",
+                    "referenceLocator": purl})
+            });
+            json!({"SPDXID": id, "name": id, "versionInfo": "1.0.0",
+                "externalRefs": Vec::from_iter(references)})
+        })
+        .collect();
+    let relationships: Vec<_> = relationships
+        .iter()
+        .map(|[from, kind, to]| {
+            json!({"spdxElementId": from, "relationshipType": kind, "relatedSpdxElement": to})
+        })
+        .collect();
+    parse(&json!({
+        "spdxVersion": "SPDX-2.3",
+        "SPDXID": "SPDXRef-DOCUMENT",
+        "packages": packages,
+        "relationships": relationships,
+    }))
+}
+
+#[test]
+fn several_described_spdx_packages_are_components_when_they_have_a_package_url() {
+    let sbom = several_described(
+        &[
+            ("SPDXRef-a", Some("pkg:cargo/a@1.0.0")),
+            ("SPDXRef-b", Some("pkg:cargo/b@1.0.0")),
+            ("SPDXRef-c", None),
+            ("SPDXRef-lib", Some("pkg:cargo/lib@1.0.0")),
+        ],
+        &[
+            ["SPDXRef-DOCUMENT", "DESCRIBES", "SPDXRef-a"],
+            ["SPDXRef-b", "DESCRIBED_BY", "SPDXRef-DOCUMENT"],
+            ["SPDXRef-DOCUMENT", "DESCRIBES", "SPDXRef-c"],
+            ["SPDXRef-a", "DEPENDS_ON", "SPDXRef-lib"],
+            // The one without a package URL is still the project.
+            ["SPDXRef-c", "DEPENDS_ON", "SPDXRef-a"],
+        ],
+    );
+    let mut purls: Vec<_> = sbom
+        .components
+        .iter()
+        .map(|component| &*component.purl)
+        .collect();
+    purls.sort_unstable();
+    assert_eq!(
+        purls,
+        [
+            "pkg:cargo/a@1.0.0",
+            "pkg:cargo/b@1.0.0",
+            "pkg:cargo/lib@1.0.0"
+        ]
+    );
+    assert_eq!(sbom.skipped_count, 1);
+    assert_eq!(sbom.skipped[0].name, "SPDXRef-c");
+    assert_eq!(
+        sbom.dependencies,
+        [
+            edge(None, "pkg:cargo/a@1.0.0"),
+            edge(Some("pkg:cargo/a@1.0.0"), "pkg:cargo/lib@1.0.0"),
+        ]
+    );
+    assert!(!sbom.dependencies_partial);
+}
+
+#[test]
+fn several_described_spdx_packages_without_a_package_url_are_counted_as_skipped() {
+    let sbom = several_described(
+        &[("SPDXRef-a", None), ("SPDXRef-b", None)],
+        &[
+            ["SPDXRef-DOCUMENT", "DESCRIBES", "SPDXRef-a"],
+            ["SPDXRef-DOCUMENT", "DESCRIBES", "SPDXRef-b"],
+        ],
+    );
+    assert!(sbom.components.is_empty());
+    assert_eq!(sbom.skipped_count, 2);
+}
+
+/// Files and elements that the document does not hold are not packages: the package is still the
+/// only one described, so it is the project.
+#[test]
+fn one_described_spdx_package_is_the_project_whatever_else_is_described() {
+    let sbom = several_described(
+        &[
+            ("SPDXRef-app", Some("pkg:cargo/app@1.0.0")),
+            ("SPDXRef-lib", Some("pkg:cargo/lib@1.0.0")),
+            ("SPDXRef-dep", Some("pkg:cargo/dep@1.0.0")),
+        ],
+        &[
+            ["SPDXRef-DOCUMENT", "DESCRIBES", "SPDXRef-app"],
+            ["SPDXRef-DOCUMENT", "DESCRIBES", "SPDXRef-File-main"],
+            ["SPDXRef-app", "DEPENDS_ON", "SPDXRef-lib"],
+            ["SPDXRef-lib", "DEPENDS_ON", "SPDXRef-dep"],
+        ],
+    );
+    assert_eq!(sbom.components.len(), 2);
+    assert_eq!(sbom.skipped_count, 0);
+    assert_eq!(
+        sbom.dependencies,
+        [
+            edge(None, "pkg:cargo/lib@1.0.0"),
+            edge(Some("pkg:cargo/lib@1.0.0"), "pkg:cargo/dep@1.0.0"),
+        ]
+    );
+}
+
 /// `NONE` as the end of a relationship says that a package has no dependency. It is not a path
 /// through the package, so it does not make the graph partial.
 #[test]
