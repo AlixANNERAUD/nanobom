@@ -81,7 +81,8 @@ pub(super) struct Element<'a> {
     pub(super) facts: Facts,
     /// The fields of a `CreationInfo`.
     pub(super) creation: Creation,
-    /// The `creationInfo` of the `SpdxDocument`.
+    /// The `creationInfo` of the `SpdxDocument`: the information written out, or identifiers.
+    pub(super) embedded_creation: Option<Box<Creation>>,
     pub(super) creation_ids: Vec<Id>,
 }
 
@@ -91,7 +92,9 @@ pub(super) struct Facts {
     pub(super) named: bool,
     /// The name gives a version, as the name of a tool can.
     pub(super) versioned: bool,
-    /// The element has an email address or a web address.
+    /// The element has an email address or a web address. TR-03183-2 gives a web address as an
+    /// external identifier of the type `other` that starts with `https://`; table 8 of the same
+    /// document uses `urlScheme`.
     pub(super) contact: bool,
     /// The element has an identifier that a database can look up.
     pub(super) identifier: bool,
@@ -169,6 +172,15 @@ impl<'a> Element<'a> {
                         },
                     )?;
                 }
+                "software_contentIdentifier" => {
+                    let names = [
+                        "software_contentIdentifierType",
+                        "software_contentIdentifierValue",
+                    ];
+                    pairs(map, names, |kind, value| {
+                        facts.identifier |= matches!(kind, "gitoid" | "swhid") && present(&value);
+                    })?;
+                }
                 "verifiedUsing" => pairs(map, ["algorithm", "hashValue"], |algorithm, value| {
                     let hash = present(algorithm) && present(&value);
                     facts.hash |= hash;
@@ -181,9 +193,11 @@ impl<'a> Element<'a> {
                 "suppliedBy" | "originatedBy" => {
                     ids(map, identifiers, Some(&mut element.producers))?;
                 }
-                "creationInfo" => {
-                    ids(map, identifiers, Some(&mut element.creation_ids))?;
-                }
+                "creationInfo" => map.next_value_seed(Value::list(&mut CreationInfo {
+                    identifiers,
+                    ids: &mut element.creation_ids,
+                    embedded: &mut element.embedded_creation,
+                }))?,
                 "rootElement"
                 | "from"
                 | "to"
@@ -229,6 +243,7 @@ impl<'a> Element<'a> {
         }
         element.facts = facts;
         if kind != Kind::Document {
+            element.embedded_creation = None;
             element.creation_ids = Vec::new();
         }
         // The others say nothing: a relationship of a type that is not read, and an element of
@@ -285,6 +300,9 @@ impl Facts {
                 self.identifier |= !value.is_empty();
             }
             "email" | "urlScheme" => self.contact |= !value.is_empty(),
+            "other" => {
+                self.contact |= value.starts_with("https://") || value.starts_with("http://");
+            }
             _ => {}
         }
     }
@@ -533,6 +551,31 @@ impl<'a> Entries<'a> for Ids<'_, 'a> {
     fn object<A: MapAccess<'a>>(&mut self, mut map: A) -> Result<(), A::Error> {
         self.embedded = true;
         skip_object(&mut map)
+    }
+}
+
+/// The value of `creationInfo`. Of the information written out, only the first object is read,
+/// and what is nested in it is skipped.
+struct CreationInfo<'r, 'a> {
+    identifiers: &'r mut Identifiers<'a>,
+    ids: &'r mut Vec<Id>,
+    embedded: &'r mut Option<Box<Creation>>,
+}
+
+impl<'a> Entries<'a> for CreationInfo<'_, 'a> {
+    fn text(&mut self, text: Cow<'a, str>) {
+        self.ids.push(identifier(self.identifiers, text));
+    }
+
+    fn object<A: MapAccess<'a>>(&mut self, mut map: A) -> Result<(), A::Error> {
+        if self.embedded.is_some() {
+            return skip_object(&mut map);
+        }
+        let creation = self.embedded.insert(Box::default());
+        while let Some(property) = key(&mut map)? {
+            creation.read(&property, &mut map, self.identifiers)?;
+        }
+        Ok(())
     }
 }
 
