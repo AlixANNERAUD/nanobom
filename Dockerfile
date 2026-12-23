@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1.7
 
 # The build uses the toolchain pinned in mise.toml (Rust, cargo-leptos, wasm-bindgen), like CI.
-FROM debian:bookworm-slim@sha256:734a72b3d6142a71993b4bc580ca01d8ca687f77a2c422d96a961d3376b179bc AS builder
+FROM debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c AS builder
 
 # Updating mise means updating the checksums below (SHASUMS256.txt of its release).
 ARG MISE_VERSION=2026.10.18
