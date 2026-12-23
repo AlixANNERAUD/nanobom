@@ -42,6 +42,8 @@ pub enum Relation {
     ProjectTokens,
     #[sea_orm(has_many = "super::project_versions::Entity")]
     ProjectVersions,
+    #[sea_orm(has_many = "super::reporting_candidates::Entity")]
+    ReportingCandidates,
     #[sea_orm(has_many = "super::runs::Entity")]
     Runs,
     #[sea_orm(has_many = "super::sbom_uploads::Entity")]
@@ -95,6 +97,12 @@ impl Related<super::project_tokens::Entity> for Entity {
 impl Related<super::project_versions::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::ProjectVersions.def()
+    }
+}
+
+impl Related<super::reporting_candidates::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::ReportingCandidates.def()
     }
 }
 

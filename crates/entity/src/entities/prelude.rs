@@ -15,6 +15,8 @@ pub use super::project_public_pages::Entity as ProjectPublicPages;
 pub use super::project_tokens::Entity as ProjectTokens;
 pub use super::project_versions::Entity as ProjectVersions;
 pub use super::projects::Entity as Projects;
+pub use super::reporting_candidates::Entity as ReportingCandidates;
+pub use super::reporting_events::Entity as ReportingEvents;
 pub use super::runs::Entity as Runs;
 pub use super::sbom_documents::Entity as SbomDocuments;
 pub use super::sbom_uploads::Entity as SbomUploads;
