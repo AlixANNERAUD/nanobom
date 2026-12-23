@@ -44,10 +44,12 @@ these choices in exports:
 CSAF 2.0 (Common Security Advisory Framework, an OASIS standard) is the format of security
 advisories that BSI, CERTs and many European vendors publish and read. Its VEX profile says the
 same as a CycloneDX VEX document, in an advisory: per vulnerability, which products are known
-affected, known not affected, fixed or under investigation. For the CRA, it supports the duty
-to publish information about fixed vulnerabilities in a form that machines read. It is not the
-whole answer: nanobom's documents have no CVSS 4.0 scores (CSAF 2.0 has no field for them) and
-no remediations, which the manufacturer gives in its own advisories.
+affected, known not affected, fixed or under investigation. A CSAF provider publishes its
+documents at a well-known address, `/.well-known/csaf/`, where tools and aggregators collect
+them. For the CRA, it supports the duty to publish information about fixed vulnerabilities in a
+form that machines read. It is not the whole answer: nanobom's documents have no CVSS 4.0
+scores (CSAF 2.0 has no field for them) and no remediations, which the manufacturer gives in its
+own advisories.
 
 nanobom writes CSAF from the same triage, with the same choices:
 
@@ -63,6 +65,12 @@ nanobom writes CSAF from the same triage, with the same choices:
   it derives their revision history from the history of the findings. The same findings always
   give the same document, byte for byte, which lets a hash of it stay valid until the next
   change.
+
+Publishing is a separate decision from the public page: a page is seen by those who hold its
+address, while the provider lists its documents for anyone. A project enters the provider only
+when someone who manages it asks for it, and only its active versions are listed. nanobom does
+not sign documents with OpenPGP, which the "trusted provider" role of the specification needs;
+the reference lists what the provider meets ([CSAF documents](../reference/csaf.md)).
 
 ## Importing statements
 

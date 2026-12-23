@@ -52,7 +52,9 @@ The page links its VEX document, at the page's address followed by `/vex.json`. 
 scanner reads CycloneDX VEX documents can give it this one to hide what the maintainers assessed
 as not affecting the project.
 
-The same findings are also a CSAF document, at the page's address followed by `/csaf.json`.
+The same findings are also a CSAF document, at the page's address followed by `/csaf.json`. To
+list the project in the CSAF provider of the instance, where CSAF tools find it without the
+address, see [Publish CSAF advisories](csaf.md).
 
 ## Change or revoke the address
 

@@ -26,6 +26,7 @@
 - [Query nanobom from an assistant (MCP)](how-to/assistant.md)
 - [Show a badge in a README](how-to/badge.md)
 - [Publish a public page of a project](how-to/public-page.md)
+- [Publish CSAF advisories](how-to/csaf.md)
 - [Get notified](how-to/notifications.md)
 - [Set up single sign-on](how-to/single-sign-on.md)
 - [Map identity-provider groups to organizations](how-to/group-mapping.md)

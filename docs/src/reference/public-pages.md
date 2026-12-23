@@ -95,9 +95,14 @@ and fixed findings included, with two differences:
 
 ## The CSAF document
 
-`/public/{key}/csaf.json` is the [CSAF document](csaf.md) of the same version, for the
-public: labeled TLP:WHITE, without the reasons of ignores and without the nanobom
+`/public/{key}/csaf.json` is the [CSAF document](csaf.md) of the same version, as the CSAF
+provider serves it: labeled TLP:WHITE, without the reasons of ignores and without the nanobom
 release. It names neither the organization nor the project's slug. The page does not link it.
+
+The CSAF provider of the instance lists a project's documents only when the project is also
+**listed in the CSAF provider**, a separate setting of the **Public page** section
+([Publish CSAF advisories](../how-to/csaf.md)). Turning the page off removes the listing;
+giving the page a new address keeps it.
 
 ## Load
 
