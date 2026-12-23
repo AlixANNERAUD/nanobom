@@ -32,6 +32,128 @@
     }
   ],
   "paths": {
+    "/api/organizations/{organization}/reporting-candidates": {
+      "get": {
+        "operationId": "listReportingCandidates",
+        "summary": "Reporting candidates of an organization",
+        "description": "The actively exploited vulnerabilities that may call for a report under Article 14 of the EU Cyber Resilience Act, one per project and vulnerability: undecided first, then confirmed, then dismissed, each by nearest deadline. A project token sees the candidates of its project only.",
+        "tags": [
+          "read"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
+          },
+          {
+            "$ref": "#/components/parameters/Organization"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The candidates.",
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportingCandidateList"
+                }
+              }
+            }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/reporting-candidates/{candidate}": {
+      "get": {
+        "operationId": "getReportingCandidate",
+        "summary": "One reporting candidate",
+        "description": "A reporting candidate with its evidence of exploitation, the findings that affect the product, its history and the pre-filled text of its three reports.",
+        "tags": [
+          "read"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
+          },
+          {
+            "name": "candidate",
+            "in": "path",
+            "required": true,
+            "description": "The candidate's `id`.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "language",
+            "in": "query",
+            "required": false,
+            "description": "The language of the drafts: `en` (default) or `fr`.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "en",
+                "fr"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The candidate.",
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportingCandidateDetail"
+                }
+              }
+            }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        }
+      }
+    },
     "/api/openapi.json": {
       "get": {
         "operationId": "getOpenApi",
@@ -2328,6 +2450,394 @@
           "component_count",
           "components_without_purl",
           "document"
+        ]
+      },
+      "ReportingDeadline": {
+        "type": "object",
+        "properties": {
+          "step": {
+            "type": "string",
+            "enum": [
+              "early_warning",
+              "notification",
+              "final_report"
+            ]
+          },
+          "due_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "`null` for the final report until a person records when a corrective or mitigating measure became available."
+          },
+          "provisional": {
+            "type": "boolean",
+            "description": "The deadline counts from the detection time, because nobody confirmed the time of awareness yet."
+          },
+          "sent_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When a person recorded that the report was sent."
+          }
+        },
+        "required": [
+          "step",
+          "due_at",
+          "provisional",
+          "sent_at"
+        ]
+      },
+      "ReportingCandidate": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "project_id": {
+            "type": "integer"
+          },
+          "project_slug": {
+            "type": "string"
+          },
+          "project_name": {
+            "type": "string"
+          },
+          "vulnerability_id": {
+            "type": "string",
+            "description": "The exploited CVE. A finding belongs to every candidate whose CVE its record names."
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "candidate",
+              "confirmed",
+              "dismissed"
+            ]
+          },
+          "detected_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "aware_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the manufacturer became aware of the vulnerability, set when a person confirms the candidate."
+          },
+          "measure_available_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When a corrective or mitigating measure became available."
+          },
+          "deadlines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReportingDeadline"
+            },
+            "description": "One per report, in the order early warning, notification, final report. Empty for a dismissed candidate."
+          }
+        },
+        "required": [
+          "id",
+          "project_id",
+          "project_slug",
+          "project_name",
+          "vulnerability_id",
+          "state",
+          "detected_at",
+          "aware_at",
+          "measure_available_at",
+          "deadlines"
+        ]
+      },
+      "ReportingCandidateList": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "The organization tracks reporting candidates. When it is off, nanobom detects no new candidates; existing ones stay readable."
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReportingCandidate"
+            }
+          }
+        },
+        "required": [
+          "enabled",
+          "items"
+        ]
+      },
+      "ExploitationEvidence": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": [
+              "kev",
+              "euvd"
+            ]
+          },
+          "identifier": {
+            "type": "string",
+            "description": "The identifier the source gives: the CVE for `kev`, the EUVD identifier for `euvd`, or the CVE when the EUVD record has none."
+          },
+          "cve": {
+            "type": "string",
+            "description": "The CVE that the source lists."
+          },
+          "since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "When the source started to list it."
+          },
+          "ransomware": {
+            "type": "boolean",
+            "description": "The source says the vulnerability is used in ransomware campaigns."
+          }
+        },
+        "required": [
+          "source",
+          "identifier",
+          "cve",
+          "since",
+          "ransomware"
+        ]
+      },
+      "ReportingFinding": {
+        "type": "object",
+        "properties": {
+          "finding_id": {
+            "type": "integer"
+          },
+          "version": {
+            "type": "string",
+            "description": "Empty for the unnamed version."
+          },
+          "purl": {
+            "type": "string"
+          },
+          "vulnerability_id": {
+            "type": "string",
+            "description": "The identifier of the finding's own record, which can be an alias of the candidate's."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "open",
+              "ignored"
+            ]
+          }
+        },
+        "required": [
+          "finding_id",
+          "version",
+          "purl",
+          "vulnerability_id",
+          "status"
+        ]
+      },
+      "ReportingEvent": {
+        "type": "object",
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "detected",
+              "confirmed",
+              "dismissed",
+              "reopened",
+              "awareness_changed",
+              "measure_recorded",
+              "report_recorded"
+            ]
+          },
+          "step": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "early_warning",
+              "notification",
+              "final_report",
+              null
+            ],
+            "description": "The report, for `report_recorded`."
+          },
+          "occurred_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "The time the event sets: awareness, measure available or report sent."
+          },
+          "actor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The member's username. `null` for detection or a deleted user."
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The reason or the note the member gave."
+          }
+        },
+        "required": [
+          "created_at",
+          "kind",
+          "step",
+          "occurred_at",
+          "actor",
+          "reason"
+        ]
+      },
+      "DraftField": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "value": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`null` when a person has to complete the field."
+          },
+          "hint": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A fact that helps to complete a field without answering it, for example the time a measure became available where the field asks what the measure is."
+          }
+        },
+        "required": [
+          "label",
+          "value",
+          "hint"
+        ]
+      },
+      "Draft": {
+        "type": "object",
+        "properties": {
+          "step": {
+            "type": "string",
+            "enum": [
+              "early_warning",
+              "notification",
+              "final_report"
+            ]
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DraftField"
+            }
+          }
+        },
+        "required": [
+          "step",
+          "fields"
+        ]
+      },
+      "ReportingCandidateDetail": {
+        "type": "object",
+        "properties": {
+          "candidate": {
+            "$ref": "#/components/schemas/ReportingCandidate"
+          },
+          "organization_id": {
+            "type": "integer"
+          },
+          "organization_slug": {
+            "type": "string"
+          },
+          "summary": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "cvss_score": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "The highest CVSS base score among the vulnerability's records."
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExploitationEvidence"
+            },
+            "description": "Why the vulnerability counts as actively exploited. Empty when no source lists it anymore."
+          },
+          "findings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReportingFinding"
+            },
+            "description": "The findings that affect the product now, in an active version. Empty when they were all fixed or justified, or their versions made inactive, since detection; the candidate stays."
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReportingEvent"
+            },
+            "description": "The history, oldest first."
+          },
+          "can_manage": {
+            "type": "boolean",
+            "description": "The caller may change the candidate (members and above)."
+          },
+          "to_complete": {
+            "type": "string",
+            "description": "The words that stand for a field without a value in the plain text of a draft."
+          },
+          "drafts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Draft"
+            },
+            "description": "The pre-filled text of the three reports, in `language`. nanobom never submits them."
+          }
+        },
+        "required": [
+          "candidate",
+          "organization_id",
+          "organization_slug",
+          "summary",
+          "cvss_score",
+          "evidence",
+          "findings",
+          "events",
+          "can_manage",
+          "to_complete",
+          "drafts"
         ]
       }
     }
