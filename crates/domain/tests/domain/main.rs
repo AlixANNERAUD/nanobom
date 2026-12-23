@@ -24,6 +24,7 @@ mod public_pages;
 mod quality;
 mod quality_cyclonedx;
 mod quality_spdx;
+mod quality_spdx3;
 mod report;
 mod reporting;
 mod spdx3;

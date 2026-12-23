@@ -15,4 +15,6 @@ sample project pins a few old package versions that have known vulnerabilities.
 | `github-dependency-graph.json` | GitHub dependency graph | `gh api repos/sharkdp/hexyl/dependency-graph/sbom --jq .sbom` (SPDX 2.3), the document unwrapped from the API's response and indented; a public Rust repository whose `Cargo.lock` GitHub exports as a flat list, with GitHub Actions pinned to version requirements |
 | `github-npm-dependency-graph.json` | GitHub dependency graph | `gh api repos/dominictarr/event-stream/dependency-graph/sbom --jq .sbom \| jq .` (SPDX 2.3), fetched on 2026-11-08 from the default branch; a public npm repository with a `package-lock.json`, which GitHub exports as the repository's direct dependencies (development ones included) with the graph below them |
 
+`spdx3-npm.json` is written by hand, as no generator that nanobom's tests can run writes SPDX 3 yet. It follows the SPDX 3.0.1 JSON-LD serialization and the mapping of BSI TR-03183-2, and describes an npm project with a package without a package URL, a package URL written as an external identifier, a single value in place of a one-item list (`originatedBy`), `suppliedBy` as the single value that the schema gives it, licenses given as concluded and as declared, and a distribution file.
+
 The local path of the Rust sample project was replaced with `/workspace/fixture-cargo`.

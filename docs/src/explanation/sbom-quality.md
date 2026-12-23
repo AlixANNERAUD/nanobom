@@ -61,6 +61,7 @@ CycloneDX and SPDX do not offer the same fields. SPDX 2.2 and 2.3 have no field 
 phase of the generation, for a signature or for the properties of TR-03183-2, so an SPDX 2
 document cannot meet these checks, whatever the generator does. SPDX 2 can say `NONE` or
 `NOASSERTION` for the dependencies of one package. That is only a part of the completeness of the
-dependency relations, and nanobom does not read it. TR-03183-2 also asks for CycloneDX 1.6 or later, or SPDX 3.0.1 or later, so no
-SPDX 2 document and no CycloneDX document older than 1.6 meets `sbom_format_version`. The
+dependency relations, and nanobom does not read it. TR-03183-2 also asks for CycloneDX 1.6 or
+later, or SPDX 3.0.1 or later, so no SPDX 2 document, no SPDX 3.0.0 document and no CycloneDX
+document older than 1.6 meets `sbom_format_version`. The
 reference page lists the fields that each format uses for each check.

@@ -3,13 +3,18 @@
 //! The visitors keep what nanobom uses and skip the rest as it comes, so a value costs memory
 //! only when it is kept. An untagged enum of serde copies a whole value to try its variants,
 //! once for each level of nesting, and a structure for each object makes a few bytes of JSON
-//! cost hundreds. An identifier becomes a number when it is read ([`Identifiers`]).
+//! cost hundreds. An [`Element`] holds the texts that the inventory stores, and [`Facts`] about
+//! the others, so that a mention of an element never reads its texts again. An identifier
+//! becomes a number when it is read ([`Identifiers`]).
 
 use std::{borrow::Cow, fmt};
 
 use serde::de::{DeserializeSeed, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 
-use super::super::spdx::{Id, Identifiers};
+use super::super::{
+    quality::tool_has_version,
+    spdx::{Id, Identifiers},
+};
 
 /// What the reader keeps of a document.
 #[derive(Default)]
@@ -36,6 +41,7 @@ pub(super) enum Kind {
     /// A `Relationship`, or a `LifecycleScopedRelationship`, which is one with a scope.
     Relationship,
     ListedLicense,
+    CreationInfo,
     #[default]
     Other,
 }
@@ -49,6 +55,7 @@ pub(super) enum Relation {
     Describes,
     ConcludedLicense,
     DeclaredLicense,
+    DistributionArtifact,
 }
 
 /// An element of any type: the fields of every type that nanobom reads.
@@ -67,6 +74,65 @@ pub(super) struct Element<'a> {
     pub(super) relation: Option<Relation>,
     pub(super) from: Vec<Id>,
     pub(super) to: Vec<Id>,
+    /// Whether a relationship says that it is complete; `None` when it does not say.
+    pub(super) complete: Option<bool>,
+    /// The agents of `suppliedBy` and `originatedBy`.
+    pub(super) producers: Vec<Id>,
+    pub(super) facts: Facts,
+    /// The fields of a `CreationInfo`.
+    pub(super) creation: Creation,
+    /// The `creationInfo` of the `SpdxDocument`.
+    pub(super) creation_ids: Vec<Id>,
+}
+
+/// What the quality check asks about an element.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Facts {
+    pub(super) named: bool,
+    /// The name gives a version, as the name of a tool can.
+    pub(super) versioned: bool,
+    /// The element has an email address or a web address.
+    pub(super) contact: bool,
+    /// The element has an identifier that a database can look up.
+    pub(super) identifier: bool,
+    /// A hash needs an algorithm and a value.
+    pub(super) hash: bool,
+    pub(super) sha512: bool,
+    /// The structured property of TR-03183-2, which is always written, as `container` or
+    /// `firmware`. Executable and archive are written only when they apply.
+    pub(super) structured: bool,
+    /// A `software_Sbom` gives its type.
+    pub(super) sbom_type: bool,
+}
+
+/// The creation information that an element gives.
+#[derive(Default)]
+pub(super) struct Creation {
+    pub(super) dated: bool,
+    pub(super) created_by: Vec<Id>,
+    pub(super) created_using: Vec<Id>,
+}
+
+impl Creation {
+    /// Reads the value of `property`, and skips it when it is not creation information.
+    fn read<'a, A: MapAccess<'a>>(
+        &mut self,
+        property: &str,
+        map: &mut A,
+        identifiers: &mut Identifiers<'a>,
+    ) -> Result<(), A::Error> {
+        match property {
+            "created" => self.dated = text(map)?.is_some_and(|created| present(&created)),
+            "createdBy" => {
+                ids(map, identifiers, Some(&mut self.created_by))?;
+            }
+            "createdUsing" => {
+                ids(map, identifiers, Some(&mut self.created_using))?;
+            }
+            _ => skip(map)?,
+        }
+        Ok(())
+    }
 }
 
 impl<'a> Element<'a> {
@@ -76,6 +142,7 @@ impl<'a> Element<'a> {
         embedded: &mut Option<String>,
     ) -> Result<Option<Self>, A::Error> {
         let mut element = Self::default();
+        let mut facts = Facts::default();
         let (mut kind, mut ignored) = (None, false);
         let (mut node_id, mut external_url) = (None, None);
         while let Some(property) = key(map)? {
@@ -95,11 +162,27 @@ impl<'a> Element<'a> {
                         map,
                         ["externalIdentifierType", "identifier"],
                         |kind, value| {
+                            facts.external_identifier(kind, &value);
                             if kind == "packageUrl" && external_url.is_none() {
                                 external_url = Some(value);
                             }
                         },
                     )?;
+                }
+                "verifiedUsing" => pairs(map, ["algorithm", "hashValue"], |algorithm, value| {
+                    let hash = present(algorithm) && present(&value);
+                    facts.hash |= hash;
+                    facts.sha512 |= hash && algorithm == "sha512";
+                })?,
+                "software_additionalPurpose" => texts(map, |purpose| {
+                    facts.structured |= matches!(&*purpose, "container" | "firmware");
+                })?,
+                "software_sbomType" => texts(map, |_| facts.sbom_type = true)?,
+                "suppliedBy" | "originatedBy" => {
+                    ids(map, identifiers, Some(&mut element.producers))?;
+                }
+                "creationInfo" => {
+                    ids(map, identifiers, Some(&mut element.creation_ids))?;
                 }
                 "rootElement"
                 | "from"
@@ -121,8 +204,15 @@ impl<'a> Element<'a> {
                 "relationshipType" => {
                     element.relation = text(map)?.and_then(|kind| Relation::from_type(&kind));
                 }
+                "completeness" => {
+                    element.complete = match text(map)?.as_deref() {
+                        Some("complete") => Some(true),
+                        Some("incomplete") => Some(false),
+                        _ => None,
+                    };
+                }
                 "simplelicensing_licenseExpression" => element.license_expression = text(map)?,
-                _ => skip(map)?,
+                property => element.creation.read(property, map, identifiers)?,
             }
         }
         let Some(kind) = kind else { return Ok(None) };
@@ -132,6 +222,15 @@ impl<'a> Element<'a> {
         };
         element.id = element.id.or(node_id);
         element.package_url = element.package_url.or(external_url);
+        facts.identifier |= element.package_url.as_deref().is_some_and(present);
+        if let Some(name) = element.name.as_deref() {
+            facts.named = present(name);
+            facts.versioned = tool_has_version(name);
+        }
+        element.facts = facts;
+        if kind != Kind::Document {
+            element.creation_ids = Vec::new();
+        }
         // The others say nothing: a relationship of a type that is not read, and an element of
         // another type that nothing can name.
         let useful = match kind {
@@ -154,6 +253,7 @@ impl Kind {
             "software_Package" | "ai_AIPackage" | "dataset_DatasetPackage" => Self::Package,
             "Relationship" | "LifecycleScopedRelationship" => Self::Relationship,
             "expandedlicensing_ListedLicense" => Self::ListedLicense,
+            "CreationInfo" => Self::CreationInfo,
             _ => Self::Other,
         }
     }
@@ -171,9 +271,27 @@ impl Relation {
             "describes" => Self::Describes,
             "hasConcludedLicense" => Self::ConcludedLicense,
             "hasDeclaredLicense" => Self::DeclaredLicense,
+            "hasDistributionArtifact" => Self::DistributionArtifact,
             _ => return None,
         })
     }
+}
+
+impl Facts {
+    fn external_identifier(&mut self, kind: &str, value: &str) {
+        let value = value.trim();
+        match kind {
+            "packageUrl" | "cpe22" | "cpe23" | "swid" | "swhid" | "gitoid" => {
+                self.identifier |= !value.is_empty();
+            }
+            "email" | "urlScheme" => self.contact |= !value.is_empty(),
+            _ => {}
+        }
+    }
+}
+
+fn present(text: &str) -> bool {
+    !text.trim().is_empty()
 }
 
 /// The number of an identifier. The special elements get those of `NONE` and `NOASSERTION`, the
@@ -364,6 +482,15 @@ impl<'a> Entries<'a> for Option<Cow<'a, str>> {
     }
 }
 
+/// Gives each text of a property to a function.
+struct Texts<F>(F);
+
+impl<'a, F: FnMut(Cow<'a, str>)> Entries<'a> for Texts<F> {
+    fn text(&mut self, text: Cow<'a, str>) {
+        self.0(text);
+    }
+}
+
 /// Gives two texts of each object of a property to a function, by the names of the texts.
 struct Pairs<F> {
     names: [&'static str; 2],
@@ -420,6 +547,13 @@ fn text<'a, A: MapAccess<'a>>(map: &mut A) -> Result<Option<Cow<'a, str>>, A::Er
     let mut text = None;
     map.next_value_seed(Value::single(&mut text))?;
     Ok(text)
+}
+
+fn texts<'a, A: MapAccess<'a>>(
+    map: &mut A,
+    keep: impl FnMut(Cow<'a, str>),
+) -> Result<(), A::Error> {
+    map.next_value_seed(Value::list(&mut Texts(keep)))
 }
 
 fn pairs<'a, A: MapAccess<'a>>(

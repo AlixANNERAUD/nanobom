@@ -52,15 +52,17 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use self::reader::{Element, Kind, Relation};
+use self::reader::{Creation, Element, Facts, Kind, Relation};
 use super::{
     Collector, MAXIMUM_LICENSE_LENGTH, ParsedSbom, SUPPORTED_SPDX3_VERSIONS, capped, join_licenses,
     known_license,
-    spdx::{Id, Link, References, Texts, dependency_edges},
+    quality::{MINIMUM_SPDX_VERSION, is_valid_license_expression, version_at_least},
+    spdx::{Id, Link, References, Relations, Texts, dependency_edges},
 };
 use crate::{
     error::{Error, Result},
     problem::Problem,
+    quality::{Check, Tally},
 };
 
 mod reader;
@@ -235,7 +237,8 @@ fn relationships<'g>(
 struct Licenses<'g> {
     graph: &'g Graph<'g>,
     licenses: HashMap<Id, License<'g>>,
-    packages: HashMap<Id, Option<String>>,
+    /// The licence of a package, and whether it is a valid expression.
+    packages: HashMap<Id, Option<(String, bool)>>,
 }
 
 impl<'g> Licenses<'g> {
@@ -247,9 +250,12 @@ impl<'g> Licenses<'g> {
         }
     }
 
-    fn of_package(&mut self, package: Id) -> Option<&String> {
+    fn of_package(&mut self, package: Id) -> Option<&(String, bool)> {
         if !self.packages.contains_key(&package) {
-            let license = self.read(package);
+            let license = self.read(package).map(|license| {
+                let valid = is_valid_license_expression(&license);
+                (license, valid)
+            });
             self.packages.insert(package, license);
         }
         self.packages[&package].as_ref()
@@ -301,11 +307,21 @@ fn links(elements: &[Element]) -> Vec<Link> {
             Relation::Contains => true,
             _ => continue,
         };
-        links.extend(relationship.to.iter().map(|child| Link {
-            parent,
-            child: *child,
-            containment,
-        }));
+        // A complete relationship without a target says that the element has no dependency, as
+        // `NONE` does in SPDX 2.
+        let none = relationship.to.is_empty() && relationship.complete == Some(true);
+        links.extend(
+            relationship
+                .to
+                .iter()
+                .copied()
+                .chain(none.then_some(Id::NONE))
+                .map(|child| Link {
+                    parent,
+                    child,
+                    containment,
+                }),
+        );
     }
     links
 }
@@ -329,10 +345,15 @@ pub(super) fn parse(document: &[u8], version: String) -> Result<ParsedSbom> {
     let graph = Graph::new(&document);
     let (projects, only_root) = graph.projects();
     let links = links(graph.elements);
+    let relations = Relations::new(&links);
+
+    let mut tally = Tally::default();
+    document_checks(&graph, &version, &mut tally);
 
     let mut collector = Collector::default();
     let mut references = References::default();
     let mut licenses = Licenses::new(&graph);
+    let mut distributions = HashMap::new();
     for package in graph.elements {
         let id = package.id;
         if id.is_some() && id == only_root {
@@ -349,11 +370,23 @@ pub(super) fn parse(document: &[u8], version: String) -> Result<ParsedSbom> {
             _ => continue,
         }
         let license = id.and_then(|id| licenses.of_package(id));
+        let distribution = id.map_or_else(Facts::default, |id| {
+            *distributions
+                .entry(id)
+                .or_insert_with(|| distribution(&graph, id))
+        });
+        tally.component(package_checks(
+            &graph,
+            package,
+            distribution,
+            license,
+            &relations,
+        ));
         let kept = collector.add(
             package.name.as_deref().unwrap_or_default(),
             package.version.as_deref().map(str::to_owned),
             package.package_url.as_deref(),
-            license.cloned(),
+            license.map(|(license, _)| license.clone()),
         );
         match (id, kept) {
             (Some(id), Some(purl)) => references.keep(id, purl),
@@ -368,5 +401,156 @@ pub(super) fn parse(document: &[u8], version: String) -> Result<ParsedSbom> {
         .next()
         .and_then(|document| document.id)
         .map(|id| graph.texts.get(id).to_owned());
-    Ok(collector.finish(version, serial_number, dependencies, partial, None))
+    Ok(collector.finish(
+        version,
+        serial_number,
+        dependencies,
+        partial,
+        Some(tally.finish()),
+    ))
+}
+
+/// The facts of the files that a package is distributed as, together.
+fn distribution(graph: &Graph, package: Id) -> Facts {
+    let mut facts = Facts::default();
+    for file in graph
+        .reached(package, Relation::DistributionArtifact)
+        .iter()
+        .filter_map(|id| graph.get(*id))
+    {
+        facts.named |= file.facts.named;
+        facts.hash |= file.facts.hash;
+        facts.sha512 |= file.facts.sha512;
+        facts.structured |= file.facts.structured;
+    }
+    facts
+}
+
+fn document_checks(graph: &Graph, version: &str, tally: &mut Tally) {
+    let document = graph.of_kind(Kind::Document).next();
+    // The creation information of the document: the one it names. A document that
+    // gives none uses the first `CreationInfo` of the graph, as a tool that writes the document
+    // and its information apart does.
+    let info: Option<&Creation> = match document {
+        Some(document) if !document.creation_ids.is_empty() => document
+            .creation_ids
+            .iter()
+            .find_map(|id| graph.get(*id))
+            .map(|element| &element.creation),
+        _ => graph
+            .of_kind(Kind::CreationInfo)
+            .next()
+            .map(|element| &element.creation),
+    };
+    let facts = |ids: fn(&Creation) -> &[Id]| {
+        info.map_or(&[][..], ids)
+            .iter()
+            .filter_map(|id| graph.get(*id))
+            .map(|element| element.facts)
+    };
+    let creators = || facts(|info| &info.created_by);
+    let tools = || facts(|info| &info.created_using).filter(|tool| tool.named);
+    tally.document(Check::SbomAuthor, creators().any(|agent| agent.named));
+    tally.document(
+        Check::SbomAuthorContact,
+        creators().any(|agent| agent.contact),
+    );
+    tally.document(Check::SbomTimestamp, info.is_some_and(|info| info.dated));
+    tally.document(Check::SbomToolName, tools().next().is_some());
+    tally.document(
+        Check::SbomToolVersion,
+        tools().next().is_some() && tools().all(|tool| tool.versioned),
+    );
+    tally.document(
+        Check::SbomGenerationContext,
+        graph
+            .of_kind(Kind::SoftwareBom)
+            .any(|bom| bom.facts.sbom_type),
+    );
+    // The identifier of the document names one version of it, as for SPDX 2, unless it is a
+    // blank node, which is not stable.
+    tally.document(
+        Check::SbomVersion,
+        document
+            .and_then(|document| document.id)
+            .is_some_and(|id| !graph.texts.get(id).starts_with("_:")),
+    );
+    tally.document(
+        Check::SbomFormatVersion,
+        version_at_least(
+            version.strip_prefix("SPDX-").unwrap_or(version),
+            MINIMUM_SPDX_VERSION,
+        ),
+    );
+    // `noAssertion` says nothing about the completeness.
+    tally.document(
+        Check::SbomDependencyCompleteness,
+        graph.elements.iter().any(|element| {
+            matches!(
+                element.relation,
+                Some(Relation::Dependency | Relation::Contains)
+            ) && element.complete.is_some()
+        }),
+    );
+    tally.document(Check::SbomSignature, false);
+}
+
+/// The checks that a package meets. `distribution` is the facts of the files that it is
+/// distributed as: they carry its name, its hashes and the properties of TR-03183-2.
+fn package_checks(
+    graph: &Graph,
+    package: &Element,
+    distribution: Facts,
+    license: Option<&(String, bool)>,
+    relations: &Relations,
+) -> Vec<Check> {
+    let mut met = Vec::new();
+    let mut check = |check: Check, condition: bool| {
+        if condition {
+            met.push(check);
+        }
+    };
+    let producers = || {
+        package
+            .producers
+            .iter()
+            .filter_map(|id| graph.get(*id))
+            .map(|agent| agent.facts)
+    };
+    check(
+        Check::ComponentVersion,
+        package
+            .version
+            .as_deref()
+            .is_some_and(|version| !version.trim().is_empty()),
+    );
+    check(
+        Check::ComponentProducer,
+        producers().any(|agent| agent.named),
+    );
+    check(
+        Check::ComponentCreatorContact,
+        producers().any(|agent| agent.contact),
+    );
+    check(Check::ComponentIdentifier, package.facts.identifier);
+    // The hashes of the package itself count too.
+    check(
+        Check::ComponentHash,
+        package.facts.hash || distribution.hash,
+    );
+    check(
+        Check::ComponentHashSha512,
+        package.facts.sha512 || distribution.sha512,
+    );
+    check(Check::ComponentLicense, license.is_some());
+    check(
+        Check::ComponentLicenseValid,
+        license.is_some_and(|(_, valid)| *valid),
+    );
+    let related = |ids: &HashSet<Id>| package.id.is_some_and(|id| ids.contains(&id));
+    check(Check::ComponentDependencies, related(&relations.linked));
+    check(Check::ComponentDependencyEntry, related(&relations.entries));
+    check(Check::ComponentFilename, distribution.named);
+    check(Check::ComponentBsiProperties, distribution.structured);
+    met
 }

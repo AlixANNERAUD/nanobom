@@ -215,8 +215,6 @@ nanobom reads these elements and ignores the others:
 - An element of the `@graph` without a `type` (or `@type`, its JSON-LD name) is ignored. When an
   object repeats a property, nanobom uses the last text, or all the entries of the lists.
 - The `spdxId` of the `SpdxDocument` is recorded with the upload as its serial number.
-- nanobom does not check the quality of an SPDX 3 document yet: the upload has no `quality`
-  object, and an upload with `minimum_quality` fails.
 
 ## Stored document
 
