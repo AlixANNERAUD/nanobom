@@ -91,8 +91,31 @@ TR-03183-2, such as the SHA-512 hash or the file properties, so a minimum of 100
 fails every upload. Start with the score of your current SBOMs. See
 [SBOM quality checks](../reference/sbom-quality.md).
 
-The GitHub Action and the GitLab CI template have no input for `minimum_quality`. Use the query
-parameter with a direct call, as above.
+The [GitHub Action](upload-from-ci.md#github-actions) and the
+[GitLab CI template](../reference/gitlab-template.md#inputs) have the inputs `minimum-quality` and
+`quality-profile`. For the action, from v1.3.0 on:
+
+```yaml
+- uses: AlixANNERAUD/nanobom-action@v1
+  with:
+    url: ${{ vars.NANOBOM_URL }}
+    token: ${{ secrets.NANOBOM_TOKEN }}
+    organization: acme
+    minimum-quality: 60
+```
+
+For the template, where the number needs quotes:
+
+```yaml
+include:
+  - remote: https://raw.githubusercontent.com/AlixANNERAUD/nanobom/vX.Y.Z/ci/gitlab/nanobom.yml
+    inputs:
+      organization: acme
+      minimum-quality: "60"
+```
+
+The job summary of the action and the job log of the template give the score of each SBOM. When the
+gate fails, both list the missing checks.
 
 ### When the quality gate fails
 
@@ -104,4 +127,4 @@ not complete, because a retry cannot change the score.
 
 ## Turn the gate off
 
-Remove `fail_on` (or `fail-on`) and `minimum_quality` from the upload; the SBOM is still recorded.
+Remove `fail_on` (or `fail-on`) and `minimum_quality` (or `minimum-quality`) from the upload; the SBOM is still recorded.

@@ -19,7 +19,8 @@ How to use it is in [Upload from CI](../how-to/upload-from-ci.md#gitlab-ci).
 
 ## Inputs
 
-Only `organization` is required. Inputs are text: quote `true` and `false` (`wait: "false"`).
+Only `organization` is required. Inputs are text: quote `true`, `false` and numbers
+(`wait: "false"`, `minimum-quality: "60"`).
 A value may refer to CI/CD variables (`version: $CI_COMMIT_REF_NAME`), which are expanded when
 the job runs.
 
@@ -32,6 +33,8 @@ the job runs.
 | `scan-path` | `.` | Directory Syft scans when `sbom` is empty |
 | `scan-image` | | Container image Syft scans instead of `scan-path` when `sbom` is empty |
 | `fail-on` | | `critical`, `high`, `medium`, `low`, `exploited` or `license`, or several separated by commas (`high,license`): the upload's [`fail_on`](upload-api.md#fail_on-thresholds). Implies `wait` |
+| `minimum-quality` | | A whole number from `"0"` to `"100"`: fail the job when the [quality score](sbom-quality.md#score) of the SBOM is lower, or when the SBOM lists no component. The upload's `minimum_quality`; needs nanobom 0.2.0 or later. Does not imply `wait` |
+| `quality-profile` | | `minimum_elements` or `tr_03183`: the profile `minimum-quality` applies to; empty, `minimum_elements`. Refused without `minimum-quality` |
 | `wait` | `"true"` | `"true"` or `"false"`: wait for the evaluation and report it |
 | `version` | | The [project version](upload-api.md#versions) the SBOM describes; empty, the unnamed version |
 | `latest` | | `"true"`, `"false"` or empty: the upload's `latest` parameter |
@@ -41,8 +44,9 @@ the job runs.
 | `job-name` | `nanobom` | Name of the job |
 | `image` | `alpine:3.24` | Image of the job |
 
-`fail-on` is trimmed and folded to lower case before it is sent. `wait` and `latest` are checked
-before anything is uploaded.
+`fail-on` and `quality-profile` are trimmed and folded to lower case before they are sent, and
+`quality-profile` accepts hyphens for underscores. `wait`, `latest` and `minimum-quality` are
+checked before anything is uploaded.
 
 ## Variables
 
@@ -99,23 +103,26 @@ with `needs` or `dependencies` to the job it reads. Values are checked before th
 - The Syft run, in a collapsed section.
 - The upload: components stored, HTTP status, project page, and a warning for components
   without a package URL.
+- The quality score of the SBOM on each profile, whether `minimum-quality` is set or not.
 - With an evaluation, a section with its status, the open findings per severity and known
   exploited, the first 25 findings (severity, vulnerability, component, known exploited, page)
   and, with a license policy, the counts and the first 25 components it forbids or warns about.
 - When the gate fails, the findings and forbidden licenses over the threshold, at most 25 of
-  each, then the server's `error`.
+  each, the missing checks of the profile when the quality is too low, then the server's `error`.
+  Findings are not listed when the evaluation did not complete, because they come from an earlier
+  run.
 
 ## Exit status
 
 | Upload answer | Job |
 | --- | --- |
-| `200`, `201` | Succeeds |
-| `409`: a `fail-on` threshold is crossed | Fails |
+| `200`, `201` | Succeeds, unless `minimum-quality` is set and the server is older than 0.2.0, which does not check the quality |
+| `409`: a `fail-on` threshold is crossed, or the quality is below `minimum-quality` | Fails |
 | `503`: with a severity or `exploited` threshold, the evaluation failed or timed out; or too many uploads are waiting | Fails |
 | `401`, `403`, `404`, `413`, `422`, any other status, or no answer | Fails, with the reason |
 
 The job also fails before uploading on an empty `url`, `organization` or `project`, a missing
-`NANOBOM_TOKEN`, an invalid `wait` or `latest`, a missing SBOM file, or when Syft cannot
-generate the SBOM. Like [nanobom-action](https://github.com/AlixANNERAUD/nanobom-action),
-`curl` sends the upload again up to twice after a `503` or a connection error, which uploads the
+`NANOBOM_TOKEN`, an invalid `wait`, `latest` or `minimum-quality`, a `quality-profile` without
+`minimum-quality`, a missing SBOM file, or when Syft cannot generate the SBOM. Like
+[nanobom-action](https://github.com/AlixANNERAUD/nanobom-action), `curl` sends the upload again up to twice after a `503` or a connection error, which uploads the
 SBOM again.
