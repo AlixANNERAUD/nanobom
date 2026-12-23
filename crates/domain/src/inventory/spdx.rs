@@ -416,6 +416,11 @@ fn links(relationships: &[Relationship]) -> Vec<Link<'_>> {
         .collect()
 }
 
+/// The two identifiers that say there is no dependency or that it is not known.
+fn is_special(id: &str) -> bool {
+    matches!(id, "NONE" | "NOASSERTION")
+}
+
 /// The edges between kept components, and whether links were lost through packages that are
 /// not kept (see [`ParsedSbom::dependencies_partial`]).
 pub(super) fn dependency_edges(
@@ -434,7 +439,9 @@ pub(super) fn dependency_edges(
         containment,
     } in links
     {
-        if projects.contains(child) {
+        // `NONE` and `NOASSERTION` are not packages: a link to one of them leads nowhere, so it
+        // must not make its other end look like a path through a package that is not kept.
+        if projects.contains(child) || is_special(parent) || is_special(child) {
             continue;
         }
         left.insert(parent);
