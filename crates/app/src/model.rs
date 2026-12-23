@@ -1062,6 +1062,99 @@ pub enum ReportLicenses {
     },
 }
 
+/// When one report of a reporting candidate is due (see `nanobom_domain::reporting`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReportingDeadline {
+    /// `early_warning`, `notification` or `final_report`.
+    pub step: String,
+    /// `None` for the final report until a corrective measure is recorded.
+    pub due_at: Option<DateTime<FixedOffset>>,
+    /// Counted from detection, because nobody confirmed the time of awareness yet.
+    pub provisional: bool,
+    pub sent_at: Option<DateTime<FixedOffset>>,
+    pub overdue: bool,
+}
+
+/// A reporting candidate under the Cyber Resilience Act: one project and one vulnerability.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReportingCandidateRow {
+    pub id: i64,
+    pub project_slug: String,
+    pub project_name: String,
+    pub vulnerability_id: String,
+    /// `candidate`, `confirmed` or `dismissed`.
+    pub state: String,
+    pub detected_at: DateTime<FixedOffset>,
+    pub aware_at: Option<DateTime<FixedOffset>>,
+    pub measure_available_at: Option<DateTime<FixedOffset>>,
+    pub deadlines: Vec<ReportingDeadline>,
+}
+
+/// The reporting page of an organization.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReportingData {
+    pub organization_slug: String,
+    pub organization_name: String,
+    pub enabled: bool,
+    /// The viewer may turn reporting on or off (administrators).
+    pub can_configure: bool,
+    pub candidates: Vec<ReportingCandidateRow>,
+}
+
+/// Why a vulnerability counts as actively exploited.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReportingEvidence {
+    /// `kev`.
+    pub source: String,
+    pub identifier: String,
+    pub since: Option<NaiveDate>,
+    pub ransomware: bool,
+}
+
+/// A finding that makes a reporting candidate.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReportingFinding {
+    pub finding_id: i64,
+    pub version: String,
+    pub purl: String,
+    pub vulnerability_id: String,
+    pub status: Status,
+}
+
+/// One entry of a reporting candidate's history.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReportingEvent {
+    pub created_at: DateTime<FixedOffset>,
+    pub kind: String,
+    pub step: Option<String>,
+    pub occurred_at: Option<DateTime<FixedOffset>>,
+    pub actor: Option<String>,
+    pub reason: Option<String>,
+}
+
+/// The pre-filled text of one report, to copy into the single reporting platform.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReportingDraft {
+    pub step: String,
+    pub text: String,
+    /// Fields that a person has to complete.
+    pub missing: usize,
+}
+
+/// The page of one reporting candidate.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReportingCandidateData {
+    pub candidate: ReportingCandidateRow,
+    pub organization_slug: String,
+    pub summary: Option<String>,
+    pub evidence: Vec<ReportingEvidence>,
+    pub findings: Vec<ReportingFinding>,
+    pub events: Vec<ReportingEvent>,
+    /// The viewer may change the candidate (members and above).
+    pub can_manage: bool,
+    pub drafts: Vec<ReportingDraft>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::link_target;

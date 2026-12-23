@@ -1731,3 +1731,135 @@ pub async fn reset_password(user: i64, password: String) -> Result<(), ServerFnE
     finish(result, "/administration");
     Ok(())
 }
+
+// ----- Reporting under the Cyber Resilience Act -----
+
+#[server(endpoint = "reporting")]
+pub async fn load_reporting(organization: String) -> Result<ReportingData, ServerFnError> {
+    use nanobom_domain::{access::Permission, organizations, reporting};
+    let actor = actor().await?;
+    let database = &context()?.database;
+    let organization = organizations::find(database, &actor, &organization)
+        .await
+        .map_err(failure)?;
+    let enabled = reporting::is_enabled(database, &actor, organization.id)
+        .await
+        .map_err(failure)?;
+    let candidates = reporting::list(database, &actor, organization.id)
+        .await
+        .map_err(failure)?;
+    Ok(ReportingData {
+        can_configure: organization.role.allows(Permission::ManageOrganization),
+        organization_slug: organization.slug,
+        organization_name: organization.name,
+        enabled,
+        candidates: candidates
+            .into_iter()
+            .map(crate::server::reporting_candidate)
+            .collect(),
+    })
+}
+
+#[server(endpoint = "reporting_candidate")]
+pub async fn load_reporting_candidate(
+    candidate: i64,
+) -> Result<ReportingCandidateData, ServerFnError> {
+    use nanobom_domain::{email::Language, reporting};
+    let actor = actor().await?;
+    let database = &context()?.database;
+    let detail = reporting::detail(database, &actor, candidate)
+        .await
+        .map_err(failure)?;
+    let language = if crate::i18n::tag(crate::i18n::locale()) == "fr" {
+        Language::French
+    } else {
+        Language::English
+    };
+    let to_complete = reporting::to_complete(language);
+    let drafts = reporting::drafts(&detail, language)
+        .into_iter()
+        .map(|draft| ReportingDraft {
+            step: draft.step.as_str().to_owned(),
+            text: draft.text(to_complete),
+            missing: draft
+                .fields
+                .iter()
+                .filter(|field| field.value.is_none())
+                .count(),
+        })
+        .collect();
+    Ok(ReportingCandidateData {
+        candidate: crate::server::reporting_candidate(detail.candidate),
+        organization_slug: detail.organization_slug,
+        summary: detail.summary,
+        evidence: detail
+            .evidence
+            .into_iter()
+            .map(|evidence| ReportingEvidence {
+                source: evidence.source.as_str().to_owned(),
+                identifier: evidence.identifier,
+                since: evidence.since,
+                ransomware: evidence.ransomware,
+            })
+            .collect(),
+        findings: detail
+            .findings
+            .into_iter()
+            .map(|finding| ReportingFinding {
+                finding_id: finding.finding_id,
+                version: finding.version,
+                purl: finding.purl,
+                vulnerability_id: finding.vulnerability_id,
+                status: crate::server::status(finding.status),
+            })
+            .collect(),
+        events: detail
+            .events
+            .into_iter()
+            .map(|event| ReportingEvent {
+                created_at: event.created_at,
+                kind: event.kind.as_str().to_owned(),
+                step: event.step.map(|step| step.as_str().to_owned()),
+                occurred_at: event.occurred_at,
+                actor: event.actor,
+                reason: event.reason,
+            })
+            .collect(),
+        can_manage: detail.can_manage,
+        drafts,
+    })
+}
+
+#[server(endpoint = "set_reporting")]
+pub async fn set_reporting(organization: String, enabled: String) -> Result<(), ServerFnError> {
+    use nanobom_domain::{organizations, reporting};
+    let actor = actor().await?;
+    let database = &context()?.database;
+    let fallback = format!("/organizations/{organization}/reporting");
+    // Only the two values of the switch: a missing or damaged field changes nothing.
+    let enabled = match enabled.as_str() {
+        "true" => true,
+        "false" => false,
+        _ => {
+            back(
+                Err(crate::t!("notices.invalid_switch").to_owned()),
+                &fallback,
+            );
+            return Ok(());
+        }
+    };
+    let result = match organizations::find(database, &actor, &organization).await {
+        Ok(organization) => reporting::set_enabled(database, &actor, organization.id, enabled)
+            .await
+            .map(|created| {
+                if enabled {
+                    crate::tp!("notices.reporting_enabled", created.len())
+                } else {
+                    crate::t!("notices.reporting_disabled").to_owned()
+                }
+            }),
+        Err(error) => Err(error),
+    };
+    finish(result, &fallback);
+    Ok(())
+}

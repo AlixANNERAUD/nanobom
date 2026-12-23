@@ -149,7 +149,8 @@
     "licenses_warned": {
       "one": "{count} avertissement de licence",
       "other": "{count} avertissements de licence"
-    }
+    },
+    "reporting": "Signalement CRA"
   },
   "project": {
     "title": "Projet",
@@ -738,6 +739,76 @@
     "version_deleted": "Version supprimée.",
     "support_end_saved": "Fin de support enregistrée.",
     "support_end_cleared": "Fin de support effacée.",
-    "invalid_support_end": "La fin de support doit être une date (AAAA-MM-JJ)."
+    "invalid_support_end": "La fin de support doit être une date (AAAA-MM-JJ).",
+    "reporting_enabled": {
+      "one": "Signalement activé ; {count} candidat détecté.",
+      "other": "Signalement activé ; {count} candidats détectés."
+    },
+    "reporting_disabled": "Signalement désactivé ; les candidats existants restent.",
+    "invalid_switch": "Choisissez d’activer ou de désactiver le signalement."
+  },
+  "reporting": {
+    "title": "Signalement CRA",
+    "candidate_title": "Candidat au signalement",
+    "enabled": "Le signalement est activé : nanobom détecte après chaque analyse les vulnérabilités activement exploitées dans les produits de cette organisation.",
+    "disabled": "Le signalement est désactivé : nanobom ne détecte aucun nouveau candidat. Les administrateurs et les propriétaires de l’organisation peuvent l’activer.",
+    "introduction": "Selon l’article 14 du règlement européen sur la cyberrésilience, un fabricant notifie chaque vulnérabilité activement exploitée dans son produit : une alerte précoce dans les 24 heures après en avoir pris connaissance, une notification de vulnérabilité dans les 72 heures, et un rapport final dans les 14 jours après qu’une mesure corrective ou d’atténuation est disponible. nanobom prépare les rapports ; une personne les envoie sur la plateforme unique de signalement.",
+    "turn_on": "Activer le signalement",
+    "turn_off": "Désactiver le signalement",
+    "empty": "Aucun candidat au signalement",
+    "empty_hint": "Un candidat apparaît quand une vulnérabilité qui touche un projet devient activement exploitée.",
+    "vulnerability": "Vulnérabilité",
+    "product": "Produit",
+    "state": "État",
+    "deadlines": "Échéances",
+    "no_deadlines": "Aucune échéance",
+    "states": {
+      "candidate": "À décider",
+      "confirmed": "Confirmé",
+      "dismissed": "Écarté"
+    },
+    "steps": {
+      "early_warning": "Alerte précoce",
+      "notification": "Notification de vulnérabilité",
+      "final_report": "Rapport final"
+    },
+    "events": {
+      "detected": "Détecté",
+      "confirmed": "Confirmé",
+      "dismissed": "Écarté",
+      "reopened": "Rouvert",
+      "awareness_changed": "Heure de prise de connaissance modifiée",
+      "measure_recorded": "Mesure corrective enregistrée",
+      "report_recorded": "Rapport enregistré"
+    },
+    "sent": "envoyé le {time}",
+    "due": "avant le {time}",
+    "overdue": "en retard depuis le {time}",
+    "no_deadline": "après une mesure corrective",
+    "provisional": "provisoire",
+    "back": "Tous les candidats",
+    "overview": "Vue d’ensemble",
+    "detected_at": "Détecté",
+    "aware_at": "Heure de prise de connaissance",
+    "measure_at": "Mesure corrective ou d’atténuation disponible",
+    "not_confirmed": "pas encore confirmé",
+    "no_measure": "non enregistrée",
+    "evidence": "Preuve d’exploitation active",
+    "sources": {
+      "kev": "CISA KEV",
+      "euvd": "EUVD de l’ENISA"
+    },
+    "since": "depuis le {date}",
+    "ransomware": "utilisée dans des campagnes de rançongiciel",
+    "findings": "Vulnérabilités dans le produit",
+    "no_findings": "Aucune vulnérabilité ne touche le produit actuellement. Le candidat reste pour mémoire.",
+    "drafts": "Rapports à copier",
+    "drafts_hint": "Copiez chaque texte dans la plateforme unique de signalement et complétez les champs manquants. nanobom n’envoie rien.",
+    "missing_fields": {
+      "one": "{count} champ à compléter.",
+      "other": "{count} champs à compléter."
+    },
+    "history": "Historique",
+    "by": "par {user}"
   }
 }

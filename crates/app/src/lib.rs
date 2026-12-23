@@ -65,6 +65,7 @@ use crate::{
         findings::{FindingPage, ProjectPage, SearchPage},
         organizations::{OrganizationPage, OrganizationsPage, SignInPage},
         report::ReportPage,
+        reporting::{ReportingCandidatePage, ReportingPage},
         settings::{AdministrationPage, SettingsPage},
     },
 };
@@ -111,6 +112,12 @@ pub fn App() -> impl IntoView {
                 <Route path=path!("/organizations") view=OrganizationsPage ssr=SsrMode::Async />
                 <Route path=path!("/organizations/:organization") view=OrganizationPage ssr=SsrMode::Async />
                 <Route path=path!("/organizations/:organization/settings") view=SettingsPage ssr=SsrMode::Async />
+                <Route path=path!("/organizations/:organization/reporting") view=ReportingPage ssr=SsrMode::Async />
+                <Route
+                    path=path!("/organizations/:organization/reporting/:candidate")
+                    view=ReportingCandidatePage
+                    ssr=SsrMode::Async
+                />
                 <Route
                     path=path!("/organizations/:organization/projects/:project")
                     view=ProjectPage

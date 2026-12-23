@@ -149,7 +149,8 @@
     "licenses_warned": {
       "one": "{count} license warning",
       "other": "{count} license warnings"
-    }
+    },
+    "reporting": "CRA reporting"
   },
   "project": {
     "title": "Project",
@@ -738,6 +739,76 @@
     "version_deleted": "Version deleted.",
     "support_end_saved": "End of support saved.",
     "support_end_cleared": "End of support cleared.",
-    "invalid_support_end": "The end of support must be a date (YYYY-MM-DD)."
+    "invalid_support_end": "The end of support must be a date (YYYY-MM-DD).",
+    "reporting_enabled": {
+      "one": "Reporting turned on; {count} candidate detected.",
+      "other": "Reporting turned on; {count} candidates detected."
+    },
+    "reporting_disabled": "Reporting turned off; existing candidates stay.",
+    "invalid_switch": "Choose to turn reporting on or off."
+  },
+  "reporting": {
+    "title": "CRA reporting",
+    "candidate_title": "Reporting candidate",
+    "enabled": "Reporting is on: nanobom detects actively exploited vulnerabilities in the products of this organization after each run.",
+    "disabled": "Reporting is off: nanobom detects no new candidates. Admins and owners can turn it on.",
+    "introduction": "Under Article 14 of the EU Cyber Resilience Act, a manufacturer notifies each actively exploited vulnerability in its product: an early warning within 24 hours of becoming aware of it, a vulnerability notification within 72 hours, and a final report within 14 days after a corrective or mitigating measure is available. nanobom prepares the reports; a person sends them on the single reporting platform.",
+    "turn_on": "Turn reporting on",
+    "turn_off": "Turn reporting off",
+    "empty": "No reporting candidates",
+    "empty_hint": "A candidate appears when a vulnerability that a project is affected by becomes actively exploited.",
+    "vulnerability": "Vulnerability",
+    "product": "Product",
+    "state": "State",
+    "deadlines": "Deadlines",
+    "no_deadlines": "No deadlines",
+    "states": {
+      "candidate": "To decide",
+      "confirmed": "Confirmed",
+      "dismissed": "Dismissed"
+    },
+    "steps": {
+      "early_warning": "Early warning",
+      "notification": "Vulnerability notification",
+      "final_report": "Final report"
+    },
+    "events": {
+      "detected": "Detected",
+      "confirmed": "Confirmed",
+      "dismissed": "Dismissed",
+      "reopened": "Reopened",
+      "awareness_changed": "Time of awareness changed",
+      "measure_recorded": "Corrective measure recorded",
+      "report_recorded": "Report recorded"
+    },
+    "sent": "sent {time}",
+    "due": "due {time}",
+    "overdue": "overdue since {time}",
+    "no_deadline": "after a corrective measure",
+    "provisional": "provisional",
+    "back": "All candidates",
+    "overview": "Overview",
+    "detected_at": "Detected",
+    "aware_at": "Time of awareness",
+    "measure_at": "Corrective or mitigating measure available",
+    "not_confirmed": "not confirmed yet",
+    "no_measure": "not recorded",
+    "evidence": "Evidence of active exploitation",
+    "sources": {
+      "kev": "CISA KEV",
+      "euvd": "ENISA EUVD"
+    },
+    "since": "since {date}",
+    "ransomware": "used in ransomware campaigns",
+    "findings": "Findings in the product",
+    "no_findings": "No finding affects the product now. The candidate stays for the record.",
+    "drafts": "Reports to copy",
+    "drafts_hint": "Copy each text into the single reporting platform and complete the missing fields. nanobom sends nothing.",
+    "missing_fields": {
+      "one": "{count} field to complete.",
+      "other": "{count} fields to complete."
+    },
+    "history": "History",
+    "by": "by {user}"
   }
 }

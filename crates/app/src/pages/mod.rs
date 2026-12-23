@@ -6,4 +6,5 @@ pub mod findings;
 pub mod organizations;
 pub mod public;
 pub mod report;
+pub mod reporting;
 pub mod settings;
