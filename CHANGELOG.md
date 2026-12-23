@@ -5,6 +5,19 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.2](https://github.com/AlixANNERAUD/nanobom/compare/v0.2.1...v0.2.2) - 2026-12-23
+
+### Added
+
+- store a CSAF publisher for each organization ([#187](https://github.com/AlixANNERAUD/nanobom/pull/187))
+- set the CSAF publisher of an organization in its settings ([#188](https://github.com/AlixANNERAUD/nanobom/pull/188))
+- fail GitLab jobs on the quality of the SBOM ([#184](https://github.com/AlixANNERAUD/nanobom/pull/184))
+
+### Miscellaneous
+
+- send each due message once with two callers ([#183](https://github.com/AlixANNERAUD/nanobom/pull/183))
+- cover the 503 of the CSAF provider ([#185](https://github.com/AlixANNERAUD/nanobom/pull/185))
+
 ## [0.2.1](https://github.com/AlixANNERAUD/nanobom/compare/v0.2.0...v0.2.1) - 2026-12-23
 
 ### Fixed
