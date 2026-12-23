@@ -254,6 +254,46 @@ fn spdx_relationships_follow_the_same_rules() {
     assert_eq!(parse(&document).dependencies, spdx.dependencies);
 }
 
+/// `NONE` as the end of a relationship says that a package has no dependency. It is not a path
+/// through the package, so it does not make the graph partial.
+#[test]
+fn a_package_that_depends_on_none_does_not_make_the_graph_partial() {
+    let document = |relationships: serde_json::Value| {
+        json!({
+            "spdxVersion": "SPDX-2.3",
+            "SPDXID": "SPDXRef-DOCUMENT",
+            "documentNamespace": "https://example.org/none",
+            "packages": [
+                {"SPDXID": "SPDXRef-app", "name": "app"},
+                {"SPDXID": "SPDXRef-vendored", "name": "vendored"},
+                {"SPDXID": "SPDXRef-dep", "name": "dep", "versionInfo": "1.0.0",
+                 "externalRefs": [{"referenceCategory": "PACKAGE-MANAGER",
+                                   "referenceType": "purl",
+                                   "referenceLocator": "pkg:cargo/dep@1.0.0"}]}
+            ],
+            "relationships": relationships
+        })
+    };
+    let relation = |from: &str, kind: &str, to: &str| json!({"spdxElementId": from, "relationshipType": kind, "relatedSpdxElement": to});
+    let describes = relation("SPDXRef-DOCUMENT", "DESCRIBES", "SPDXRef-app");
+    // `vendored` has no package URL, and it has no dependency.
+    let leaf = document(json!([
+        describes,
+        relation("SPDXRef-app", "DEPENDS_ON", "SPDXRef-vendored"),
+        relation("SPDXRef-app", "DEPENDS_ON", "SPDXRef-dep"),
+        relation("SPDXRef-vendored", "DEPENDS_ON", "NONE"),
+        relation("SPDXRef-vendored", "DEPENDS_ON", "NOASSERTION"),
+    ]));
+    assert!(!parse(&leaf).dependencies_partial);
+    // With a dependency of its own, a path goes through it.
+    let lost = document(json!([
+        describes,
+        relation("SPDXRef-app", "DEPENDS_ON", "SPDXRef-vendored"),
+        relation("SPDXRef-vendored", "DEPENDS_ON", "SPDXRef-dep"),
+    ]));
+    assert!(parse(&lost).dependencies_partial);
+}
+
 #[test]
 fn spdx_generators_give_what_their_relationships_allow() {
     // Syft: the dependencies between crates, but the scanned directory only contains them.
