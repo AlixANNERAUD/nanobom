@@ -34,7 +34,10 @@
 //! depends on nothing and that nothing else depends on is then left out: its path is missing
 //! rather than made up (see [`crate::dependencies`]).
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::{
+    borrow::Cow,
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
+};
 
 use serde::{Deserialize, Deserializer, de::IgnoredAny};
 use serde_json::value::RawValue;
@@ -213,7 +216,7 @@ where
 }
 
 /// Reads a string, and any other JSON value as absent.
-pub(super) fn lenient_text<'de, D>(deserializer: D) -> std::result::Result<Option<String>, D::Error>
+fn lenient_text<'de, D>(deserializer: D) -> std::result::Result<Option<String>, D::Error>
 where
     D: Deserializer<'de>,
 {
@@ -247,8 +250,9 @@ pub(super) fn parse(bytes: &[u8], version: String) -> Result<ParsedSbom> {
         })
     })?;
 
-    let projects = described(&document);
-    let links = links(&document.relationships);
+    let mut identifiers = Identifiers::default();
+    let projects = described(&document, &mut identifiers);
+    let links = links(&document.relationships, &mut identifiers);
     let relations = Relations::new(&links);
     let text = String::from_utf8_lossy(bytes);
     let facts = QualityFields::read(&text);
@@ -262,8 +266,8 @@ pub(super) fn parse(bytes: &[u8], version: String) -> Result<ParsedSbom> {
     let mut collector = Collector::default();
     let mut references = References::default();
     for (index, package) in document.packages.iter().enumerate() {
-        let id = package.spdx_id.as_deref();
-        if id.is_some_and(|id| projects.contains(id)) {
+        let id = package.spdx_id.as_deref().map(|id| identifiers.id(id));
+        if id.is_some_and(|id| projects.contains(&id)) {
             continue;
         }
         let is_package = !matches!(
@@ -276,7 +280,12 @@ pub(super) fn parse(bytes: &[u8], version: String) -> Result<ParsedSbom> {
             }
             continue;
         }
-        tally.component(package_checks(package, &facts.package(index), &relations));
+        tally.component(package_checks(
+            package,
+            id,
+            &facts.package(index),
+            &relations,
+        ));
         let purl = package
             .external_refs
             .iter()
@@ -311,12 +320,12 @@ pub(super) fn parse(bytes: &[u8], version: String) -> Result<ParsedSbom> {
 }
 
 /// The SPDX identifiers of what the document describes: the project.
-fn described(document: &Document) -> HashSet<&str> {
+fn described<'a>(document: &'a Document, identifiers: &mut Identifiers<'a>) -> HashSet<Id> {
     let document_id = document.spdx_id.as_deref().unwrap_or("SPDXRef-DOCUMENT");
-    let mut described: HashSet<&str> = document
+    let mut described: HashSet<Id> = document
         .document_describes
         .iter()
-        .map(String::as_str)
+        .map(|id| identifiers.id(id))
         .collect();
     for relationship in &document.relationships {
         let (Some(from), Some(kind), Some(to)) = (
@@ -328,10 +337,10 @@ fn described(document: &Document) -> HashSet<&str> {
         };
         match kind {
             "DESCRIBES" if from == document_id => {
-                described.insert(to);
+                described.insert(identifiers.id(to));
             }
             "DESCRIBED_BY" if to == document_id => {
-                described.insert(from);
+                described.insert(identifiers.id(from));
             }
             _ => {}
         }
@@ -339,32 +348,75 @@ fn described(document: &Document) -> HashSet<&str> {
     described
 }
 
+/// An identifier of a document, as the number that [`Identifiers`] gives it.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) struct Id(u32);
+
+impl Id {
+    /// `NONE`, which says that there is no dependency.
+    const NONE: Self = Self(0);
+    /// `NOASSERTION`, which says that it is not known.
+    const NOASSERTION: Self = Self(1);
+
+    fn is_special(self) -> bool {
+        self == Self::NONE || self == Self::NOASSERTION
+    }
+}
+
+/// The identifiers of a document, each with a number of its own.
+///
+/// An identifier can be long, and the relationships of a document can lead to it many times.
+/// Its text is hashed and compared once for each time that the document writes it. Everything
+/// after that works on the number, at a cost that does not depend on the length of the text.
+pub(super) struct Identifiers<'a> {
+    numbers: HashMap<Cow<'a, str>, Id>,
+}
+
+impl Default for Identifiers<'_> {
+    fn default() -> Self {
+        Self {
+            numbers: HashMap::from([
+                (Cow::Borrowed("NONE"), Id::NONE),
+                (Cow::Borrowed("NOASSERTION"), Id::NOASSERTION),
+            ]),
+        }
+    }
+}
+
+impl<'a> Identifiers<'a> {
+    pub(super) fn id(&mut self, text: impl Into<Cow<'a, str>>) -> Id {
+        let next = u32::try_from(self.numbers.len()).expect("fewer identifiers than memory holds");
+        *self.numbers.entry(text.into()).or_insert(Id(next))
+    }
+}
+
 /// How the `SPDXID`s of a document resolve to the components kept.
 #[derive(Default)]
-pub(super) struct References<'a> {
+pub(super) struct References {
     /// `SPDXID` to package URL, for the packages kept.
-    resolved: HashMap<&'a str, String>,
+    resolved: HashMap<Id, String>,
     /// `SPDXID`s of packages without a usable package URL.
-    skipped: HashSet<&'a str>,
+    skipped: HashSet<Id>,
     /// `SPDXID`s of packages not kept, skipped or not packages at all (files, the operating
     /// system).
-    dropped: HashSet<&'a str>,
+    dropped: HashSet<Id>,
     /// `SPDXID`s given to several packages with different package URLs, or to one kept and
     /// one not: an edge naming one cannot be attributed to a component, and attributing it to
     /// either would make up a link.
-    ambiguous: HashSet<&'a str>,
+    ambiguous: HashSet<Id>,
 }
 
-impl<'a> References<'a> {
-    pub(super) fn keep(&mut self, id: &'a str, purl: String) {
-        if self.dropped.contains(id) || self.resolved.get(id).is_some_and(|known| *known != purl) {
+impl References {
+    pub(super) fn keep(&mut self, id: Id, purl: String) {
+        if self.dropped.contains(&id) || self.resolved.get(&id).is_some_and(|known| *known != purl)
+        {
             self.ambiguous.insert(id);
         }
         self.resolved.entry(id).or_insert(purl);
     }
 
-    pub(super) fn discard(&mut self, id: &'a str, skipped: bool) {
-        if self.resolved.contains_key(id) {
+    pub(super) fn discard(&mut self, id: Id, skipped: bool) {
+        if self.resolved.contains_key(&id) {
             self.ambiguous.insert(id);
         }
         self.dropped.insert(id);
@@ -382,14 +434,14 @@ impl<'a> References<'a> {
 
 /// A dependency or containment between two elements of a document, by identifier: `parent`
 /// depends on, or contains, `child`.
-pub(super) struct Link<'a> {
-    pub(super) parent: &'a str,
-    pub(super) child: &'a str,
+pub(super) struct Link {
+    pub(super) parent: Id,
+    pub(super) child: Id,
     pub(super) containment: bool,
 }
 
 /// The dependency and containment relationships of an SPDX 2 document.
-fn links(relationships: &[Relationship]) -> Vec<Link<'_>> {
+fn links<'a>(relationships: &'a [Relationship], identifiers: &mut Identifiers<'a>) -> Vec<Link> {
     relationships
         .iter()
         .filter_map(|relationship| {
@@ -408,24 +460,19 @@ fn links(relationships: &[Relationship]) -> Vec<Link<'_>> {
                 _ => return None,
             };
             Some(Link {
-                parent,
-                child,
+                parent: identifiers.id(parent),
+                child: identifiers.id(child),
                 containment,
             })
         })
         .collect()
 }
 
-/// The two identifiers that say there is no dependency or that it is not known.
-fn is_special(id: &str) -> bool {
-    matches!(id, "NONE" | "NOASSERTION")
-}
-
 /// The edges between kept components, and whether links were lost through packages that are
 /// not kept (see [`ParsedSbom::dependencies_partial`]).
 pub(super) fn dependency_edges(
     links: Vec<Link>,
-    projects: &HashSet<&str>,
+    projects: &HashSet<Id>,
     references: &References,
 ) -> (Vec<DependencyEdge>, bool) {
     let mut edges = BTreeSet::new();
@@ -441,21 +488,21 @@ pub(super) fn dependency_edges(
     {
         // `NONE` and `NOASSERTION` are not packages: a link to one of them leads nowhere, so it
         // must not make its other end look like a path through a package that is not kept.
-        if projects.contains(child) || is_special(parent) || is_special(child) {
+        if projects.contains(&child) || parent.is_special() || child.is_special() {
             continue;
         }
         left.insert(parent);
         entered.insert(child);
-        if containment && projects.contains(parent) {
+        if containment && projects.contains(&parent) {
             continue;
         }
-        let Some(child) = references.resolved.get(child) else {
+        let Some(child) = references.resolved.get(&child) else {
             continue;
         };
-        let parent = if projects.contains(parent) {
+        let parent = if projects.contains(&parent) {
             None
         } else {
-            match references.resolved.get(parent) {
+            match references.resolved.get(&parent) {
                 Some(purl) => Some(purl.clone()),
                 None => continue,
             }
@@ -494,26 +541,26 @@ pub(super) fn dependency_edges(
 }
 
 /// What the dependency and containment relationships of a document say about its elements.
-struct Relations<'a> {
+struct Relations {
     /// The identifiers that a relationship links to another element.
-    linked: HashSet<&'a str>,
+    linked: HashSet<Id>,
     /// The identifiers that start a relationship, with `NONE` as the other end allowed: the
     /// element has its own entry in the graph, as TR-03183-2 asks, even without dependencies.
-    entries: HashSet<&'a str>,
+    entries: HashSet<Id>,
 }
 
-impl<'a> Relations<'a> {
-    fn new(links: &[Link<'a>]) -> Self {
+impl Relations {
+    fn new(links: &[Link]) -> Self {
         let mut linked = HashSet::new();
         let mut entries = HashSet::new();
         for link in links {
             // `NOASSERTION` says nothing. `NONE` says that there is no dependency: it gives
             // the parent an entry and links nothing.
-            if link.parent == "NOASSERTION" || link.child == "NOASSERTION" {
+            if link.parent == Id::NOASSERTION || link.child == Id::NOASSERTION {
                 continue;
             }
             entries.insert(link.parent);
-            if link.parent != "NONE" && link.child != "NONE" {
+            if link.parent != Id::NONE && link.child != Id::NONE {
                 linked.extend([link.parent, link.child]);
             }
         }
@@ -609,7 +656,12 @@ fn document_checks(
 
 /// The component checks that SPDX 2 can express. The `executable`, `archive` and `structured`
 /// properties of TR-03183-2 have no SPDX 2 field.
-fn package_checks(package: &Package, fields: &PackageFields, relations: &Relations) -> Vec<Check> {
+fn package_checks(
+    package: &Package,
+    id: Option<Id>,
+    fields: &PackageFields,
+    relations: &Relations,
+) -> Vec<Check> {
     let mut met = Vec::new();
     let mut check = |check: Check, condition: bool| {
         if condition {
@@ -660,14 +712,13 @@ fn package_checks(package: &Package, fields: &PackageFields, relations: &Relatio
         Check::ComponentLicenseValid,
         license.as_deref().is_some_and(is_valid_license_expression),
     );
-    let id = package.spdx_id.as_deref();
     check(
         Check::ComponentDependencies,
-        id.is_some_and(|id| relations.linked.contains(id)),
+        id.is_some_and(|id| relations.linked.contains(&id)),
     );
     check(
         Check::ComponentDependencyEntry,
-        id.is_some_and(|id| relations.entries.contains(id)),
+        id.is_some_and(|id| relations.entries.contains(&id)),
     );
     check(
         Check::ComponentFilename,
