@@ -219,6 +219,28 @@ fn an_unknown_completeness_does_not_meet_the_check() {
     );
 }
 
+/// TR-03183-2 gives a web address as an external identifier of the type `other` that starts
+/// with `https://`.
+#[test]
+fn a_web_address_of_the_type_other_is_a_contact() {
+    let mut document = fixture();
+    find(&mut document, "agent-npm")["externalIdentifier"] = json!([
+        {"type": "ExternalIdentifier", "externalIdentifierType": "other", "identifier": "npm"}
+    ]);
+    assert_eq!(
+        coverage(&assess(&document), Check::ComponentCreatorContact),
+        (0, 4)
+    );
+    find(&mut document, "agent-npm")["externalIdentifier"] = json!([
+        {"type": "ExternalIdentifier", "externalIdentifierType": "other",
+         "identifier": "https://www.npmjs.com"}
+    ]);
+    assert_eq!(
+        coverage(&assess(&document), Check::ComponentCreatorContact),
+        (3, 4)
+    );
+}
+
 #[test]
 fn an_empty_identifier_is_not_an_identifier() {
     let mut document = fixture();
@@ -230,6 +252,53 @@ fn an_empty_identifier_is_not_an_identifier() {
     let assessment = assess(&document);
     // Only `debug` is left, with its package URL as an external identifier.
     assert_eq!(coverage(&assessment, Check::ComponentIdentifier), (1, 4));
+    // A content identifier is an identifier too.
+    find(&mut document, "lodash")["software_contentIdentifier"] = json!([{
+        "type": "software_ContentIdentifier",
+        "software_contentIdentifierType": "gitoid",
+        "software_contentIdentifierValue": "gitoid:blob:sha1:0000"
+    }]);
+    assert_eq!(
+        coverage(&assess(&document), Check::ComponentIdentifier),
+        (2, 4)
+    );
+}
+
+/// The creation information that the document writes out is read, and a `CreationInfo` of the
+/// graph that belongs to another element is not taken instead.
+#[test]
+fn embedded_creation_information_is_read() {
+    let mut document = fixture();
+    let info = json!({
+        "type": "CreationInfo", "created": "2026-12-02T10:00:00Z",
+        "createdBy": [format!("{BASE}/agent-acme")]
+    });
+    let element = find(&mut document, "document");
+    element["creationInfo"] = info;
+    let assessment = assess(&document);
+    assert_eq!(coverage(&assessment, Check::SbomAuthor), (1, 1));
+    assert_eq!(coverage(&assessment, Check::SbomTimestamp), (1, 1));
+    // The embedded information has no tool, and the one of the graph is not used.
+    assert_eq!(coverage(&assessment, Check::SbomToolName), (0, 1));
+}
+
+/// Only the first level of the information written out is read, so its depth is no limit and
+/// what it holds is not kept.
+#[test]
+fn creation_information_nested_in_creation_information_is_skipped() {
+    let mut nested = json!({"x": vec![0; 10_000]});
+    for _ in 0..150 {
+        nested = json!({"creationInfo": nested});
+    }
+    let mut document = fixture();
+    find(&mut document, "document")["creationInfo"] = json!([
+        {"created": "2026-12-02T10:00:00Z", "creationInfo": nested, "createdBy": []},
+        {"createdBy": [format!("{BASE}/agent-acme")]}
+    ]);
+    let assessment = assess(&document);
+    assert_eq!(coverage(&assessment, Check::SbomTimestamp), (1, 1));
+    // The reader uses the first object only.
+    assert_eq!(coverage(&assessment, Check::SbomAuthor), (0, 1));
 }
 
 /// A tool that many mentions name is read once.

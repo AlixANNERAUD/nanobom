@@ -428,10 +428,13 @@ fn distribution(graph: &Graph, package: Id) -> Facts {
 
 fn document_checks(graph: &Graph, version: &str, tally: &mut Tally) {
     let document = graph.of_kind(Kind::Document).next();
-    // The creation information of the document: the one it names. A document that
+    // The creation information of the document: the one it writes out or names. A document that
     // gives none uses the first `CreationInfo` of the graph, as a tool that writes the document
     // and its information apart does.
     let info: Option<&Creation> = match document {
+        Some(document) if document.embedded_creation.is_some() => {
+            document.embedded_creation.as_deref()
+        }
         Some(document) if !document.creation_ids.is_empty() => document
             .creation_ids
             .iter()
