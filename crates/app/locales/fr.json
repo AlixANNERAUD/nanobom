@@ -818,7 +818,7 @@
     },
     "history": "Historique",
     "by": "par {user}",
-    "aware_at_hint": "Laissez vide pour utiliser l’heure de détection. Indiquez une heure antérieure si l’organisation le savait avant.",
+    "aware_at_hint": "Laissez vide pour utiliser l’heure déjà enregistrée ou, à défaut, l’heure de détection. Indiquez une heure antérieure si l’organisation le savait avant ; une heure postérieure nécessite une raison.",
     "utc_hint": "En UTC, pas en heure locale. Il est maintenant {now}.",
     "reason": "Raison",
     "reason_optional": "Raison (facultative)",

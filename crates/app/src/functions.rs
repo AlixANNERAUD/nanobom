@@ -1896,6 +1896,23 @@ fn required_time(value: &str, fallback: &str) -> Option<chrono::DateTime<chrono:
     }
 }
 
+/// The page of a reporting candidate, where its forms return when the browser does not send the
+/// page they were on. The list of organizations when the actor cannot read the candidate.
+#[cfg(feature = "ssr")]
+async fn candidate_page(
+    database: &sea_orm::DatabaseConnection,
+    actor: &nanobom_domain::access::Actor,
+    candidate: i64,
+) -> String {
+    match nanobom_domain::reporting::detail(database, actor, candidate).await {
+        Ok(detail) => format!(
+            "/organizations/{}/reporting/{candidate}",
+            detail.organization_slug
+        ),
+        Err(_) => "/organizations".to_owned(),
+    }
+}
+
 #[server(endpoint = "confirm_reporting_candidate")]
 pub async fn confirm_reporting_candidate(
     candidate: i64,
@@ -1904,7 +1921,7 @@ pub async fn confirm_reporting_candidate(
 ) -> Result<(), ServerFnError> {
     let actor = actor().await?;
     let database = &context()?.database;
-    let fallback = "/organizations";
+    let fallback = &candidate_page(database, &actor, candidate).await;
     let aware_at = match utc_time(aware_at.as_deref()) {
         Ok(aware_at) => aware_at,
         Err(error) => {
@@ -1948,7 +1965,7 @@ pub async fn dismiss_reporting_candidate(
     let result = nanobom_domain::reporting::dismiss(database, &actor, candidate, &reason)
         .await
         .map(|()| crate::t!("notices.reporting_dismissed").to_owned());
-    finish(result, "/organizations");
+    finish(result, &candidate_page(database, &actor, candidate).await);
     Ok(())
 }
 
@@ -1962,7 +1979,7 @@ pub async fn reopen_reporting_candidate(
     let result = nanobom_domain::reporting::reopen(database, &actor, candidate, &reason)
         .await
         .map(|()| crate::t!("notices.reporting_reopened").to_owned());
-    finish(result, "/organizations");
+    finish(result, &candidate_page(database, &actor, candidate).await);
     Ok(())
 }
 
@@ -1974,7 +1991,7 @@ pub async fn change_reporting_awareness(
 ) -> Result<(), ServerFnError> {
     let actor = actor().await?;
     let database = &context()?.database;
-    let fallback = "/organizations";
+    let fallback = &candidate_page(database, &actor, candidate).await;
     let Some(aware_at) = required_time(&aware_at, fallback) else {
         return Ok(());
     };
@@ -1997,7 +2014,7 @@ pub async fn record_reporting_measure(
 ) -> Result<(), ServerFnError> {
     let actor = actor().await?;
     let database = &context()?.database;
-    let fallback = "/organizations";
+    let fallback = &candidate_page(database, &actor, candidate).await;
     let Some(available_at) = required_time(&available_at, fallback) else {
         return Ok(());
     };
@@ -2031,7 +2048,7 @@ pub async fn record_reporting_report(
     use nanobom_domain::reporting::{self, Step};
     let actor = actor().await?;
     let database = &context()?.database;
-    let fallback = "/organizations";
+    let fallback = &candidate_page(database, &actor, candidate).await;
     let Some(step) = Step::parse(&step) else {
         back(Err(crate::t!("notices.invalid_step").to_owned()), fallback);
         return Ok(());

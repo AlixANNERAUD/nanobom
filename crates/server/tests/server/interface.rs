@@ -3965,4 +3965,22 @@ async fn reporting_candidates_are_decided_from_the_interface() {
         .await
         .unwrap();
     assert_eq!(detail.candidate.state, State::Confirmed);
+
+    // A browser that does not send the page of the form returns to the candidate, and a person
+    // who cannot read the candidate to the organizations.
+    for (browser, expected) in [(&alice, page.as_str()), (&mallory, "/organizations")] {
+        let request = Request::post("/api/dismiss_reporting_candidate")
+            .header(header::COOKIE, &browser.cookie)
+            .header(header::ACCEPT, "text/html")
+            .header(header::ORIGIN, ORIGIN)
+            .header(header::HOST, "localhost:8080")
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .body(Body::from(format!("candidate={candidate}&reason=")))
+            .unwrap();
+        let target = location(&server.send(request).await);
+        assert!(
+            target.starts_with(&format!("{expected}?error=")),
+            "{target}"
+        );
+    }
 }

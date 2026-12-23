@@ -818,7 +818,7 @@
     },
     "history": "History",
     "by": "by {user}",
-    "aware_at_hint": "Leave it empty to use the detection time. Set an earlier time when the organization knew before.",
+    "aware_at_hint": "Leave it empty to use the time recorded before, or else the detection time. Set an earlier time when the organization knew before; a later time needs a reason.",
     "utc_hint": "In UTC, not your local time. It is now {now}.",
     "reason": "Reason",
     "reason_optional": "Reason (optional)",
