@@ -26,20 +26,24 @@
 //! identifier. So that such a document does not multiply the work, an identifier is a number once
 //! it is read, and what a mention leads to is worked out once for each identifier.
 //!
-//! - **Components** are the `software_Package` elements with a package URL: `software_packageUrl`,
-//!   or an external identifier of type `packageUrl`. Packages without one are skipped and
-//!   counted. Packages whose primary purpose is `file` or `operatingSystem` are not packages.
-//!   Other element types (files, snippets) are ignored.
+//! - **Components** are the packages with a package URL: `software_packageUrl`, or an external
+//!   identifier of type `packageUrl`. A package is a `software_Package`, an `ai_AIPackage` or a
+//!   `dataset_DatasetPackage`. Packages without a package URL are skipped and counted. Packages
+//!   whose primary purpose is `file` or `operatingSystem` are not packages. Other element types
+//!   (files, snippets) are ignored.
 //! - **The project** is what the document describes: the root elements of the `SpdxDocument`,
 //!   those of the collections among them, and what the document `describes`. Without an
 //!   `SpdxDocument`, it is the root elements of each `software_Sbom`. A single root package is not
 //!   a component. Of several root packages, those with a package URL are components and not the
 //!   project, and the others are the project and are counted as skipped.
-//! - **Licences** are `simplelicensing_LicenseExpression` elements that a package reaches with a
+//! - **Licences** are the `simplelicensing_LicenseExpression` elements and the listed licences
+//!   (`expandedlicensing_ListedLicense`, or a bare identifier of the form
+//!   `https://spdx.org/licenses/<identifier>`) that a package reaches with a
 //!   `hasConcludedLicense` relationship, or a `hasDeclaredLicense` one when the document
 //!   concludes nothing. Several licences are joined as for CycloneDX. The special elements
 //!   `NoAssertionElement` and `NoneElement`, and the expressions `NOASSERTION` and `NONE`, are no
-//!   licence. When a licence has another form, the package has no licence.
+//!   licence. The custom licences, the licence sets and the operators of the expanded licensing
+//!   profile are not read: a package that reaches one has no licence.
 //! - **Dependencies** are `dependsOn`, `hasOptionalDependency`, `hasProvidedDependency`,
 //!   `hasStaticLink` and `hasDynamicLink` relationships (a `LifecycleScopedRelationship` of any
 //!   scope too), and `contains` between two packages. The special elements `NoneElement` and
@@ -73,7 +77,8 @@ struct Graph<'g> {
 /// What a licence relationship leads to.
 #[derive(Clone, Copy)]
 enum License<'g> {
-    /// An expression within [`MAXIMUM_LICENSE_LENGTH`].
+    /// An expression or the identifier of a listed licence, within
+    /// [`MAXIMUM_LICENSE_LENGTH`].
     Known(&'g str),
     /// `NONE` or `NOASSERTION`, in any form: there is no licence, or it is not known.
     Absent,
@@ -180,14 +185,22 @@ impl<'g> Graph<'g> {
     }
 
     /// The licence that an identifier names: the expression of a
-    /// `simplelicensing_LicenseExpression`.
+    /// `simplelicensing_LicenseExpression`, or the identifier at the end of the address of a
+    /// listed licence, which can have an element or not.
     fn license(&self, id: Id) -> License<'g> {
         if id.is_special() {
             return License::Absent;
         }
         let element = self.get(id);
-        let Some(license) = element.and_then(|element| element.license_expression.as_deref())
-        else {
+        let expression = element.and_then(|element| element.license_expression.as_deref());
+        let listed = || {
+            element
+                .is_none_or(|element| element.kind == Kind::ListedLicense)
+                .then(|| self.texts.get(id).strip_prefix(LISTED_LICENSES))
+                .flatten()
+                .filter(|identifier| !identifier.contains(['/', ' ']))
+        };
+        let Some(license) = expression.or_else(listed) else {
             return License::Unreadable;
         };
         match known_license(license) {
@@ -199,6 +212,9 @@ impl<'g> Graph<'g> {
         }
     }
 }
+
+/// The address of the SPDX licence list. The identifier of a listed licence follows it.
+const LISTED_LICENSES: &str = "https://spdx.org/licenses/";
 
 /// The relationships with one origin, each with its type and its origin. The specification gives
 /// one `from`, and a relationship with several is ignored.

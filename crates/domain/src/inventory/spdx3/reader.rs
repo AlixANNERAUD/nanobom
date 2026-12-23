@@ -35,6 +35,7 @@ pub(super) enum Kind {
     IgnoredPackage,
     /// A `Relationship`, or a `LifecycleScopedRelationship`, which is one with a scope.
     Relationship,
+    ListedLicense,
     #[default]
     Other,
 }
@@ -148,8 +149,11 @@ impl Kind {
             "SpdxDocument" => Self::Document,
             "software_Sbom" => Self::SoftwareBom,
             "Bom" | "Bundle" => Self::Collection,
-            "software_Package" => Self::Package,
+            // The other two extend `software_Package`, so they have its package URL and its
+            // relationships.
+            "software_Package" | "ai_AIPackage" | "dataset_DatasetPackage" => Self::Package,
             "Relationship" | "LifecycleScopedRelationship" => Self::Relationship,
+            "expandedlicensing_ListedLicense" => Self::ListedLicense,
             _ => Self::Other,
         }
     }

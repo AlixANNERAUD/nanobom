@@ -118,14 +118,15 @@ directory or image) when it has no package URL, though it is the project and not
 For SPDX 3, the elements are in `@graph`:
 
 ```sh
-jq '{context: .["@context"],
-     graph: (.["@graph"] | if type == "array" then length else null end),
-     packages: ([.["@graph"][]? | select(.type == "software_Package")] | length),
-     without_purl: ([.["@graph"][]?
-                     | select(.type == "software_Package")
-                     | select(.software_packageUrl == null)
-                     | select(all(.externalIdentifier[]?; .externalIdentifierType != "packageUrl"))]
-                    | length)}' sbom.spdx3.json
+jq '[.["@graph"][]? | select(.type == ("software_Package", "ai_AIPackage", "dataset_DatasetPackage"))]
+    as $packages
+    | {context: .["@context"],
+       graph: (.["@graph"] | if type == "array" then length else null end),
+       packages: ($packages | length),
+       without_purl: ([$packages[]
+                       | select(.software_packageUrl == null)
+                       | select(all(.externalIdentifier[]?; .externalIdentifierType != "packageUrl"))]
+                      | length)}' sbom.spdx3.json
 ```
 
 The `@context` must name version 3.0.0 or 3.0.1, and `graph` must not be `null`: nanobom refuses a
