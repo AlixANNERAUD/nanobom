@@ -18,6 +18,8 @@ pub struct Model {
     pub component_count: i64,
     pub components_without_purl: i64,
     pub version_id: Option<i64>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub quality: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

@@ -31,6 +31,7 @@ mod m20261220_000003_euvd_exploitation;
 mod m20261220_000004_version_support_period;
 mod m20261220_000006_public_page_csaf;
 mod m20261223_000001_reporting;
+mod m20261223_000002_sbom_quality;
 
 /// Every migration of nanobom, in the order they apply; used by
 /// `nanobom_domain::database::migrate` and by the `migrate` command.
@@ -60,6 +61,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261220_000004_version_support_period::Migration),
             Box::new(m20261220_000006_public_page_csaf::Migration),
             Box::new(m20261223_000001_reporting::Migration),
+            Box::new(m20261223_000002_sbom_quality::Migration),
         ]
     }
 }

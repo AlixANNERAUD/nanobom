@@ -108,6 +108,7 @@ pub mod passwords;
 pub mod problem;
 pub mod projects;
 pub mod public_pages;
+pub mod quality;
 pub mod report;
 pub mod reporting;
 pub mod staleness;

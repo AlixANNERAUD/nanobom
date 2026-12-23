@@ -185,7 +185,13 @@ pub(super) fn parse(document: &[u8], version: String) -> Result<ParsedSbom> {
     }
     references.forget_ambiguous();
     let (dependencies, partial) = dependency_edges(&document.relationships, &projects, &references);
-    Ok(collector.finish(version, document.document_namespace, dependencies, partial))
+    Ok(collector.finish(
+        version,
+        document.document_namespace,
+        dependencies,
+        partial,
+        None,
+    ))
 }
 
 /// The SPDX identifiers of what the document describes: the project.
