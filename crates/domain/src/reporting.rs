@@ -30,11 +30,12 @@
 //! # States and deadlines
 //!
 //! A candidate is undecided ([`State::Candidate`]) until a member confirms that a report is due
-//! ([`State::Confirmed`]), with the time of awareness, or dismisses it ([`State::Dismissed`]).
-//! The deadlines ([`Deadline`]) count from the time of awareness once confirmed, and from the
-//! detection time before, marked as provisional: the obligation may already run when nanobom
-//! flags the vulnerability. The final report's deadline is unknown until a person records when
-//! a corrective or mitigating measure became available. A dismissed candidate has no deadlines.
+//! ([`State::Confirmed`]), with the time of awareness, or dismisses it ([`State::Dismissed`]). The
+//! deadlines ([`Deadline`]) count from the time of awareness once a person recorded it, also after
+//! a dismissal and a reopening, and from the detection time before, marked as provisional: the
+//! obligation may already run when nanobom flags the vulnerability. The final report's deadline is
+//! unknown until a person records when a corrective or mitigating measure became available. A
+//! dismissed candidate has no deadlines.
 //!
 //! The detection time is when nanobom found the candidate, never the earlier day a list added
 //! the CVE ([`Evidence::since`]): that day says when the exploitation became known, not when
@@ -53,7 +54,7 @@ use sea_orm::{
     ActiveValue::Set,
     ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
     TransactionSession, TransactionTrait,
-    sea_query::{OnConflict, SelectStatement},
+    sea_query::{Expr, OnConflict, SelectStatement},
 };
 use serde::{Deserialize, Serialize};
 
@@ -62,6 +63,7 @@ use crate::{
     error::{Error, Result},
     exploitation::{self, Evidence, QUERY_CHUNK, vulnerability_facts},
     findings::{Justification, Status},
+    problem::Problem,
 };
 
 /// Where a candidate stands.
@@ -129,6 +131,12 @@ impl Step {
 #[serde(rename_all = "snake_case")]
 pub enum EventKind {
     Detected,
+    Confirmed,
+    Dismissed,
+    Reopened,
+    AwarenessChanged,
+    MeasureRecorded,
+    ReportRecorded,
 }
 
 impl EventKind {
@@ -136,10 +144,24 @@ impl EventKind {
     pub fn as_str(self) -> &'static str {
         match self {
             EventKind::Detected => "detected",
+            EventKind::Confirmed => "confirmed",
+            EventKind::Dismissed => "dismissed",
+            EventKind::Reopened => "reopened",
+            EventKind::AwarenessChanged => "awareness_changed",
+            EventKind::MeasureRecorded => "measure_recorded",
+            EventKind::ReportRecorded => "report_recorded",
         }
     }
 
-    const ALL: [EventKind; 1] = [EventKind::Detected];
+    const ALL: [EventKind; 7] = [
+        EventKind::Detected,
+        EventKind::Confirmed,
+        EventKind::Dismissed,
+        EventKind::Reopened,
+        EventKind::AwarenessChanged,
+        EventKind::MeasureRecorded,
+        EventKind::ReportRecorded,
+    ];
 
     fn parse(value: &str) -> Self {
         Self::ALL
@@ -420,8 +442,8 @@ pub struct Deadline {
     pub step: Step,
     /// `None` for the final report until a person records when a measure became available.
     pub due_at: Option<DateTime<FixedOffset>>,
-    /// The deadline counts from the detection time, because nobody confirmed the time of
-    /// awareness yet.
+    /// The deadline counts from the detection time, because no time of awareness is recorded
+    /// yet.
     pub provisional: bool,
     /// When a person recorded that the report was sent.
     pub sent_at: Option<DateTime<FixedOffset>>,
@@ -442,9 +464,11 @@ fn deadlines(candidate: &reporting_candidates::Model) -> Vec<Deadline> {
     if state == State::Dismissed {
         return Vec::new();
     }
+    // A recorded time of awareness stays the start after a dismissal and a reopening: the
+    // obligation counts from awareness, whatever the state.
     let (start, provisional) = match candidate.aware_at {
-        Some(aware_at) if state == State::Confirmed => (aware_at, false),
-        _ => (candidate.detected_at, true),
+        Some(aware_at) => (aware_at, false),
+        None => (candidate.detected_at, true),
     };
     Step::ALL
         .into_iter()
@@ -724,4 +748,326 @@ pub async fn detail(
         events,
         can_manage: role.allows(Permission::ManageReporting),
     })
+}
+
+/// What an event records besides its kind and author.
+#[derive(Default)]
+struct Change {
+    step: Option<Step>,
+    occurred_at: Option<DateTime<FixedOffset>>,
+    reason: Option<String>,
+}
+
+/// Appends an event to a candidate's history.
+async fn record(
+    database: &impl ConnectionTrait,
+    candidate_id: i64,
+    kind: EventKind,
+    actor: &Actor,
+    change: Change,
+) -> Result<()> {
+    reporting_events::ActiveModel {
+        candidate_id: Set(candidate_id),
+        created_at: Set(Utc::now().fixed_offset()),
+        kind: Set(kind.as_str().to_owned()),
+        step: Set(change.step.map(|step| step.as_str().to_owned())),
+        occurred_at: Set(change.occurred_at),
+        actor_user_id: Set(Some(actor.user_id)),
+        reason: Set(change.reason),
+        ..Default::default()
+    }
+    .insert(database)
+    .await?;
+    Ok(())
+}
+
+/// The longest reason, in characters, as for ignored findings.
+pub const MAXIMUM_REASON_LENGTH: usize = crate::findings::MAXIMUM_REASON_LENGTH;
+
+/// Checks an optional reason and returns it trimmed, `None` when blank.
+fn optional_reason(reason: Option<&str>) -> Result<Option<String>> {
+    let Some(reason) = reason.map(str::trim).filter(|reason| !reason.is_empty()) else {
+        return Ok(None);
+    };
+    if reason.chars().count() > MAXIMUM_REASON_LENGTH {
+        return Err(Error::invalid(Problem::ReasonTooLong {
+            maximum: MAXIMUM_REASON_LENGTH,
+        }));
+    }
+    Ok(Some(reason.to_owned()))
+}
+
+/// Checks a mandatory reason and returns it trimmed.
+fn required_reason(reason: &str) -> Result<String> {
+    optional_reason(Some(reason))?.ok_or_else(|| Error::invalid(Problem::ReportingReasonRequired))
+}
+
+/// Refuses a time in the future: each time a person enters (awareness, measure, report sent)
+/// has already happened. Returns it in UTC, because timestamps are compared as text on SQLite.
+fn past(time: DateTime<FixedOffset>) -> Result<DateTime<FixedOffset>> {
+    if time > Utc::now() {
+        return Err(Error::invalid(Problem::TimeInFuture));
+    }
+    Ok(time.to_utc().fixed_offset())
+}
+
+/// Loads a candidate for a change and checks [`Permission::ManageReporting`] in its project's
+/// organization. Call it in a write transaction.
+///
+/// It first writes the row unchanged. On PostgreSQL this locks the row until the transaction
+/// ends, so two changes of one candidate run one after the other and the second reads what the
+/// first wrote: no lost update, no event for a change that no longer applies. On SQLite the
+/// write transaction already holds the database lock.
+async fn managed(
+    database: &impl ConnectionTrait,
+    actor: &Actor,
+    candidate_id: i64,
+) -> Result<reporting_candidates::Model> {
+    reporting_candidates::Entity::update_many()
+        .col_expr(
+            reporting_candidates::Column::State,
+            Expr::col(reporting_candidates::Column::State),
+        )
+        .filter(reporting_candidates::Column::Id.eq(candidate_id))
+        .exec(database)
+        .await?;
+    let candidate = reporting_candidates::Entity::find_by_id(candidate_id)
+        .one(database)
+        .await?
+        .ok_or(Error::NotFound)?;
+    crate::projects::authorize(
+        database,
+        actor,
+        candidate.project_id,
+        Permission::ManageReporting,
+    )
+    .await?;
+    Ok(candidate)
+}
+
+/// Loads a confirmed candidate for a change, in a write transaction.
+async fn confirmed(
+    database: &impl ConnectionTrait,
+    actor: &Actor,
+    candidate_id: i64,
+) -> Result<reporting_candidates::Model> {
+    let candidate = managed(database, actor, candidate_id).await?;
+    if State::parse(&candidate.state) != State::Confirmed {
+        return Err(Error::conflict(Problem::OnlyConfirmedHasReports));
+    }
+    Ok(candidate)
+}
+
+/// Confirms that a report is due and sets the time of awareness: `aware_at`, or when `None` the
+/// time recorded before a dismissal, or the detection time. The time must not be in the future;
+/// it may be before detection, when the manufacturer knew earlier. A time that moves the deadlines
+/// later, after the time recorded before or else after detection, needs a reason. Requires
+/// [`Permission::ManageReporting`]; only an undecided candidate can be confirmed
+/// ([`Problem::OnlyCandidateCanBeConfirmed`]).
+pub async fn confirm(
+    database: &(impl ConnectionTrait + TransactionTrait),
+    actor: &Actor,
+    candidate_id: i64,
+    aware_at: Option<DateTime<FixedOffset>>,
+    reason: Option<&str>,
+) -> Result<()> {
+    let reason = optional_reason(reason)?;
+    let aware_at = aware_at.map(past).transpose()?;
+    let transaction = crate::database::begin_write(database).await?;
+    let candidate = managed(&transaction, actor, candidate_id).await?;
+    if State::parse(&candidate.state) != State::Candidate {
+        return Err(Error::conflict(Problem::OnlyCandidateCanBeConfirmed));
+    }
+    let current = candidate.aware_at.unwrap_or(candidate.detected_at);
+    let aware_at = aware_at.unwrap_or(current);
+    if aware_at > current && reason.is_none() {
+        return Err(Error::invalid(Problem::ReportingReasonRequired));
+    }
+    let mut active: reporting_candidates::ActiveModel = candidate.into();
+    active.state = Set(State::Confirmed.as_str().to_owned());
+    active.aware_at = Set(Some(aware_at));
+    active.update(&transaction).await?;
+    let change = Change {
+        occurred_at: Some(aware_at),
+        reason,
+        ..Change::default()
+    };
+    record(
+        &transaction,
+        candidate_id,
+        EventKind::Confirmed,
+        actor,
+        change,
+    )
+    .await?;
+    transaction.commit().await?;
+    Ok(())
+}
+
+/// Decides that no report is due, with a mandatory reason. Works on an undecided or a confirmed
+/// candidate; the times and reports already recorded stay. Requires
+/// [`Permission::ManageReporting`].
+pub async fn dismiss(
+    database: &(impl ConnectionTrait + TransactionTrait),
+    actor: &Actor,
+    candidate_id: i64,
+    reason: &str,
+) -> Result<()> {
+    let reason = required_reason(reason)?;
+    let transaction = crate::database::begin_write(database).await?;
+    let candidate = managed(&transaction, actor, candidate_id).await?;
+    if State::parse(&candidate.state) == State::Dismissed {
+        return Err(Error::conflict(Problem::AlreadyDismissed));
+    }
+    let mut active: reporting_candidates::ActiveModel = candidate.into();
+    active.state = Set(State::Dismissed.as_str().to_owned());
+    active.update(&transaction).await?;
+    let change = Change {
+        reason: Some(reason),
+        ..Change::default()
+    };
+    record(
+        &transaction,
+        candidate_id,
+        EventKind::Dismissed,
+        actor,
+        change,
+    )
+    .await?;
+    transaction.commit().await?;
+    Ok(())
+}
+
+/// Returns a dismissed candidate to undecided, with a mandatory reason. A time of awareness
+/// recorded before stays, and the deadlines count from it. Requires
+/// [`Permission::ManageReporting`].
+pub async fn reopen(
+    database: &(impl ConnectionTrait + TransactionTrait),
+    actor: &Actor,
+    candidate_id: i64,
+    reason: &str,
+) -> Result<()> {
+    let reason = required_reason(reason)?;
+    let transaction = crate::database::begin_write(database).await?;
+    let candidate = managed(&transaction, actor, candidate_id).await?;
+    if State::parse(&candidate.state) != State::Dismissed {
+        return Err(Error::conflict(Problem::OnlyDismissedCanBeReopened));
+    }
+    let mut active: reporting_candidates::ActiveModel = candidate.into();
+    active.state = Set(State::Candidate.as_str().to_owned());
+    active.update(&transaction).await?;
+    let change = Change {
+        reason: Some(reason),
+        ..Change::default()
+    };
+    record(
+        &transaction,
+        candidate_id,
+        EventKind::Reopened,
+        actor,
+        change,
+    )
+    .await?;
+    transaction.commit().await?;
+    Ok(())
+}
+
+/// Changes the time of awareness of a confirmed candidate, with a mandatory reason: the
+/// deadlines move with it and the history keeps the earlier time. Requires
+/// [`Permission::ManageReporting`].
+pub async fn change_awareness(
+    database: &(impl ConnectionTrait + TransactionTrait),
+    actor: &Actor,
+    candidate_id: i64,
+    aware_at: DateTime<FixedOffset>,
+    reason: &str,
+) -> Result<()> {
+    let reason = required_reason(reason)?;
+    let aware_at = past(aware_at)?;
+    let transaction = crate::database::begin_write(database).await?;
+    let candidate = confirmed(&transaction, actor, candidate_id).await?;
+    let mut active: reporting_candidates::ActiveModel = candidate.into();
+    active.aware_at = Set(Some(aware_at));
+    active.update(&transaction).await?;
+    let change = Change {
+        occurred_at: Some(aware_at),
+        reason: Some(reason),
+        ..Change::default()
+    };
+    let kind = EventKind::AwarenessChanged;
+    record(&transaction, candidate_id, kind, actor, change).await?;
+    transaction.commit().await?;
+    Ok(())
+}
+
+/// Records when a corrective or mitigating measure became available, which starts the final
+/// report's deadline. Recording it again replaces the time, with a mandatory note. Requires
+/// [`Permission::ManageReporting`] on a confirmed candidate.
+pub async fn record_measure(
+    database: &(impl ConnectionTrait + TransactionTrait),
+    actor: &Actor,
+    candidate_id: i64,
+    available_at: DateTime<FixedOffset>,
+    note: Option<&str>,
+) -> Result<()> {
+    let note = optional_reason(note)?;
+    let available_at = past(available_at)?;
+    let transaction = crate::database::begin_write(database).await?;
+    let candidate = confirmed(&transaction, actor, candidate_id).await?;
+    if candidate.measure_available_at.is_some() && note.is_none() {
+        return Err(Error::invalid(Problem::ReportingReasonRequired));
+    }
+    let mut active: reporting_candidates::ActiveModel = candidate.into();
+    active.measure_available_at = Set(Some(available_at));
+    active.update(&transaction).await?;
+    let change = Change {
+        occurred_at: Some(available_at),
+        reason: note,
+        ..Change::default()
+    };
+    let kind = EventKind::MeasureRecorded;
+    record(&transaction, candidate_id, kind, actor, change).await?;
+    transaction.commit().await?;
+    Ok(())
+}
+
+/// Records that a person sent a report on the single reporting platform, with an optional note
+/// (for example the platform's reference). Recording a step again replaces the time, with a
+/// mandatory note. Requires [`Permission::ManageReporting`] on a confirmed candidate.
+pub async fn record_report(
+    database: &(impl ConnectionTrait + TransactionTrait),
+    actor: &Actor,
+    candidate_id: i64,
+    step: Step,
+    sent_at: DateTime<FixedOffset>,
+    note: Option<&str>,
+) -> Result<()> {
+    let note = optional_reason(note)?;
+    let sent_at = past(sent_at)?;
+    let transaction = crate::database::begin_write(database).await?;
+    let candidate = confirmed(&transaction, actor, candidate_id).await?;
+    let recorded = match step {
+        Step::EarlyWarning => candidate.early_warning_sent_at,
+        Step::Notification => candidate.notification_sent_at,
+        Step::FinalReport => candidate.final_report_sent_at,
+    };
+    if recorded.is_some() && note.is_none() {
+        return Err(Error::invalid(Problem::ReportingReasonRequired));
+    }
+    let mut active: reporting_candidates::ActiveModel = candidate.into();
+    match step {
+        Step::EarlyWarning => active.early_warning_sent_at = Set(Some(sent_at)),
+        Step::Notification => active.notification_sent_at = Set(Some(sent_at)),
+        Step::FinalReport => active.final_report_sent_at = Set(Some(sent_at)),
+    }
+    active.update(&transaction).await?;
+    let change = Change {
+        step: Some(step),
+        occurred_at: Some(sent_at),
+        reason: note,
+    };
+    let kind = EventKind::ReportRecorded;
+    record(&transaction, candidate_id, kind, actor, change).await?;
+    transaction.commit().await?;
+    Ok(())
 }

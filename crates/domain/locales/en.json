@@ -71,7 +71,13 @@
     "latest_version_deleted": "the latest version cannot be deleted: mark another version latest first",
     "last_version": "a project keeps at least one version: delete the project instead",
     "audit_archive_too_many_files": "the audit archive of this version would hold more than {maximum} files: ask for the latest document only (documents=latest)",
-    "audit_archive_too_large": "the audit archive of this version would be larger than 4 GiB: ask for the latest document only (documents=latest)"
+    "audit_archive_too_large": "the audit archive of this version would be larger than 4 GiB: ask for the latest document only (documents=latest)",
+    "reporting_reason_required": "a reason is required for this change",
+    "time_in_future": "the time must not be in the future",
+    "only_candidate_can_be_confirmed": "only an undecided reporting candidate can be confirmed",
+    "already_dismissed": "the reporting candidate is already dismissed",
+    "only_dismissed_can_be_reopened": "only a dismissed reporting candidate can be reopened",
+    "only_confirmed_has_reports": "only a confirmed reporting candidate has a time of awareness, a corrective measure and reports"
   },
   "email": {
     "new_findings_subject": {
