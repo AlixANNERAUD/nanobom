@@ -165,6 +165,11 @@ In every format:
 An SPDX 3.0.0 or 3.0.1 document is a JSON-LD file with an `@context` and an `@graph` of elements.
 nanobom reads these elements and ignores the others:
 
+- The elements must be in the `@graph` list. A document without a `@graph` is refused with a
+  `422`: reading it would give an empty inventory that looks like a valid one. A document that
+  writes an element inside `rootElement`, `element`, `from`, `to`, `subject` or
+  `security_assessedElement`, where an identifier belongs, is refused for the same reason. An
+  embedded `creationInfo` is accepted.
 - A `software_Package` with a package URL is a component: `software_packageUrl`, or an external
   identifier of the type `packageUrl`. A package without one is skipped and counted. A package
   whose `software_primaryPurpose` is `file` or `operatingSystem` is skipped silently. Files and
@@ -197,9 +202,8 @@ nanobom reads these elements and ignores the others:
   relationship has one `from`: a relationship with several is ignored. A relationship to
   `NoneElement` or `NoAssertionElement` links nothing.
 - A property that holds a list can hold one value, as JSON-LD compaction writes it. A `null`, a
-  value of another type, or a relationship without one of its ends counts as absent. A
-  reference written as an embedded object instead of an identifier is ignored, and so is a list
-  in place of an element of the `@graph`.
+  value of another type, or a relationship without one of its ends counts as absent. A list in
+  place of an element of the `@graph` is ignored.
 - The prefixes of the `@context` are not expanded: identifiers are read as written. A context
   that defines a prefix (`{"ex": "https://example.org/"}`) and an `spdxId` that uses it keep
   the prefixed form.
@@ -551,6 +555,8 @@ cut to 200 characters, followed by `…`.
 | `422` | `unsupported SPDX version "SPDX-3.1.0"; supported versions are SPDX-2.2, SPDX-2.3, SPDX-3.0.0, SPDX-3.0.1, in JSON` |
 | `422` | `invalid CycloneDX document: …` |
 | `422` | `invalid SPDX document: …` |
+| `422` | `the SPDX 3 document has no @graph list: nanobom reads the elements of a JSON-LD document only from that list, so write every element in it` |
+| `422` | `the SPDX 3 document writes an element inside the property rootElement: nanobom reads only identifiers there, so move the element to the @graph list and write its spdxId in the property` (also `element`, `from`, `to`, `subject` and `security_assessedElement`) |
 | `409` | `the minimum_elements quality score is 74, below the minimum 80` (or `the tr_03183 quality score …`) |
 | `409` | `the SBOM lists no component, so the quality gate cannot pass` |
 | `503` | `the evaluation did not complete` |

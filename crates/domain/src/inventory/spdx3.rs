@@ -10,9 +10,13 @@
 //! fields. A property that holds a list may be written as a single value, as JSON-LD compaction
 //! does.
 //!
-//! Limits of the reader:
+//! Limits of the reader, which refuse a document instead of reading it wrong:
 //!
-//! - An element embedded in place of an identifier is ignored.
+//! - The elements must be in the `@graph` list. A document without one is refused, because it
+//!   would give an empty inventory that looks like a valid one.
+//! - A reference must be an identifier. An element embedded in place of an identifier, in
+//!   `rootElement`, `element`, `from`, `to`, `subject` or `security_assessedElement`, is refused
+//!   for the same reason. An embedded `creationInfo` is accepted.
 //! - A relationship has one `from`. A relationship with several is ignored, because the
 //!   specification allows one.
 //! - Prefixes of the `@context` are not expanded: `spdxId` and the other identifiers are read as
@@ -295,11 +299,17 @@ pub(super) fn parse(document: &[u8], version: String) -> Result<ParsedSbom> {
     if !SUPPORTED_SPDX3_VERSIONS.contains(&version.as_str()) {
         return Err(Error::invalid(Problem::UnsupportedSpdxVersion { version }));
     }
-    let document = reader::read(document).map_err(|error| {
+    let mut document = reader::read(document).map_err(|error| {
         Error::invalid(Problem::InvalidSpdx {
             detail: capped(&error.to_string()),
         })
     })?;
+    if !document.has_graph {
+        return Err(Error::invalid(Problem::Spdx3WithoutGraph));
+    }
+    if let Some(property) = document.embedded.take() {
+        return Err(Error::invalid(Problem::Spdx3EmbeddedElement { property }));
+    }
     let graph = Graph::new(&document);
     let (projects, only_root) = graph.projects();
     let links = links(graph.elements);

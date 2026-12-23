@@ -14,8 +14,12 @@ use super::super::spdx::{Id, Identifiers};
 /// What the reader keeps of a document.
 #[derive(Default)]
 pub(super) struct Document<'a> {
+    /// Whether the document has a `@graph`.
+    pub(super) has_graph: bool,
     pub(super) elements: Vec<Element<'a>>,
     pub(super) identifiers: Identifiers<'a>,
+    /// The first property that holds an element written out instead of its identifier.
+    pub(super) embedded: Option<String>,
 }
 
 /// The types of element that nanobom tells apart.
@@ -68,6 +72,7 @@ impl<'a> Element<'a> {
     fn new<A: MapAccess<'a>>(
         map: &mut A,
         identifiers: &mut Identifiers<'a>,
+        embedded: &mut Option<String>,
     ) -> Result<Option<Self>, A::Error> {
         let mut element = Self::default();
         let (mut kind, mut ignored) = (None, false);
@@ -95,9 +100,23 @@ impl<'a> Element<'a> {
                         },
                     )?;
                 }
-                "rootElement" => ids(map, identifiers, &mut element.root_elements)?,
-                "from" => ids(map, identifiers, &mut element.from)?,
-                "to" => ids(map, identifiers, &mut element.to)?,
+                "rootElement"
+                | "from"
+                | "to"
+                | "element"
+                | "subject"
+                | "security_assessedElement" => {
+                    let list = match &*property {
+                        "rootElement" => Some(&mut element.root_elements),
+                        "from" => Some(&mut element.from),
+                        "to" => Some(&mut element.to),
+                        // Read only to find an element written out in it.
+                        _ => None,
+                    };
+                    if ids(map, identifiers, list)? && embedded.is_none() {
+                        *embedded = Some(property.into_owned());
+                    }
+                }
                 "relationshipType" => {
                     element.relation = text(map)?.and_then(|kind| Relation::from_type(&kind));
                 }
@@ -221,6 +240,7 @@ impl<'a> Visitor<'a> for Graph<'_, 'a> {
     }
 
     fn visit_seq<A: SeqAccess<'a>>(self, mut sequence: A) -> Result<(), A::Error> {
+        self.0.has_graph = true;
         while sequence
             .next_element_seed(Value::single(&mut *self.0))?
             .is_some()
@@ -327,7 +347,7 @@ impl<'a, P: Entries<'a>> Visitor<'a> for Value<'_, P> {
 /// The entries of the `@graph`.
 impl<'a> Entries<'a> for Document<'a> {
     fn object<A: MapAccess<'a>>(&mut self, mut map: A) -> Result<(), A::Error> {
-        let element = Element::new(&mut map, &mut self.identifiers)?;
+        let element = Element::new(&mut map, &mut self.identifiers, &mut self.embedded)?;
         self.elements.extend(element);
         Ok(())
     }
@@ -365,15 +385,23 @@ impl<'a, F: FnMut(&str, Cow<'a, str>)> Entries<'a> for Pairs<F> {
     }
 }
 
-/// The identifiers that a property holds.
+/// The identifiers that a property holds, and whether it holds an element written out instead.
 struct Ids<'r, 'a> {
     identifiers: &'r mut Identifiers<'a>,
-    list: &'r mut Vec<Id>,
+    list: Option<&'r mut Vec<Id>>,
+    embedded: bool,
 }
 
 impl<'a> Entries<'a> for Ids<'_, 'a> {
     fn text(&mut self, text: Cow<'a, str>) {
-        self.list.push(identifier(self.identifiers, text));
+        if let Some(list) = &mut self.list {
+            list.push(identifier(self.identifiers, text));
+        }
+    }
+
+    fn object<A: MapAccess<'a>>(&mut self, mut map: A) -> Result<(), A::Error> {
+        self.embedded = true;
+        skip_object(&mut map)
     }
 }
 
@@ -398,13 +426,20 @@ fn pairs<'a, A: MapAccess<'a>>(
     map.next_value_seed(Value::list(&mut Pairs { names, keep }))
 }
 
-/// Adds the identifiers of a property to `list`.
+/// Adds the identifiers of a property to `list`. Returns whether the property holds an element
+/// written out instead of its identifier.
 fn ids<'a, A: MapAccess<'a>>(
     map: &mut A,
     identifiers: &mut Identifiers<'a>,
-    list: &mut Vec<Id>,
-) -> Result<(), A::Error> {
-    map.next_value_seed(Value::list(&mut Ids { identifiers, list }))
+    list: Option<&mut Vec<Id>>,
+) -> Result<bool, A::Error> {
+    let mut ids = Ids {
+        identifiers,
+        list,
+        embedded: false,
+    };
+    map.next_value_seed(Value::list(&mut ids))?;
+    Ok(ids.embedded)
 }
 
 fn skip<'a, A: MapAccess<'a>>(map: &mut A) -> Result<(), A::Error> {
