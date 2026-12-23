@@ -44,7 +44,7 @@
 //! version of a package.
 
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap, hash_map::Entry},
     str::FromStr,
     sync::Arc,
 };
@@ -1018,36 +1018,38 @@ async fn apply(
                 continue;
             }
             let mut ignored_now = 0;
-            if !covered.contains_key(key) {
-                let mut coverage = Coverage::default();
-                if let Some(component) = components.get_mut(key) {
-                    for name in component.named(&identifiers) {
-                        let Some(group) = component.groups.get_mut(&name) else {
-                            continue;
-                        };
-                        coverage.count += group.ids.len();
-                        coverage
-                            .listed
-                            .extend(group.ids.iter().take(MAXIMUM_LISTED_FINDINGS));
-                        for finding in std::mem::take(&mut group.open) {
-                            crate::findings::mark_ignored(
-                                &transaction,
-                                finding,
-                                IgnoredBy::UploadToken(token.id),
-                                &reason(statement),
-                                statement.justification,
-                                None,
-                            )
-                            .await?;
-                            ignored_now += 1;
+            let coverage = match covered.entry(key.clone()) {
+                Entry::Occupied(entry) => entry.into_mut(),
+                Entry::Vacant(entry) => {
+                    let mut coverage = Coverage::default();
+                    if let Some(component) = components.get_mut(key) {
+                        for name in component.named(&identifiers) {
+                            let Some(group) = component.groups.get_mut(&name) else {
+                                continue;
+                            };
+                            coverage.count += group.ids.len();
+                            coverage
+                                .listed
+                                .extend(group.ids.iter().take(MAXIMUM_LISTED_FINDINGS));
+                            for finding in std::mem::take(&mut group.open) {
+                                crate::findings::mark_ignored(
+                                    &transaction,
+                                    finding,
+                                    IgnoredBy::UploadToken(token.id),
+                                    &reason(statement),
+                                    statement.justification,
+                                    None,
+                                )
+                                .await?;
+                                ignored_now += 1;
+                            }
                         }
                     }
+                    coverage.listed.sort_unstable();
+                    coverage.listed.truncate(MAXIMUM_LISTED_FINDINGS);
+                    entry.insert(coverage)
                 }
-                coverage.listed.sort_unstable();
-                coverage.listed.truncate(MAXIMUM_LISTED_FINDINGS);
-                covered.insert(key.clone(), coverage);
-            }
-            let coverage = &covered[key];
+            };
             outcome.already_ignored += coverage.count - ignored_now;
             outcome.ignored += ignored_now;
             let result = if coverage.count == 0 {

@@ -680,22 +680,25 @@ async fn outcomes_list_the_first_findings_and_count_all() {
     let fixture = fixture().await;
     let database = &fixture.database;
     let mut covered = Vec::new();
-    for variant in 0..=vex::MAXIMUM_LISTED_FINDINGS {
-        covered.push(
-            finding(
-                database,
-                fixture.project,
-                &format!("pkg:npm/lodash@4.17.20?variant={variant}"),
-                "GHSA-aaaa-aaaa-aaaa",
-                &[],
-                Status::Open,
-            )
-            .await,
-        );
+    // Two records of the same vulnerability: together they pass the limit, but neither does alone.
+    for variant in 0..=vex::MAXIMUM_LISTED_FINDINGS / 2 {
+        for id in ["GHSA-aaaa-aaaa-aaaa", "GHSA-bbbb-bbbb-bbbb"] {
+            covered.push(
+                finding(
+                    database,
+                    fixture.project,
+                    &format!("pkg:npm/lodash@4.17.20?variant={variant}"),
+                    id,
+                    &["CVE-2021-23337"],
+                    Status::Open,
+                )
+                .await,
+            );
+        }
     }
     let token = token(database, &fixture.owner, fixture.organization, None).await;
     let statements = vex::parse(&vex_document(&[(
-        "GHSA-aaaa-aaaa-aaaa",
+        "CVE-2021-23337",
         &[],
         "not_affected",
         Some("code_not_present"),
