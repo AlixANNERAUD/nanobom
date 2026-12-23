@@ -15,11 +15,13 @@ Each member of an organization has one of four roles, each including the ones be
 | See the organization, its projects, components, findings, license violations and runs; export VEX documents and vulnerability reports | ✓ | ✓ | ✓ | ✓ |
 | Ignore and restore findings | | ✓ | ✓ | ✓ |
 | Start a run (**Check now**) | | ✓ | ✓ | ✓ |
+| Confirm, dismiss and reopen [CRA reporting](cra-reporting.md) candidates; record their times and reports | | ✓ | ✓ | ✓ |
 | Add, change and remove members other than owners | | | ✓ | ✓ |
 | Create and delete projects; make their [versions](versions.md) inactive or active, mark one latest, delete them; turn their [badge](badges.md) and [public page](public-pages.md) on or off and give them a new address | | | ✓ | ✓ |
 | Create and revoke API tokens, upload or read; see and renew each project's [upload token](upload-api.md#the-projects-upload-token) | | | ✓ | ✓ |
 | Configure the webhook and email notifications, send a test email | | | ✓ | ✓ |
 | Change the [license policy](license-policy.md) | | | ✓ | ✓ |
+| Turn [CRA reporting](cra-reporting.md) on or off | | | ✓ | ✓ |
 | Rename the organization | | | ✓ | ✓ |
 | Grant and remove the owner role | | | | ✓ |
 | Delete the organization | | | | ✓ |
