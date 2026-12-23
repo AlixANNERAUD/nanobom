@@ -1001,8 +1001,9 @@ async fn race_for_due_messages(database: &DatabaseConnection) -> (Vec<String>, V
     let mut second = tokio::spawn(async move {
         notifications::queue_reports_due(&other_connection, false, &url, false).await
     });
-    // Long enough for the second caller to read the candidates that the first one marked. It
-    // then waits for the first one, on the candidate (PostgreSQL) or the database (SQLite).
+    // On PostgreSQL, long enough for the second caller to read the candidates before the first
+    // one commits; it then waits on the candidate. On SQLite, it waits for the database before it
+    // reads, so only PostgreSQL tests the lock on the candidate.
     let early = tokio::time::timeout(std::time::Duration::from_millis(500), &mut second).await;
     assert!(early.is_err(), "the second caller waits for the first one");
     first.commit().await.unwrap();
