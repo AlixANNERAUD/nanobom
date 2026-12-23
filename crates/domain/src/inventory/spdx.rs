@@ -34,16 +34,22 @@
 //! depends on nothing and that nothing else depends on is then left out: its path is missing
 //! rather than made up (see [`crate::dependencies`]).
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use serde::{Deserialize, Deserializer};
+use serde::{Deserialize, Deserializer, de::IgnoredAny};
+use serde_json::value::RawValue;
 
 use super::{
     Collector, DependencyEdge, ParsedSbom, SUPPORTED_SPDX_VERSIONS, bounded_license, capped,
+    known_license,
+    quality::{
+        MINIMUM_SPDX_VERSION, is_valid_license_expression, tool_has_version, version_at_least,
+    },
 };
 use crate::{
     error::{Error, Result},
     problem::Problem,
+    quality::{Check, Tally},
 };
 
 #[derive(Deserialize)]
@@ -95,6 +101,80 @@ struct Relationship {
     related_spdx_element: Option<String>,
 }
 
+/// The fields that only the quality check reads, in a model of their own.
+///
+/// The inventory model above is the one that accepted every document before the quality check
+/// existed, and it must keep accepting them. These fields are read apart: when one cannot be
+/// decoded (a lone surrogate in a name, a field written twice, a wrong type), it counts as
+/// absent, and the upload does not fail for it. A package whose fields cannot be read lacks
+/// them all, the others keep theirs. Packages are matched by their position in the array, and
+/// stay undecoded until [`QualityFields::package`]: a large document has many.
+struct QualityFields<'a> {
+    creation_info: Option<CreationInfo>,
+    packages: Vec<&'a RawValue>,
+}
+
+impl<'a> QualityFields<'a> {
+    /// `document` is text, because a raw value must be valid UTF-8. The caller replaces the
+    /// bytes that are not: the inventory model accepts them in the values that it skips.
+    fn read(document: &'a str) -> Self {
+        // The values are kept raw: they are skipped, not decoded, so what they hold cannot make
+        // this read fail, and a field written twice keeps its last value.
+        let top: BTreeMap<String, &'a RawValue> =
+            serde_json::from_str(document).unwrap_or_default();
+        let creation_info = top
+            .get("creationInfo")
+            .and_then(|raw| serde_json::from_str(raw.get()).ok());
+        let packages = top
+            .get("packages")
+            .and_then(|raw| serde_json::from_str(raw.get()).ok())
+            .unwrap_or_default();
+        Self {
+            creation_info,
+            packages,
+        }
+    }
+
+    /// The fields of the package at `index` in the document.
+    fn package(&self, index: usize) -> PackageFields {
+        self.packages
+            .get(index)
+            .and_then(|raw| serde_json::from_str(raw.get()).ok())
+            .unwrap_or_default()
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CreationInfo {
+    #[serde(default, deserialize_with = "lenient_text")]
+    created: Option<String>,
+    #[serde(default, deserialize_with = "lenient_list")]
+    creators: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Checksum {
+    #[serde(default, deserialize_with = "lenient_text")]
+    algorithm: Option<String>,
+    #[serde(default, deserialize_with = "lenient_text")]
+    checksum_value: Option<String>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct PackageFields {
+    #[serde(default, deserialize_with = "lenient_text")]
+    supplier: Option<String>,
+    #[serde(default, deserialize_with = "lenient_text")]
+    originator: Option<String>,
+    #[serde(default, deserialize_with = "lenient_text")]
+    package_file_name: Option<String>,
+    #[serde(default, deserialize_with = "lenient_list")]
+    checksums: Vec<Checksum>,
+}
+
 /// Reads `null` as the default value, like a missing field.
 fn nullable<'de, D, T>(deserializer: D) -> std::result::Result<T, D::Error>
 where
@@ -102,6 +182,34 @@ where
     T: Deserialize<'de> + Default,
 {
     Ok(Option::<T>::deserialize(deserializer)?.unwrap_or_default())
+}
+
+/// A value of the type wanted, or anything else, which is ignored.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Loose<T> {
+    Value(T),
+    Other(IgnoredAny),
+}
+
+/// Reads a list, leaving out the entries of another type; anything but a list is an empty one.
+fn lenient_list<'de, D, T>(deserializer: D) -> std::result::Result<Vec<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Ok(
+        match Option::<Loose<Vec<Loose<T>>>>::deserialize(deserializer)? {
+            Some(Loose::Value(items)) => items
+                .into_iter()
+                .filter_map(|item| match item {
+                    Loose::Value(value) => Some(value),
+                    Loose::Other(_) => None,
+                })
+                .collect(),
+            _ => Vec::new(),
+        },
+    )
 }
 
 /// Reads a string, and any other JSON value as absent.
@@ -120,33 +228,39 @@ where
 /// The license of a package (see the [module](self)), within the bounds of
 /// [`super::MAXIMUM_LICENSE_LENGTH`].
 fn license(package: &Package) -> Option<String> {
-    fn known(value: Option<&str>) -> Option<&str> {
-        value.map(str::trim).filter(|value| {
-            !value.is_empty()
-                && !value.eq_ignore_ascii_case("NOASSERTION")
-                && !value.eq_ignore_ascii_case("NONE")
-        })
+    fn known(value: &Option<String>) -> Option<&str> {
+        value.as_deref().and_then(known_license)
     }
-    known(package.license_concluded.as_deref())
-        .or_else(|| known(package.license_declared.as_deref()))
+    known(&package.license_concluded)
+        .or_else(|| known(&package.license_declared))
         .and_then(bounded_license)
 }
 
 /// Parses an SPDX JSON document whose `spdxVersion` is `version`.
-pub(super) fn parse(document: &[u8], version: String) -> Result<ParsedSbom> {
+pub(super) fn parse(bytes: &[u8], version: String) -> Result<ParsedSbom> {
     if !SUPPORTED_SPDX_VERSIONS.contains(&version.as_str()) {
         return Err(Error::invalid(Problem::UnsupportedSpdxVersion { version }));
     }
-    let document: Document = serde_json::from_slice(document).map_err(|error| {
+    let document: Document = serde_json::from_slice(bytes).map_err(|error| {
         Error::invalid(Problem::InvalidSpdx {
             detail: capped(&error.to_string()),
         })
     })?;
 
     let projects = described(&document);
+    let relations = Relations::new(&document.relationships);
+    let text = String::from_utf8_lossy(bytes);
+    let facts = QualityFields::read(&text);
+    let mut tally = Tally::default();
+    document_checks(
+        &document,
+        facts.creation_info.as_ref(),
+        &version,
+        &mut tally,
+    );
     let mut collector = Collector::default();
     let mut references = References::default();
-    for package in &document.packages {
+    for (index, package) in document.packages.iter().enumerate() {
         let id = package.spdx_id.as_deref();
         if id.is_some_and(|id| projects.contains(id)) {
             continue;
@@ -161,6 +275,7 @@ pub(super) fn parse(document: &[u8], version: String) -> Result<ParsedSbom> {
             }
             continue;
         }
+        tally.component(package_checks(package, &facts.package(index), &relations));
         let purl = package
             .external_refs
             .iter()
@@ -190,7 +305,7 @@ pub(super) fn parse(document: &[u8], version: String) -> Result<ParsedSbom> {
         document.document_namespace,
         dependencies,
         partial,
-        None,
+        Some(tally.finish()),
     ))
 }
 
@@ -343,4 +458,199 @@ fn dependency_edges(
             .iter()
             .any(|id| entered.contains(id) && left.contains(id));
     (edges, partial)
+}
+
+/// What the dependency and containment relationships of a document say about its elements.
+struct Relations<'a> {
+    /// The identifiers that a relationship names, on either side.
+    linked: HashSet<&'a str>,
+    /// The identifiers that start a relationship, with `NONE` as the other end allowed: the
+    /// element has its own entry in the graph, as TR-03183-2 asks, even without dependencies.
+    entries: HashSet<&'a str>,
+}
+
+impl<'a> Relations<'a> {
+    fn new(relationships: &'a [Relationship]) -> Self {
+        let mut linked = HashSet::new();
+        let mut entries = HashSet::new();
+        for relationship in relationships {
+            let (Some(from), Some(kind), Some(to)) = (
+                relationship.spdx_element_id.as_deref(),
+                relationship.relationship_type.as_deref(),
+                relationship.related_spdx_element.as_deref(),
+            ) else {
+                continue;
+            };
+            // `NOASSERTION` says nothing; `NONE` says that there is no dependency.
+            let (parent, child) = match kind {
+                "DEPENDS_ON" | "CONTAINS" => (from, to),
+                "CONTAINED_BY" => (to, from),
+                kind if kind == "DEPENDENCY_OF" || kind.ends_with("_DEPENDENCY_OF") => (to, from),
+                _ => continue,
+            };
+            if parent == "NOASSERTION" || child == "NOASSERTION" {
+                continue;
+            }
+            entries.insert(parent);
+            if parent != "NONE" && child != "NONE" {
+                linked.extend([parent, child]);
+            }
+        }
+        Self { linked, entries }
+    }
+}
+
+/// A creator, supplier or originator written `Person: Name (email)` or
+/// `Organization: Name (email)`.
+struct Agent<'a> {
+    name: &'a str,
+    email: Option<&'a str>,
+}
+
+fn agent(entry: &str) -> Option<Agent<'_>> {
+    let rest = entry
+        .strip_prefix("Person:")
+        .or_else(|| entry.strip_prefix("Organization:"))?
+        .trim();
+    if rest.is_empty() || rest.eq_ignore_ascii_case("NOASSERTION") {
+        return None;
+    }
+    if let (Some(open), true) = (rest.rfind('('), rest.ends_with(')')) {
+        let email = rest[open + 1..rest.len() - 1].trim();
+        if email.contains('@') {
+            return Some(Agent {
+                name: rest[..open].trim(),
+                email: Some(email),
+            });
+        }
+    }
+    Some(Agent {
+        name: rest,
+        email: None,
+    })
+}
+
+fn document_checks(
+    document: &Document,
+    info: Option<&CreationInfo>,
+    version: &str,
+    tally: &mut Tally,
+) {
+    let creators = info.map_or(&[][..], |info| info.creators.as_slice());
+    let agents: Vec<Agent> = creators.iter().filter_map(|entry| agent(entry)).collect();
+    let tools: Vec<&str> = creators
+        .iter()
+        .filter_map(|entry| entry.strip_prefix("Tool:"))
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .collect();
+    let filled = |text: Option<&String>| text.is_some_and(|text| !text.trim().is_empty());
+    tally.document(
+        Check::SbomAuthor,
+        agents
+            .iter()
+            .any(|agent| !agent.name.is_empty() || agent.email.is_some()),
+    );
+    tally.document(
+        Check::SbomAuthorContact,
+        agents.iter().any(|agent| agent.email.is_some()),
+    );
+    tally.document(
+        Check::SbomTimestamp,
+        filled(info.and_then(|info| info.created.as_ref())),
+    );
+    tally.document(Check::SbomToolName, !tools.is_empty());
+    tally.document(
+        Check::SbomToolVersion,
+        !tools.is_empty() && tools.iter().all(|name| tool_has_version(name)),
+    );
+    // SPDX 2 has no lifecycle phase and no signature. It can say that a package has no
+    // dependency (`NONE`) or that they are unknown (`NOASSERTION`), which is only a part of the
+    // completeness of the relationships: nanobom does not read it and counts the element as
+    // not met.
+    tally.document(Check::SbomGenerationContext, false);
+    // SPDX 2 has no version field for the document. The namespace is unique to one document, so
+    // it names one version of it; this is the reading of "an identifier such as a serial number".
+    tally.document(
+        Check::SbomVersion,
+        filled(document.document_namespace.as_ref()),
+    );
+    tally.document(
+        Check::SbomFormatVersion,
+        version_at_least(
+            version.strip_prefix("SPDX-").unwrap_or(version),
+            MINIMUM_SPDX_VERSION,
+        ),
+    );
+    tally.document(Check::SbomDependencyCompleteness, false);
+    tally.document(Check::SbomSignature, false);
+}
+
+/// The component checks that SPDX 2 can express. The `executable`, `archive` and `structured`
+/// properties of TR-03183-2 have no SPDX 2 field.
+fn package_checks(package: &Package, fields: &PackageFields, relations: &Relations) -> Vec<Check> {
+    let mut met = Vec::new();
+    let mut check = |check: Check, condition: bool| {
+        if condition {
+            met.push(check);
+        }
+    };
+    let filled = |text: Option<&str>| text.is_some_and(|text| !text.trim().is_empty());
+    let agents: Vec<Agent> = [fields.supplier.as_deref(), fields.originator.as_deref()]
+        .into_iter()
+        .flatten()
+        .filter_map(agent)
+        .collect();
+    check(
+        Check::ComponentVersion,
+        filled(package.version_info.as_deref())
+            && package.version_info.as_deref().map(str::trim) != Some("NOASSERTION"),
+    );
+    check(
+        Check::ComponentProducer,
+        agents.iter().any(|agent| !agent.name.is_empty()),
+    );
+    check(
+        Check::ComponentCreatorContact,
+        agents.iter().any(|agent| agent.email.is_some()),
+    );
+    check(
+        Check::ComponentIdentifier,
+        package.external_refs.iter().any(|reference| {
+            matches!(
+                reference.reference_type.as_deref(),
+                Some("purl" | "cpe22Type" | "cpe23Type" | "swid" | "swh" | "gitoid")
+            ) && filled(reference.reference_locator.as_deref())
+        }),
+    );
+    let hashes = || {
+        fields.checksums.iter().filter(|checksum| {
+            filled(checksum.checksum_value.as_deref()) && filled(checksum.algorithm.as_deref())
+        })
+    };
+    check(Check::ComponentHash, hashes().next().is_some());
+    check(
+        Check::ComponentHashSha512,
+        hashes().any(|checksum| checksum.algorithm.as_deref() == Some("SHA512")),
+    );
+    let license = license(package);
+    check(Check::ComponentLicense, license.is_some());
+    check(
+        Check::ComponentLicenseValid,
+        license.as_deref().is_some_and(is_valid_license_expression),
+    );
+    let id = package.spdx_id.as_deref();
+    check(
+        Check::ComponentDependencies,
+        id.is_some_and(|id| relations.linked.contains(id)),
+    );
+    check(
+        Check::ComponentDependencyEntry,
+        id.is_some_and(|id| relations.entries.contains(id)),
+    );
+    check(
+        Check::ComponentFilename,
+        filled(fields.package_file_name.as_deref()),
+    );
+    met
 }

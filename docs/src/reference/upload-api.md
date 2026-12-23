@@ -397,21 +397,21 @@ A successful upload returns `201 Created` when it created the project, `200 OK` 
 | `component_count` | Distinct components stored (by package URL) |
 | `components_without_purl` | Components skipped for a missing or invalid package URL |
 | `skipped` | The first 100 of them, with `name`, `version` and `reason` |
-| `quality` | How well the SBOM fills the data elements that public guidance expects, see below. Absent for a format that nanobom does not check yet (SPDX) |
+| `quality` | How well the SBOM fills the data elements that public guidance expects, see below |
 | `evaluation` | Only with `wait` or `fail_on`, see below |
 | `vex` | Only when the SBOM carries VEX statements: what importing them did, as in the [VEX API](vex-api.md#response) |
 | `error` | Only when the upload fails, as `{"error": "…"}` alone or next to the fields above |
 
 ### The `quality` object
 
-The result of checking the SBOM against the data elements of the 2026 Minimum Elements for a
-Software Bill of Materials and of BSI TR-03183-2. It is in every successful response for a
-CycloneDX document and does not depend on `wait`. nanobom never refuses an SBOM because of it.
+The result of the [SBOM quality checks](sbom-quality.md): the SBOM against the data elements of
+the 2026 Minimum Elements for a Software Bill of Materials and of BSI TR-03183-2. It is in every
+successful response and does not depend on `wait`. nanobom never refuses an SBOM because of it.
 
 | Field | |
 | --- | --- |
 | `components` | The components that the component checks count: the packages the SBOM lists, whether nanobom stores them or not |
-| `scores` | One score from 0 to 100 for each profile: `minimum_elements` and `tr_03183`. A score is the mean coverage of the checks of the profile, rounded down |
+| `scores` | One score from 0 to 100 for each profile: `minimum_elements` and `tr_03183`. A score is the mean coverage of the checks of the profile, rounded down, see [Score](sbom-quality.md#score) |
 | `checks` | Every check, in a fixed order, with `id`, `scope` (`document` or `component`), `profiles` (the profiles that require it, empty for an informational check), `met` and `total` |
 
 A check is missing when `met` is lower than `total`. For a document check, `total` is 1.

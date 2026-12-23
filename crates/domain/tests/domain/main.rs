@@ -23,6 +23,7 @@ mod project_versions;
 mod public_pages;
 mod quality;
 mod quality_cyclonedx;
+mod quality_spdx;
 mod report;
 mod reporting;
 mod staleness;
