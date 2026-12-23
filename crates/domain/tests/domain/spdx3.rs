@@ -398,6 +398,25 @@ fn several_root_packages_are_components_when_they_have_a_package_url() {
     );
 }
 
+/// Without an edge from the project, no component would have a path.
+#[test]
+fn root_packages_that_are_components_are_direct_dependencies() {
+    let document = json!({"@context": CONTEXT, "@graph": [
+        {"type": "SpdxDocument", "spdxId": "urn:doc", "rootElement": ["urn:a", "urn:b"]},
+        package("urn:a", Some("pkg:cargo/a@1.0.0")),
+        package("urn:b", Some("pkg:cargo/b@1.0.0")),
+        package("urn:lib", Some("pkg:cargo/lib@1.0.0")),
+        relationship("dependsOn", json!("urn:a"), json!(["urn:lib"])),
+    ]});
+    assert_eq!(
+        edges(&parse(&document)),
+        [
+            (None, "pkg:cargo/a@1.0.0"),
+            (Some("pkg:cargo/a@1.0.0"), "pkg:cargo/lib@1.0.0"),
+        ]
+    );
+}
+
 #[test]
 fn several_root_packages_without_a_package_url_are_counted_as_skipped() {
     let document = json!({"@context": CONTEXT, "@graph": [

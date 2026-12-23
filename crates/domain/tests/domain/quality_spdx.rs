@@ -311,3 +311,13 @@ fn fields_that_cannot_be_decoded_never_refuse_a_document() {
     assert_eq!(coverage(&assessment, Check::SbomAuthor), (1, 1));
     assert_eq!(coverage(&assessment, Check::ComponentProducer), (1, 1));
 }
+
+/// With several described packages, none is the project alone: all of them are counted.
+#[test]
+fn several_described_packages_are_counted() {
+    let mut document = complete_spdx();
+    let relationships = document["relationships"].as_array_mut().unwrap();
+    relationships.push(json!({"spdxElementId": "SPDXRef-DOCUMENT",
+        "relationshipType": "DESCRIBES", "relatedSpdxElement": "SPDXRef-lib"}));
+    assert_eq!(assess(&document).components, 2);
+}
