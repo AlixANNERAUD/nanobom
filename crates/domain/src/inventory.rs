@@ -66,6 +66,7 @@ use crate::{
 
 mod header;
 mod listing;
+mod quality;
 pub mod spdx;
 
 pub use listing::{
@@ -326,7 +327,7 @@ fn parse_cyclonedx(document: &[u8], specification_version: String) -> Result<Par
         Some(dependencies) => dependency_edges(&dependencies.0, project, &references),
         None => (Vec::new(), false),
     };
-    let quality = None;
+    let quality = Some(quality::cyclonedx(&bom, &specification_version));
     let mut parsed = collector.finish(
         specification_version,
         bom.serial_number.as_ref().map(ToString::to_string),
@@ -481,6 +482,15 @@ fn dependency_edges(
 ///
 /// `None` without entries, or when the result exceeds [`MAXIMUM_LICENSE_LENGTH`].
 fn cyclonedx_license(licenses: Option<&Licenses>) -> Option<String> {
+    cyclonedx_license_of(licenses, |_| true)
+}
+
+/// Like [`cyclonedx_license`], keeping only the entries that `keep` accepts. The quality check
+/// leaves out the entries that say nothing, so that `NOASSERTION` next to `NONE` is no license.
+fn cyclonedx_license_of(
+    licenses: Option<&Licenses>,
+    keep: impl Fn(&str) -> bool,
+) -> Option<String> {
     let mut terms = BTreeSet::new();
     let mut length = 0;
     for choice in &licenses?.0 {
@@ -493,7 +503,7 @@ fn cyclonedx_license(licenses: Option<&Licenses>) -> Option<String> {
             },
         };
         let term = term.trim();
-        if term.is_empty() || terms.contains(term) {
+        if term.is_empty() || !keep(term) || terms.contains(term) {
             continue;
         }
         // Checked as entries come, so a component with countless entries stops early.
@@ -521,6 +531,16 @@ fn cyclonedx_license(licenses: Option<&Licenses>) -> Option<String> {
             .join(" AND "),
     };
     bounded_license(&license)
+}
+
+/// A license that says something: not empty, `NOASSERTION` or `NONE`, which SPDX and CycloneDX
+/// documents write when nothing is known or when there is no license.
+fn known_license(license: &str) -> Option<&str> {
+    let license = license.trim();
+    (!license.is_empty()
+        && !license.eq_ignore_ascii_case("NOASSERTION")
+        && !license.eq_ignore_ascii_case("NONE"))
+    .then_some(license)
 }
 
 /// `license` trimmed, or `None` when it is empty or longer than [`MAXIMUM_LICENSE_LENGTH`]

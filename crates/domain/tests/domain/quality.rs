@@ -48,13 +48,15 @@ async fn the_report_is_stored_with_the_upload_and_returned() {
         .unwrap();
     let document = br#"{"bomFormat": "CycloneDX", "specVersion": "1.6", "version": 1}"#;
 
-    // A format that is not checked: no result is stored or returned.
+    // An SBOM that no check covers: no result is stored or returned.
+    let mut unchecked = inventory::parse(document).unwrap();
+    unchecked.quality = None;
     let outcome = inventory::ingest(
         &database,
         &token,
         "acme",
         "web",
-        inventory::parse(document).unwrap(),
+        unchecked,
         UploadSource::default(),
     )
     .await
