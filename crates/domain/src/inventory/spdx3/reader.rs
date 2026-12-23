@@ -1,0 +1,439 @@
+//! Reads the `@graph` of an SPDX 3 document into the elements that the [parser](super) works on.
+//!
+//! The visitors keep what nanobom uses and skip the rest as it comes, so a value costs memory
+//! only when it is kept. An untagged enum of serde copies a whole value to try its variants,
+//! once for each level of nesting, and a structure for each object makes a few bytes of JSON
+//! cost hundreds. An identifier becomes a number when it is read ([`Identifiers`]).
+
+use std::{borrow::Cow, fmt};
+
+use serde::de::{DeserializeSeed, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
+
+use super::super::spdx::{Id, Identifiers};
+
+/// What the reader keeps of a document.
+#[derive(Default)]
+pub(super) struct Document<'a> {
+    pub(super) elements: Vec<Element<'a>>,
+    pub(super) identifiers: Identifiers<'a>,
+}
+
+/// The types of element that nanobom tells apart.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum Kind {
+    Document,
+    SoftwareBom,
+    /// Another collection of elements: `Bom` or `Bundle`.
+    Collection,
+    Package,
+    /// A package that is none for nanobom, with the primary purpose `file` or
+    /// `operatingSystem`.
+    IgnoredPackage,
+    /// A `Relationship`, or a `LifecycleScopedRelationship`, which is one with a scope.
+    Relationship,
+    #[default]
+    Other,
+}
+
+/// The types of relationship that nanobom reads.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) enum Relation {
+    /// `from` depends on each of `to`.
+    Dependency,
+    Contains,
+    Describes,
+    ConcludedLicense,
+    DeclaredLicense,
+}
+
+/// An element of any type: the fields of every type that nanobom reads.
+#[derive(Default)]
+pub(super) struct Element<'a> {
+    pub(super) kind: Kind,
+    /// The `spdxId`, or the `@id` of an element without one, such as a `CreationInfo`.
+    pub(super) id: Option<Id>,
+    pub(super) name: Option<Cow<'a, str>>,
+    pub(super) version: Option<Cow<'a, str>>,
+    /// `software_packageUrl`, or the first external identifier of the type `packageUrl`.
+    pub(super) package_url: Option<Cow<'a, str>>,
+    pub(super) license_expression: Option<Cow<'a, str>>,
+    pub(super) root_elements: Vec<Id>,
+    /// The type of a relationship.
+    pub(super) relation: Option<Relation>,
+    pub(super) from: Vec<Id>,
+    pub(super) to: Vec<Id>,
+}
+
+impl<'a> Element<'a> {
+    fn new<A: MapAccess<'a>>(
+        map: &mut A,
+        identifiers: &mut Identifiers<'a>,
+    ) -> Result<Option<Self>, A::Error> {
+        let mut element = Self::default();
+        let (mut kind, mut ignored) = (None, false);
+        let (mut node_id, mut external_url) = (None, None);
+        while let Some(property) = key(map)? {
+            match &*property {
+                // The context of SPDX names `@type` `type`. JSON-LD accepts both.
+                "type" | "@type" => kind = text(map)?.map(|kind| Kind::from_type(&kind)),
+                "spdxId" => element.id = text(map)?.map(|id| identifier(identifiers, id)),
+                "@id" => node_id = text(map)?.map(|id| identifier(identifiers, id)),
+                "name" => element.name = text(map)?,
+                "software_packageVersion" => element.version = text(map)?,
+                "software_packageUrl" => element.package_url = text(map)?,
+                "software_primaryPurpose" => {
+                    ignored = matches!(text(map)?.as_deref(), Some("file" | "operatingSystem"));
+                }
+                "externalIdentifier" => {
+                    pairs(
+                        map,
+                        ["externalIdentifierType", "identifier"],
+                        |kind, value| {
+                            if kind == "packageUrl" && external_url.is_none() {
+                                external_url = Some(value);
+                            }
+                        },
+                    )?;
+                }
+                "rootElement" => ids(map, identifiers, &mut element.root_elements)?,
+                "from" => ids(map, identifiers, &mut element.from)?,
+                "to" => ids(map, identifiers, &mut element.to)?,
+                "relationshipType" => {
+                    element.relation = text(map)?.and_then(|kind| Relation::from_type(&kind));
+                }
+                "simplelicensing_licenseExpression" => element.license_expression = text(map)?,
+                _ => skip(map)?,
+            }
+        }
+        let Some(kind) = kind else { return Ok(None) };
+        element.kind = match kind {
+            Kind::Package if ignored => Kind::IgnoredPackage,
+            kind => kind,
+        };
+        element.id = element.id.or(node_id);
+        element.package_url = element.package_url.or(external_url);
+        // The others say nothing: a relationship of a type that is not read, and an element of
+        // another type that nothing can name.
+        let useful = match kind {
+            Kind::Relationship => element.relation.is_some(),
+            Kind::Other => element.id.is_some(),
+            _ => true,
+        };
+        Ok(useful.then_some(element))
+    }
+}
+
+impl Kind {
+    fn from_type(name: &str) -> Self {
+        match name {
+            "SpdxDocument" => Self::Document,
+            "software_Sbom" => Self::SoftwareBom,
+            "Bom" | "Bundle" => Self::Collection,
+            "software_Package" => Self::Package,
+            "Relationship" | "LifecycleScopedRelationship" => Self::Relationship,
+            _ => Self::Other,
+        }
+    }
+}
+
+impl Relation {
+    fn from_type(name: &str) -> Option<Self> {
+        Some(match name {
+            "dependsOn"
+            | "hasOptionalDependency"
+            | "hasProvidedDependency"
+            | "hasStaticLink"
+            | "hasDynamicLink" => Self::Dependency,
+            "contains" => Self::Contains,
+            "describes" => Self::Describes,
+            "hasConcludedLicense" => Self::ConcludedLicense,
+            "hasDeclaredLicense" => Self::DeclaredLicense,
+            _ => return None,
+        })
+    }
+}
+
+/// The number of an identifier. The special elements get those of `NONE` and `NOASSERTION`, the
+/// names that SPDX 2 gives them. A document writes a special element as its address in the SPDX
+/// vocabulary, or as its name in the JSON-LD context.
+fn identifier<'a>(identifiers: &mut Identifiers<'a>, text: Cow<'a, str>) -> Id {
+    let name = match text.strip_prefix("https://spdx.org/rdf/") {
+        Some(path) => path.rsplit('/').next().unwrap_or_default(),
+        None => text.strip_prefix("expandedlicensing_").unwrap_or(&text),
+    };
+    match name {
+        "NoneElement" | "NoneLicense" => Id::NONE,
+        "NoAssertionElement" | "NoAssertionLicense" => Id::NOASSERTION,
+        _ => identifiers.id(text),
+    }
+}
+
+/// Reads a document. The error is that of JSON that does not have the shape of one.
+pub(super) fn read(document: &[u8]) -> serde_json::Result<Document<'_>> {
+    let mut read = Document::default();
+    let mut deserializer = serde_json::Deserializer::from_slice(document);
+    deserializer.deserialize_map(TopLevel(&mut read))?;
+    deserializer.end()?;
+    Ok(read)
+}
+
+struct TopLevel<'r, 'a>(&'r mut Document<'a>);
+
+impl<'a> Visitor<'a> for TopLevel<'_, 'a> {
+    type Value = ();
+
+    fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        formatter.write_str("a JSON object")
+    }
+
+    fn visit_map<A: MapAccess<'a>>(self, mut map: A) -> Result<(), A::Error> {
+        while let Some(property) = key(&mut map)? {
+            if property == "@graph" {
+                map.next_value_seed(Graph(&mut *self.0))?;
+            } else {
+                skip(&mut map)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The value of `@graph`: a list, or `null`, which is no graph.
+struct Graph<'r, 'a>(&'r mut Document<'a>);
+
+impl<'a> DeserializeSeed<'a> for Graph<'_, 'a> {
+    type Value = ();
+
+    fn deserialize<D: Deserializer<'a>>(self, deserializer: D) -> Result<(), D::Error> {
+        deserializer.deserialize_any(self)
+    }
+}
+
+impl<'a> Visitor<'a> for Graph<'_, 'a> {
+    type Value = ();
+
+    fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        formatter.write_str("a list of elements")
+    }
+
+    fn visit_unit<E>(self) -> Result<(), E> {
+        Ok(())
+    }
+
+    fn visit_seq<A: SeqAccess<'a>>(self, mut sequence: A) -> Result<(), A::Error> {
+        while sequence
+            .next_element_seed(Value::single(&mut *self.0))?
+            .is_some()
+        {}
+        Ok(())
+    }
+}
+
+/// What to do with the entries of a property. An entry of another type is skipped.
+trait Entries<'a> {
+    fn text(&mut self, _text: Cow<'a, str>) {}
+
+    fn object<A: MapAccess<'a>>(&mut self, mut map: A) -> Result<(), A::Error> {
+        skip_object(&mut map)
+    }
+}
+
+/// The value of a property, given to its [`Entries`].
+struct Value<'r, E> {
+    entries: &'r mut E,
+    list: bool,
+}
+
+impl<'r, E> Value<'r, E> {
+    /// One value: a list is of another type.
+    fn single(entries: &'r mut E) -> Self {
+        Self {
+            entries,
+            list: false,
+        }
+    }
+
+    /// A list, or its only entry, as JSON-LD compaction writes a list of one.
+    fn list(entries: &'r mut E) -> Self {
+        Self {
+            entries,
+            list: true,
+        }
+    }
+}
+
+impl<'a, E: Entries<'a>> DeserializeSeed<'a> for Value<'_, E> {
+    type Value = ();
+
+    fn deserialize<D: Deserializer<'a>>(self, deserializer: D) -> Result<(), D::Error> {
+        deserializer.deserialize_any(self)
+    }
+}
+
+impl<'a, P: Entries<'a>> Visitor<'a> for Value<'_, P> {
+    type Value = ();
+
+    fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        formatter.write_str("any JSON value")
+    }
+
+    fn visit_borrowed_str<E>(self, text: &'a str) -> Result<(), E> {
+        self.entries.text(Cow::Borrowed(text));
+        Ok(())
+    }
+
+    fn visit_str<E>(self, text: &str) -> Result<(), E> {
+        self.entries.text(Cow::Owned(text.to_owned()));
+        Ok(())
+    }
+
+    fn visit_bool<E>(self, _: bool) -> Result<(), E> {
+        Ok(())
+    }
+
+    fn visit_i64<E>(self, _: i64) -> Result<(), E> {
+        Ok(())
+    }
+
+    fn visit_u64<E>(self, _: u64) -> Result<(), E> {
+        Ok(())
+    }
+
+    fn visit_f64<E>(self, _: f64) -> Result<(), E> {
+        Ok(())
+    }
+
+    fn visit_unit<E>(self) -> Result<(), E> {
+        Ok(())
+    }
+
+    fn visit_seq<A: SeqAccess<'a>>(self, mut sequence: A) -> Result<(), A::Error> {
+        if self.list {
+            while sequence
+                .next_element_seed(Value::single(&mut *self.entries))?
+                .is_some()
+            {}
+        } else {
+            while sequence.next_element::<IgnoredAny>()?.is_some() {}
+        }
+        Ok(())
+    }
+
+    fn visit_map<A: MapAccess<'a>>(self, map: A) -> Result<(), A::Error> {
+        self.entries.object(map)
+    }
+}
+
+/// The entries of the `@graph`.
+impl<'a> Entries<'a> for Document<'a> {
+    fn object<A: MapAccess<'a>>(&mut self, mut map: A) -> Result<(), A::Error> {
+        let element = Element::new(&mut map, &mut self.identifiers)?;
+        self.elements.extend(element);
+        Ok(())
+    }
+}
+
+/// Keeps the text.
+impl<'a> Entries<'a> for Option<Cow<'a, str>> {
+    fn text(&mut self, text: Cow<'a, str>) {
+        *self = Some(text);
+    }
+}
+
+/// Gives two texts of each object of a property to a function, by the names of the texts.
+struct Pairs<F> {
+    names: [&'static str; 2],
+    keep: F,
+}
+
+impl<'a, F: FnMut(&str, Cow<'a, str>)> Entries<'a> for Pairs<F> {
+    fn object<A: MapAccess<'a>>(&mut self, mut map: A) -> Result<(), A::Error> {
+        let (mut first, mut second) = (None, None);
+        while let Some(property) = key(&mut map)? {
+            if property == self.names[0] {
+                first = text(&mut map)?;
+            } else if property == self.names[1] {
+                second = text(&mut map)?;
+            } else {
+                skip(&mut map)?;
+            }
+        }
+        if let (Some(first), Some(second)) = (first, second) {
+            (self.keep)(&first, second);
+        }
+        Ok(())
+    }
+}
+
+/// The identifiers that a property holds.
+struct Ids<'r, 'a> {
+    identifiers: &'r mut Identifiers<'a>,
+    list: &'r mut Vec<Id>,
+}
+
+impl<'a> Entries<'a> for Ids<'_, 'a> {
+    fn text(&mut self, text: Cow<'a, str>) {
+        self.list.push(identifier(self.identifiers, text));
+    }
+}
+
+fn key<'a, A: MapAccess<'a>>(map: &mut A) -> Result<Option<Cow<'a, str>>, A::Error> {
+    let mut key = None;
+    map.next_key_seed(Value::single(&mut key))?;
+    Ok(key)
+}
+
+/// The value of a property that holds one text.
+fn text<'a, A: MapAccess<'a>>(map: &mut A) -> Result<Option<Cow<'a, str>>, A::Error> {
+    let mut text = None;
+    map.next_value_seed(Value::single(&mut text))?;
+    Ok(text)
+}
+
+fn pairs<'a, A: MapAccess<'a>>(
+    map: &mut A,
+    names: [&'static str; 2],
+    keep: impl FnMut(&str, Cow<'a, str>),
+) -> Result<(), A::Error> {
+    map.next_value_seed(Value::list(&mut Pairs { names, keep }))
+}
+
+/// Adds the identifiers of a property to `list`.
+fn ids<'a, A: MapAccess<'a>>(
+    map: &mut A,
+    identifiers: &mut Identifiers<'a>,
+    list: &mut Vec<Id>,
+) -> Result<(), A::Error> {
+    map.next_value_seed(Value::list(&mut Ids { identifiers, list }))
+}
+
+fn skip<'a, A: MapAccess<'a>>(map: &mut A) -> Result<(), A::Error> {
+    map.next_value::<IgnoredAny>()?;
+    Ok(())
+}
+
+fn skip_object<'a, A: MapAccess<'a>>(map: &mut A) -> Result<(), A::Error> {
+    while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn entries_that_nothing_can_use_are_not_kept() {
+        let document = br#"{"@graph": [
+            {}, {"spdxId": "urn:untyped"}, {"type": null, "spdxId": "urn:null"},
+            {"type": "software_File"}, {"type": "Relationship", "from": "urn:a", "to": "urn:b"},
+            {"type": "software_File", "spdxId": "urn:file"}
+        ]}"#;
+        assert_eq!(read(document).unwrap().elements.len(), 1);
+    }
+
+    #[test]
+    fn the_type_of_an_element_can_have_its_json_ld_name() {
+        let document = br#"{"@graph": [{"@type": "software_Package", "@id": "_:lib"}]}"#;
+        assert!(read(document).unwrap().elements[0].kind == Kind::Package);
+    }
+}

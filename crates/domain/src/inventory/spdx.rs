@@ -354,9 +354,9 @@ pub(super) struct Id(u32);
 
 impl Id {
     /// `NONE`, which says that there is no dependency.
-    const NONE: Self = Self(0);
+    pub(super) const NONE: Self = Self(0);
     /// `NOASSERTION`, which says that it is not known.
-    const NOASSERTION: Self = Self(1);
+    pub(super) const NOASSERTION: Self = Self(1);
 
     fn is_special(self) -> bool {
         self == Self::NONE || self == Self::NOASSERTION
