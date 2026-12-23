@@ -50,6 +50,8 @@ rmcp.workspace = true
 nanobom-domain = { workspace = true, features = ["testing"] }
 # Reads the audit archive back in the tests.
 flate2.workspace = true
+# Advances the clock in tests of long waits.
+tokio = { workspace = true, features = ["test-util"] }
 tower.workspace = true
 wiremock.workspace = true
 

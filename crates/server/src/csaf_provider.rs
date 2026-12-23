@@ -53,7 +53,7 @@ use nanobom_domain::{
 };
 use sea_orm::DatabaseConnection;
 use sha2::{Digest, Sha256};
-use tokio::sync::{Mutex, Semaphore};
+use tokio::sync::{Mutex, Semaphore, SemaphorePermit};
 
 use crate::state::AppState;
 
@@ -119,6 +119,26 @@ impl From<Error> for Failure {
     }
 }
 
+impl IntoResponse for Failure {
+    fn into_response(self) -> Response {
+        match self {
+            Failure::NotFound => not_found(),
+            Failure::Busy => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                [
+                    (header::RETRY_AFTER, "10"),
+                    (header::CACHE_CONTROL, "no-store"),
+                ],
+            )
+                .into_response(),
+            Failure::Domain(error) => {
+                tracing::error!(%error, "cannot serve the CSAF provider");
+                StatusCode::INTERNAL_SERVER_ERROR.into_response()
+            }
+        }
+    }
+}
+
 impl Provider {
     /// The entries of the documents, read again when older than [`LISTING_LIFETIME`]. Holding
     /// the lock while they are read makes concurrent requests wait for one reading.
@@ -149,10 +169,7 @@ impl Provider {
         if let Some(body) = self.kept_document(file_name).await {
             return Ok(body);
         }
-        let _slot = tokio::time::timeout(WAIT, self.builds.acquire())
-            .await
-            .map_err(|_| Failure::Busy)?
-            .map_err(|_| Failure::Busy)?;
+        let _slot = self.build_slot().await?;
         // Another request may have built it during the wait.
         if let Some(body) = self.kept_document(file_name).await {
             return Ok(body);
@@ -166,6 +183,14 @@ impl Provider {
             drop_excess(&mut documents, KEPT_BYTES);
         }
         Ok(body)
+    }
+
+    /// One of the [`CONCURRENT_DOCUMENTS`] build slots, free again when dropped.
+    async fn build_slot(&self) -> Result<SemaphorePermit<'_>, Failure> {
+        tokio::time::timeout(WAIT, self.builds.acquire())
+            .await
+            .map_err(|_| Failure::Busy)?
+            .map_err(|_| Failure::Busy)
     }
 
     async fn kept_document(&self, file_name: &str) -> Option<Bytes> {
@@ -220,19 +245,7 @@ async fn root(state: State<AppState>) -> Response {
 async fn file(State(state): State<AppState>, Path(path): Path<String>) -> Response {
     match serve(&state, &path).await {
         Ok((media_type, body)) => found(media_type, body),
-        Err(Failure::NotFound) => not_found(),
-        Err(Failure::Busy) => (
-            StatusCode::SERVICE_UNAVAILABLE,
-            [
-                (header::RETRY_AFTER, "10"),
-                (header::CACHE_CONTROL, "no-store"),
-            ],
-        )
-            .into_response(),
-        Err(Failure::Domain(error)) => {
-            tracing::error!(%error, "cannot serve the CSAF provider");
-            StatusCode::INTERNAL_SERVER_ERROR.into_response()
-        }
+        Err(failure) => failure.into_response(),
     }
 }
 
@@ -438,5 +451,52 @@ mod tests {
         // The oldest leaves first.
         drop_excess(&mut documents, 20);
         assert_eq!(documents.keys().collect::<Vec<_>>(), ["b", "c"]);
+    }
+
+    /// Checks the answer to a request that waited too long.
+    fn assert_busy<T>(result: Result<T, Failure>) {
+        let Err(failure) = result else {
+            panic!("the request waits too long");
+        };
+        let response = failure.into_response();
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(response.headers()[header::RETRY_AFTER], "10");
+        assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+    }
+
+    // The clock is paused: it advances to the end of a wait as soon as nothing else can run.
+    #[tokio::test(start_paused = true)]
+    async fn a_long_wait_for_the_entries_is_answered_503() {
+        let provider = Provider::default();
+        // Not connected: the wait ends before any query.
+        let database = DatabaseConnection::default();
+        let mut reading = provider.entries.lock().await;
+        let started_at = tokio::time::Instant::now();
+        assert_busy(provider.entries(&database).await);
+        assert_eq!(started_at.elapsed(), WAIT);
+
+        // Entries read during the wait are served.
+        *reading = Some((Instant::now(), Entries::default()));
+        let (entries, ()) = tokio::join!(provider.entries(&database), async {
+            tokio::time::sleep(WAIT / 2).await;
+            drop(reading);
+        });
+        assert!(entries.is_ok_and(|entries| entries.is_empty()));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_long_wait_for_a_build_is_answered_503() {
+        let provider = Provider::default();
+        let mut slots = Vec::new();
+        for _ in 0..CONCURRENT_DOCUMENTS {
+            slots.push(provider.build_slot().await.ok().expect("a free slot"));
+        }
+        let started_at = tokio::time::Instant::now();
+        assert_busy(provider.build_slot().await);
+        assert_eq!(started_at.elapsed(), WAIT);
+
+        // One finished build frees its slot.
+        slots.pop();
+        assert!(provider.build_slot().await.is_ok());
     }
 }
