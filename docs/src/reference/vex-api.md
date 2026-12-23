@@ -156,7 +156,7 @@ nothing. The whole import is one transaction.
 | `already_ignored` | Covered findings that were already ignored |
 | `skipped` | Statement targets that changed nothing, for any `result` below except `ignored` and `already_ignored` |
 | `results` | One entry per target (`affects[].ref`) of each statement, the first 500 |
-| `results[].vulnerability` | The statement's `id` (or its first reference's) |
+| `results[].vulnerability` | The statement's `id` (or its first reference's), cut to 200 characters |
 | `results[].component` | The `affects[].ref` as written; `null` when `affects` is empty |
 | `results[].findings` | The identifiers of the findings covered |
 

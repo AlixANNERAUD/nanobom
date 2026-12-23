@@ -290,12 +290,12 @@ fn is_turtle(document: &[u8]) -> bool {
         })
 }
 
-/// Error messages echo values of the document; this many characters of each are kept.
+/// Messages and outcomes echo values of the document; this many characters of each are kept.
 const MAXIMUM_ECHOED_LENGTH: usize = 200;
 
 /// `text` cut to [`MAXIMUM_ECHOED_LENGTH`] characters, with an ellipsis when it was longer, to
-/// echo in an error message.
-fn capped(text: &str) -> String {
+/// echo in a message or in the outcome of an import.
+pub(crate) fn capped(text: &str) -> String {
     match text.char_indices().nth(MAXIMUM_ECHOED_LENGTH) {
         Some((end, _)) => format!("{}\u{2026}", &text[..end]),
         None => text.to_owned(),

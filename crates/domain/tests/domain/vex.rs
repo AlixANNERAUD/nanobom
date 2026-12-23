@@ -638,6 +638,44 @@ async fn imports_are_idempotent_and_report_what_they_skip() {
 }
 
 #[tokio::test]
+async fn outcomes_cut_long_identifiers() {
+    let fixture = fixture().await;
+    let database = &fixture.database;
+    finding(
+        database,
+        fixture.project,
+        "pkg:npm/lodash@4.17.20",
+        "GHSA-aaaa-aaaa-aaaa",
+        &[],
+        Status::Open,
+    )
+    .await;
+    let token = token(database, &fixture.owner, fixture.organization, None).await;
+    let long = "x".repeat(1000);
+    let statements = vex::parse(&vex_document(&[(
+        &long,
+        &["GHSA-aaaa-aaaa-aaaa"],
+        "not_affected",
+        Some("code_not_present"),
+        None,
+        &["lodash", "lodash"],
+    )]))
+    .unwrap();
+    let outcome = vex::import(database, &token, "acme", "web", None, &statements)
+        .await
+        .unwrap();
+    let results: Vec<_> = outcome.results.iter().map(|result| result.result).collect();
+    // The statement still matches its finding, through the reference.
+    assert_eq!(
+        results,
+        [StatementResult::Ignored, StatementResult::AlreadyIgnored]
+    );
+    for result in &outcome.results {
+        assert_eq!(result.vulnerability, format!("{}\u{2026}", "x".repeat(200)));
+    }
+}
+
+#[tokio::test]
 async fn tokens_and_members_reach_only_their_projects() {
     let fixture = fixture().await;
     let database = &fixture.database;
