@@ -87,13 +87,17 @@ fn each_role_has_exactly_its_permissions() {
     use Permission::*;
     let expected: [(Role, &[Permission]); 4] = [
         (Role::Viewer, &[View]),
-        (Role::Member, &[View, TriageFindings, TriggerRuns]),
+        (
+            Role::Member,
+            &[View, TriageFindings, TriggerRuns, ManageReporting],
+        ),
         (
             Role::Admin,
             &[
                 View,
                 TriageFindings,
                 TriggerRuns,
+                ManageReporting,
                 ManageMembers,
                 ManageProjects,
                 ManageUploadTokens,
