@@ -9,7 +9,7 @@ as a message for Slack or Microsoft Teams, and emails them to an organization's 
 | `projects.stale` | the organization's webhook and email recipients | after a successful scheduled run, when projects became stale |
 | `versions.support_ending` | the organization's webhook and email recipients | after a successful scheduled run, when the end of support of versions comes within an advance notice step |
 | `run.failed` | `NANOBOM_FAILURE_WEBHOOK_URL` (instance) | when a run fails |
-| `reports.due` | the organization's webhook and email recipients, when it tracks [CRA reporting](cra-reporting.md) | after a run that created reporting candidates, and when a report's deadline is near |
+| `reports.due` | the organization's webhook and email recipients, when it tracks [CRA reporting](cra-reporting.md) | for new reporting candidates, and when a report's deadline is near |
 
 An organization's webhook is configured in **Settings → Webhook** (URL, format, minimum severity,
 only known exploited vulnerabilities, enabled), its email recipients in **Settings → Email
@@ -65,8 +65,8 @@ version` for the unnamed one, then `supported until 2027-06-30 (20 days left)`) 
 
 `reports.due`: a `header` (`Acme: 2 reporting candidates need attention under the Cyber
 Resilience Act`), one `section` per candidate at most 10 (`*<candidate page\|CVE-2021-23337>* in
-web - early warning due 2026-12-21 08:30 UTC (provisional, counted from detection)`, or `new
-reporting candidate`) and the same `context`.
+web - early warning due 2026-12-21 08:30 UTC (provisional, counted from detection)`, `overdue
+since` for a passed deadline, or `new reporting candidate`) and the same `context`.
 
 The tags after the identifier are the severity, `reopened` for a reopened finding, and `known
 exploited` (`newly known exploited` for an open finding that CISA KEV or the ENISA EUVD listed
@@ -423,10 +423,12 @@ When an organization tracks [CRA reporting](cra-reporting.md), its webhook and e
 receive the reporting candidates that need attention, whatever the minimum severity and the known
 exploited option, since every candidate is actively exploited:
 
-- after a run, the candidates that detection created (`reason`: `candidate`);
-- every five minutes, the reports whose deadline is less than its
-  [reminder lead](cra-reporting.md#deadlines) away, or passed, and not recorded as sent
-  (`reason`: the report).
+- the undecided candidates not announced yet (`reason`: `candidate`), also those found when
+  reporting was turned on;
+- the reports whose deadline is less than its [reminder lead](cra-reporting.md#deadlines) away,
+  or passed, and not recorded as sent (`reason`: the report).
+
+nanobom prepares them after each run and every five minutes.
 
 ```json
 {
@@ -444,6 +446,7 @@ exploited option, since every candidate is actively exploited:
       "reason": "early_warning",
       "due_at": "2026-12-21T08:30:00+00:00",
       "provisional": true,
+      "overdue": false,
       "url": "https://nanobom.example.org/organizations/acme/reporting/42"
     }
   ]
@@ -455,14 +458,16 @@ exploited option, since every candidate is actively exploited:
 | `organization` | Slug, display name and page of the organization |
 | `candidates[].project` | Project slug |
 | `candidates[].vulnerability_id` | The CVE that names the candidate |
-| `candidates[].state` | `candidate` or `confirmed` |
+| `candidates[].state` | `candidate` or `confirmed`; a dismissed candidate is never sent |
 | `candidates[].reason` | `candidate` for a new candidate, or the report whose deadline is near or passed: `early_warning`, `notification` or `final_report` |
 | `candidates[].due_at` | The deadline of that report; `null` for a new candidate |
-| `candidates[].provisional` | The deadline counts from the detection time, because nobody confirmed the time of awareness yet |
+| `candidates[].provisional` | The deadline counts from the detection time, because no time of awareness is recorded yet |
+| `candidates[].overdue` | The deadline had passed when the document was prepared |
 | `candidates[].url` | The candidate's page |
 
-Each report of a candidate is reminded once. The reminders are marked as sent also when the
-organization has no webhook or email recipients, so configuring one later does not replay them.
+Each candidate is announced once, and each report is reminded once unless a change moves its
+deadline later. Announcements and reminders are marked as sent also when the organization has no
+webhook or email recipients, so configuring one later does not replay them.
 The email subject is `nanobom: 2 CRA reports need attention in Acme` (`nanobom : 2 signalements
 CRA demandent votre attention dans Acme` in French).
 

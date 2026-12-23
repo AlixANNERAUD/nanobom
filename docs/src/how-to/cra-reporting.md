@@ -12,15 +12,17 @@ You need the admin or owner role.
 1. Open the organization and select **CRA reporting**.
 2. Select **Turn reporting on**.
 
-nanobom detects candidates at once and after each run. The notice says how many it found.
+nanobom detects candidates at once and after each run. The notice says how many it found. A
+candidate counts the actively exploited vulnerability as nanobom sees it; you decide whether a
+report is due ([explanation](../explanation/cra-reporting.md#actively-exploited)).
 
 ## Get reminders
 
 Reporting uses the organization's existing destinations: its webhook (JSON, Slack or Microsoft
 Teams) and its email recipients. Configure at least one in **Settings**
 ([Get notified](notifications.md)). Each destination receives a
-[`reports.due`](../reference/webhooks.md#reportsdue) message for new candidates and before each
-deadline, whatever its minimum severity.
+[`reports.due`](../reference/webhooks.md#reportsdue) message for each new undecided candidate,
+also those found when you turned reporting on, and before each deadline.
 
 ## Decide on a candidate
 
@@ -30,13 +32,14 @@ You need the member role or higher.
 2. Read the evidence of exploitation and the findings that affect the product.
 3. Decide:
    - If a report is due, enter the time when the organization became aware of the
-     vulnerability, in UTC, and select **Confirm: a report is due**. Leave the time empty to use
-     the detection time.
+     vulnerability and select **Confirm: a report is due**. Enter the time in UTC, not your local
+     time: the hint shows the current UTC time. Leave the time empty to use the detection time. A
+     time after the detection time needs a reason.
    - If no report is due, enter the reason and select **Dismiss**. For example, the affected
      version is not made available on the EU market.
 
-The deadlines now count from the time of awareness. To correct this time later, use **Change the
-time of awareness** with a reason.
+The deadlines now count from the time of awareness, and the notice shows it. To correct this time
+later, use **Change the time of awareness** with a reason.
 
 ## Send the reports
 
@@ -44,12 +47,15 @@ For each report:
 
 1. In **Reports to copy**, copy the text of the report.
 2. Complete the fields marked `to complete`.
-3. Submit the report on ENISA's single reporting platform.
+3. Submit the report on the single reporting platform. It notifies the CSIRT designated as
+   coordinator and ENISA at the same time.
 4. Back in nanobom, under **Record the report as sent**, choose the report, enter the time you
    sent it, and add the platform's reference as the note.
 
 When a corrective or mitigating measure is available, for example a release with the fix, record
-its time with **Record the measure**. The final report is due 14 days later.
+its time with **Record the measure**. The final report is due 14 days after that time, and the
+notice shows the deadline. Recording a report or a measure again replaces the time, so it needs a
+note that says why.
 
 ## Read candidates from a script
 

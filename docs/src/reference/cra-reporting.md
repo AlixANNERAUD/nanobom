@@ -19,7 +19,7 @@ on the [permissions](#permissions).
 
 | Setting | Default | Changed by |
 | --- | --- | --- |
-| Reporting on or off, per organization | Off | Owners and administrators, with **Turn reporting on** or **Turn reporting off** on the reporting page |
+| Reporting on or off, per organization | Off | Admins and owners, with **Turn reporting on** or **Turn reporting off** on the reporting page |
 
 Turning reporting on detects candidates at once, from the findings of the latest runs. Turning
 it off stops detection and reminders, and keeps the candidates and their history.
@@ -27,15 +27,17 @@ it off stops detection and reminders, and keeps the candidates and their history
 ## Detection
 
 nanobom detects candidates after each run, and when an organization turns reporting on. A
-project and a vulnerability make a candidate when:
+project and a CVE make a candidate when:
 
 | Condition | Rule |
 | --- | --- |
-| Actively exploited | A CVE of the vulnerability (its identifier or an alias) is in the CISA KEV catalog or in the ENISA EUVD list of exploited vulnerabilities |
-| Affects the product | A finding of it is `open`, or `ignored` without a justification, in an active version of the project |
+| Evidence of active exploitation | The CISA KEV catalog or the ENISA EUVD list of exploited vulnerabilities names the CVE |
+| Affects the product | A finding of a record that names the CVE (its identifier or an alias) is `open`, or `ignored` without a justification, in an active version of the project |
 
-The candidate is named by the smallest CVE that KEV or the EUVD lists. There is at most one
-candidate for each project and CVE. A candidate is never deleted while its project exists.
+A vulnerability without a CVE makes no candidate. There is one candidate for each project and
+exploited CVE, and a finding belongs to every candidate whose CVE its record names. A candidate
+is never deleted while its project exists. The listing is nanobom's rule, not the legal test of
+Article 3, point (42) ([explanation](../explanation/cra-reporting.md#actively-exploited)).
 
 ## States
 
@@ -61,14 +63,15 @@ recorded as sent.
 
 | Action | From state | Fields | Result |
 | --- | --- | --- | --- |
-| Confirm | `candidate` | Time of awareness (empty: the detection time; not in the future), reason (optional) | `confirmed` |
+| Confirm | `candidate` | Time of awareness (empty: the time recorded before a dismissal, or else the detection time; not in the future), reason (required when the time is after the detection time) | `confirmed` |
 | Dismiss | `candidate`, `confirmed` | Reason (required) | `dismissed`; the times and reports stay |
-| Reopen | `dismissed` | Reason (required) | `candidate` |
+| Reopen | `dismissed` | Reason (required) | `candidate`; a recorded time of awareness stays the start of the deadlines |
 | Change the time of awareness | `confirmed` | Time (not in the future), reason (required) | The deadlines move |
-| Record the measure | `confirmed` | Time the measure became available (not in the future), note (optional) | The final report's deadline is set |
-| Record a report | `confirmed` | Report, time sent (not in the future), note (optional), for example the reference on the platform | The report shows as sent; recording it again replaces the time |
+| Record the measure | `confirmed` | Time the measure became available (not in the future), note (required when it replaces a recorded time) | The final report's deadline is set |
+| Record a report | `confirmed` | Report, time sent (not in the future), note (required when it replaces a recorded time), for example the reference on the platform | The report shows as sent |
 
-Times are entered in UTC. Reasons and notes are at most 2000 characters. Every action adds an
+Times are entered in UTC; the form shows the current UTC time. nanobom records the times as
+entered and does not check that they are plausible. Reasons and notes are at most 2000 characters. Every action adds an
 event to the history, with its author, its time and its reason or note:
 
 | Event | Written when |
@@ -96,26 +99,29 @@ a project token sees those of its project only.
 
 The candidate page shows the text of the three reports, in the language of the page (English or
 French). Each line is a field of Article 14(2); nanobom fills what it knows and writes
-`to complete` for the rest:
+`to complete` for the rest, followed in parentheses by a fact that helps, when it has one:
 
-| Report | Fields that nanobom fills | Fields to complete |
+| Report | Fields that nanobom fills | Fields to complete (hint) |
 | --- | --- | --- |
-| Early warning | Product, vulnerability (identifier and summary), time of awareness, evidence of active exploitation | Member States where the product is made available |
-| Vulnerability notification | Product, vulnerability, affected components and versions, corrective or mitigating measures taken (once recorded) | General nature of the exploit and of the vulnerability, measures that users can take, sensitivity of the information |
-| Final report | Product, description of the vulnerability, severity (highest CVSS base score), malicious actor (when CISA KEV lists ransomware use), security update (once recorded) | The fields that nanobom leaves empty |
+| Early warning | Product, vulnerability (identifier and summary), time of awareness (once recorded), evidence of active exploitation | Member States where the product is made available |
+| Vulnerability notification | Product, vulnerability, affected components and versions, general nature of the exploit and of the vulnerability (summary and evidence, to extend) | Corrective or mitigating measures taken (when a measure became available), measures that users can take, sensitivity of the information |
+| Final report | Product, description of the vulnerability | Severity and impact (highest CVSS base score), malicious actor (CISA KEV reports ransomware use), details of the security update (when a measure became available) |
 
 The texts are computed when the page is read, so they follow the latest data. nanobom sends
 nothing to the single reporting platform.
 
 ## Reminders
 
-When reporting is on, nanobom sends a [`reports.due`](webhooks.md#reportsdue) message to every
-webhook and email destination of the organization, whatever its filters:
+When reporting is on, nanobom sends [`reports.due`](webhooks.md#reportsdue) messages to the
+organization's webhook and email recipients. It prepares them after each run and every five
+minutes:
 
-- after a run, for the candidates that detection created;
-- every five minutes, for each report whose deadline is less than its reminder lead away, or
-  passed, and not recorded as sent.
+- each undecided candidate is announced once, also the candidates found when reporting was
+  turned on;
+- each report is reminded when its deadline is less than its reminder lead away, or passed, and
+  the report is not recorded as sent.
 
-Each report of a candidate is reminded once, also when the organization has no destination yet,
-so a destination added later does not replay old reminders. Dismissed candidates and a final
+Announcements and reminders are marked as sent also when the organization has no destination
+yet, so a destination added later does not replay them. A reminder is sent once, unless a change
+moves its deadline later: the new deadline is reminded again. Dismissed candidates and a final
 report without a recorded measure are not reminded.
