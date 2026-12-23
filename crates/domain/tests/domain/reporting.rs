@@ -986,6 +986,59 @@ async fn new_candidates_and_near_deadlines_are_announced_once() {
     );
 }
 
+/// Prepares the due messages in one transaction, and queues them from another connection before
+/// the first one commits, as the delivery loop and the run worker can. Returns the reasons of the
+/// first caller's messages and what the second one queued.
+async fn race_for_due_messages(database: &DatabaseConnection) -> (Vec<String>, Vec<i64>) {
+    let url = nanobom_domain::Url::parse("https://nanobom.example.org/").unwrap();
+    let first = nanobom_domain::database::begin_write(database)
+        .await
+        .unwrap();
+    let deliveries = notifications::reports_due_deliveries(&first, false, Utc::now(), &url, false)
+        .await
+        .unwrap();
+    let other_connection = database.clone();
+    let mut second = tokio::spawn(async move {
+        notifications::queue_reports_due(&other_connection, false, &url, false).await
+    });
+    // Long enough for the second caller to read the candidates that the first one marked. It
+    // then waits for the first one, on the candidate (PostgreSQL) or the database (SQLite).
+    let early = tokio::time::timeout(std::time::Duration::from_millis(500), &mut second).await;
+    assert!(early.is_err(), "the second caller waits for the first one");
+    first.commit().await.unwrap();
+    let reasons = deliveries
+        .into_iter()
+        .flat_map(|delivery| delivery.payload.candidates)
+        .map(|candidate| candidate.reason)
+        .collect();
+    (reasons, second.await.unwrap().unwrap())
+}
+
+#[tokio::test]
+async fn two_callers_at_once_send_each_due_message_once() {
+    let (fixture, id) = with_candidate().await;
+    let database = &fixture.database;
+    let json = notifications::Format::Json;
+    webhook(database, &fixture.owner, fixture.acme, json).await;
+
+    let (first, second) = race_for_due_messages(database).await;
+    assert_eq!(first, ["candidate"]);
+    assert!(second.is_empty(), "the candidate is announced once");
+
+    // Detected 19 hours ago, the early warning is due in 5 hours.
+    let candidate = reporting_candidates::Entity::find_by_id(id)
+        .one(database)
+        .await
+        .unwrap()
+        .unwrap();
+    let mut candidate: reporting_candidates::ActiveModel = candidate.into();
+    candidate.detected_at = Set(ago(TimeDelta::hours(19)));
+    candidate.update(database).await.unwrap();
+    let (first, second) = race_for_due_messages(database).await;
+    assert_eq!(first, ["early_warning"]);
+    assert!(second.is_empty(), "the report is reminded once");
+}
+
 #[tokio::test]
 async fn sent_reports_and_dismissed_candidates_are_not_reminded() {
     let (fixture, id) = with_candidate().await;
