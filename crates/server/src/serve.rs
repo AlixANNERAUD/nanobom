@@ -56,6 +56,7 @@ fn interface_context(state: &AppState) -> InterfaceContext {
             personal_organizations: state.options.accounts.personal_organizations,
             stale_after_days: state.options.stale_after_days,
             public_url: state.options.public_url.clone(),
+            csaf_publisher: crate::csaf::publisher(&state.options),
         },
         mailer: state.mailer.clone(),
         request_run: Arc::new(move |trigger, scope, triggered_by| {
@@ -141,7 +142,7 @@ pub async fn run(
     }
     let address = options.listen_address;
     metrics::initialize(&database, options.stale_after_days).await;
-    csaf_provider::warn_without_tls(&database, &options.public_url).await;
+    csaf_provider::warn_without_tls(&database, &options).await;
 
     let source = Arc::new(OsvClient::new(options.osv_url.clone())?);
     let evaluator = Arc::new(Evaluator::new(database.clone(), source));

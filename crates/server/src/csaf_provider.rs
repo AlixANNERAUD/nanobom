@@ -49,13 +49,14 @@ use axum::{
 };
 use nanobom_domain::{
     Error,
+    csaf::Publisher,
     csaf_provider::{self, Aggregators, ProviderEntry},
 };
 use sea_orm::DatabaseConnection;
 use sha2::{Digest, Sha256};
 use tokio::sync::{Mutex, Semaphore, SemaphorePermit};
 
-use crate::state::AppState;
+use crate::{command_line::ServeOptions, state::AppState};
 
 /// The folder of TLP:WHITE documents, the only ones the provider serves.
 const WHITE: &str = "white";
@@ -142,7 +143,11 @@ impl IntoResponse for Failure {
 impl Provider {
     /// The entries of the documents, read again when older than [`LISTING_LIFETIME`]. Holding
     /// the lock while they are read makes concurrent requests wait for one reading.
-    async fn entries(&self, database: &DatabaseConnection) -> Result<Entries, Failure> {
+    async fn entries(
+        &self,
+        database: &DatabaseConnection,
+        publisher: &Publisher,
+    ) -> Result<Entries, Failure> {
         let mut kept = tokio::time::timeout(WAIT, self.entries.lock())
             .await
             .map_err(|_| Failure::Busy)?;
@@ -151,7 +156,7 @@ impl Provider {
         {
             return Ok(entries.clone());
         }
-        let entries = Arc::new(csaf_provider::entries(database).await?);
+        let entries = Arc::new(csaf_provider::entries(database, publisher).await?);
         *kept = Some((Instant::now(), entries.clone()));
         Ok(entries)
     }
@@ -165,7 +170,8 @@ impl Provider {
         file_name: &str,
     ) -> Result<Bytes, Failure> {
         let database = &state.database;
-        csaf_provider::check(database, file_name).await?;
+        let publisher = crate::csaf::publisher(&state.options);
+        csaf_provider::check(database, &publisher, file_name).await?;
         if let Some(body) = self.kept_document(file_name).await {
             return Ok(body);
         }
@@ -174,7 +180,6 @@ impl Provider {
         if let Some(body) = self.kept_document(file_name).await {
             return Ok(body);
         }
-        let publisher = crate::csaf::publisher(&state.options);
         let document = csaf_provider::document(database, &publisher, year, file_name).await?;
         let body = Bytes::from(json(&document));
         if body.len() <= KEPT_BYTES {
@@ -227,8 +232,11 @@ pub fn router() -> Router<AppState> {
 
 /// Warns at startup when listed projects are served without TLS: requirement 3 of section 7.1
 /// wants HTTPS, and CSAF tools refuse a provider without it.
-pub async fn warn_without_tls(database: &DatabaseConnection, public_url: &reqwest::Url) {
-    if public_url.scheme() != "https" && matches!(csaf_provider::active(database).await, Ok(true)) {
+pub async fn warn_without_tls(database: &DatabaseConnection, options: &ServeOptions) {
+    let publisher = crate::csaf::publisher(options);
+    if options.public_url.scheme() != "https"
+        && matches!(csaf_provider::active(database, &publisher).await, Ok(true))
+    {
         tracing::warn!(
             "NANOBOM_PUBLIC_URL is not https, but projects are listed in the CSAF provider: \
              CSAF tools refuse a provider without TLS"
@@ -260,7 +268,8 @@ async fn serve(state: &AppState, path: &str) -> Result<(&'static str, Bytes), Fa
         [WHITE, year, _] => year_folder(year).is_some(),
         _ => false,
     };
-    if !known || !csaf_provider::active(database).await? {
+    let publisher = crate::csaf::publisher(&state.options);
+    if !known || !csaf_provider::active(database, &publisher).await? {
         return Err(Failure::NotFound);
     }
     let provider = &state.csaf_provider;
@@ -270,7 +279,7 @@ async fn serve(state: &AppState, path: &str) -> Result<(&'static str, Bytes), Fa
             listing("/.well-known/csaf/", &["provider-metadata.json", "white/"]),
         ),
         ["provider-metadata.json"] => {
-            let entries = provider.entries(database).await?;
+            let entries = provider.entries(database, &publisher).await?;
             let root = state
                 .options
                 .public_url
@@ -280,28 +289,24 @@ async fn serve(state: &AppState, path: &str) -> Result<(&'static str, Bytes), Fa
                 list: state.options.csaf_list_on_aggregators,
                 mirror: state.options.csaf_mirror_on_aggregators,
             };
-            let metadata = csaf_provider::metadata(
-                root.as_str(),
-                &crate::csaf::publisher(&state.options),
-                aggregators,
-                &entries,
-            );
+            let metadata =
+                csaf_provider::metadata(root.as_str(), &publisher, aggregators, &entries);
             (JSON, json(&metadata))
         }
         [WHITE, ""] => {
-            let entries = provider.entries(database).await?;
+            let entries = provider.entries(database, &publisher).await?;
             let mut names = vec!["index.txt".to_owned(), "changes.csv".to_owned()];
             names.extend(years(&entries).into_iter().map(|year| format!("{year}/")));
             (HTML, listing("/.well-known/csaf/white/", &names))
         }
         [WHITE, "index.txt"] => {
-            let entries = provider.entries(database).await?;
+            let entries = provider.entries(database, &publisher).await?;
             let mut paths: Vec<String> = entries.iter().map(ProviderEntry::path).collect();
             paths.sort();
             (TEXT, lines(paths))
         }
         [WHITE, "changes.csv"] => {
-            let all = provider.entries(database).await?;
+            let all = provider.entries(database, &publisher).await?;
             let mut entries: Vec<&ProviderEntry> = all.iter().collect();
             // Latest first (requirement 13); the dates are UTC in one format, so they sort as
             // text.
@@ -319,7 +324,7 @@ async fn serve(state: &AppState, path: &str) -> Result<(&'static str, Bytes), Fa
         }
         [WHITE, year, ""] => {
             let year = year_folder(year).ok_or(Failure::NotFound)?;
-            let entries = provider.entries(database).await?;
+            let entries = provider.entries(database, &publisher).await?;
             let mut names = Vec::new();
             for entry in entries.iter().filter(|entry| entry.year == year) {
                 names.push(entry.file_name.clone());
@@ -340,7 +345,7 @@ async fn serve(state: &AppState, path: &str) -> Result<(&'static str, Bytes), Fa
                 Some(file_name) => (file_name, true),
                 None => (*name, false),
             };
-            let entries = provider.entries(database).await?;
+            let entries = provider.entries(database, &publisher).await?;
             if !entries
                 .iter()
                 .any(|entry| entry.year == year && entry.file_name == file_name)
@@ -470,14 +475,18 @@ mod tests {
         let provider = Provider::default();
         // Not connected: the wait ends before any query.
         let database = DatabaseConnection::default();
+        let publisher = Publisher {
+            name: "Example".to_owned(),
+            namespace: "https://example.com".to_owned(),
+        };
         let mut reading = provider.entries.lock().await;
         let started_at = tokio::time::Instant::now();
-        assert_busy(provider.entries(&database).await);
+        assert_busy(provider.entries(&database, &publisher).await);
         assert_eq!(started_at.elapsed(), WAIT);
 
         // Entries read during the wait are served.
         *reading = Some((Instant::now(), Entries::default()));
-        let (entries, ()) = tokio::join!(provider.entries(&database), async {
+        let (entries, ()) = tokio::join!(provider.entries(&database, &publisher), async {
             tokio::time::sleep(WAIT / 2).await;
             drop(reading);
         });

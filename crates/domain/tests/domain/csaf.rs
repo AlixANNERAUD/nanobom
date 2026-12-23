@@ -2,12 +2,12 @@
 
 use chrono::{DateTime, FixedOffset};
 use nanobom_domain::{
-    Error,
-    access::Actor,
+    Error, Problem,
+    access::{Actor, Role},
     csaf::{self, Publisher},
-    csaf_provider,
+    csaf_provider, csaf_publisher,
     findings::{self, Justification},
-    organizations, projects, public_pages, testing,
+    memberships, organizations, projects, public_pages, testing,
     users::{self, NewUser},
 };
 use nanobom_entity::{
@@ -1121,36 +1121,299 @@ async fn the_end_of_support_is_a_note() {
 async fn listing_belongs_to_the_public_page() {
     let fixture = Fixture::new().await;
     let database = &fixture.database;
-    let listed = || public_pages::csaf_listed(database, &fixture.owner, fixture.project);
+    let instance = publisher();
+    let listed = || public_pages::csaf_listed(database, &fixture.owner, fixture.project, &instance);
 
     // A page that is off cannot be listed.
-    let result =
-        public_pages::set_csaf_listed(database, &fixture.owner, fixture.project, true).await;
+    let result = public_pages::set_csaf_listed(
+        database,
+        &fixture.owner,
+        fixture.project,
+        true,
+        &publisher(),
+    )
+    .await;
     assert!(matches!(result, Err(Error::NotFound)), "{result:?}");
     public_pages::enable(database, &fixture.owner, fixture.project)
         .await
         .unwrap();
     assert!(!listed().await.unwrap());
-    assert!(!csaf_provider::active(database).await.unwrap());
+    assert!(!csaf_provider::active(database, &publisher()).await.unwrap());
 
-    let result =
-        public_pages::set_csaf_listed(database, &fixture.stranger, fixture.project, true).await;
+    let result = public_pages::set_csaf_listed(
+        database,
+        &fixture.stranger,
+        fixture.project,
+        true,
+        &publisher(),
+    )
+    .await;
     assert!(matches!(result, Err(Error::NotFound)), "{result:?}");
-    public_pages::set_csaf_listed(database, &fixture.owner, fixture.project, true)
-        .await
-        .unwrap();
+    public_pages::set_csaf_listed(
+        database,
+        &fixture.owner,
+        fixture.project,
+        true,
+        &publisher(),
+    )
+    .await
+    .unwrap();
     assert!(listed().await.unwrap());
-    assert!(csaf_provider::active(database).await.unwrap());
+    assert!(csaf_provider::active(database, &publisher()).await.unwrap());
 
     // Turning the page off ends the listing; turning it on again does not restore it.
     public_pages::disable(database, &fixture.owner, fixture.project)
         .await
         .unwrap();
-    assert!(!csaf_provider::active(database).await.unwrap());
+    assert!(!csaf_provider::active(database, &publisher()).await.unwrap());
     public_pages::enable(database, &fixture.owner, fixture.project)
         .await
         .unwrap();
     assert!(!listed().await.unwrap());
+}
+
+fn globex_publisher(namespace: &str) -> Publisher {
+    Publisher {
+        name: " Globex Security ".to_owned(),
+        namespace: namespace.to_owned(),
+    }
+}
+
+#[tokio::test]
+async fn an_organization_can_name_its_own_publisher() {
+    let fixture = Fixture::new().await;
+    let database = &fixture.database;
+    let acme = organizations::find(database, &fixture.owner, "acme")
+        .await
+        .unwrap()
+        .id;
+    let own = || csaf_publisher::find(database, &fixture.owner, acme);
+    assert_eq!(own().await.unwrap(), None);
+
+    let globex = globex_publisher(" https://www.globex.example/ ");
+    csaf_publisher::set(database, &fixture.owner, acme, Some(&globex), &publisher())
+        .await
+        .unwrap();
+    let stored = Publisher {
+        name: "Globex Security".to_owned(),
+        namespace: "https://www.globex.example".to_owned(),
+    };
+    assert_eq!(own().await.unwrap(), Some(stored));
+    let expected = json!({
+        "category": "vendor",
+        "name": "Globex Security",
+        "namespace": "https://www.globex.example",
+    });
+    let document = fixture.export(None).await;
+    assert_valid(&document);
+    assert_eq!(document["document"]["publisher"], expected);
+    let key = public_pages::enable(database, &fixture.owner, fixture.project)
+        .await
+        .unwrap();
+    let document = public_pages::csaf(database, &key, None, &publisher())
+        .await
+        .unwrap();
+    let document = serde_json::to_value(document).unwrap();
+    assert_eq!(document["document"]["publisher"], expected);
+
+    // Without its own, the organization has the publisher of the instance again.
+    csaf_publisher::set(database, &fixture.owner, acme, None, &publisher())
+        .await
+        .unwrap();
+    assert_eq!(own().await.unwrap(), None);
+    let document = fixture.export(None).await;
+    assert_eq!(
+        document["document"]["publisher"]["name"],
+        "Example Software"
+    );
+}
+
+#[tokio::test]
+async fn only_managers_set_a_valid_publisher() {
+    let fixture = Fixture::new().await;
+    let database = &fixture.database;
+    let acme = organizations::find(database, &fixture.owner, "acme")
+        .await
+        .unwrap()
+        .id;
+    let globex = globex_publisher("https://www.globex.example");
+    let set = |actor: Actor, publisher: Publisher| async move {
+        csaf_publisher::set(database, &actor, acme, Some(&publisher), &self::publisher()).await
+    };
+    let result = set(fixture.stranger, globex.clone()).await;
+    assert!(matches!(result, Err(Error::NotFound)), "{result:?}");
+    let result = csaf_publisher::find(database, &fixture.stranger, acme).await;
+    assert!(matches!(result, Err(Error::NotFound)), "{result:?}");
+    let member = user(database, "member").await;
+    memberships::add(database, &fixture.owner, acme, "member", Role::Member)
+        .await
+        .unwrap();
+    let result = set(member, globex.clone()).await;
+    assert!(matches!(result, Err(Error::Forbidden)), "{result:?}");
+
+    for namespace in [
+        "",
+        "globex",
+        "ftp://globex.example",
+        "https://user:secret@globex.example",
+        &format!("https://globex.example/{}", "a".repeat(500)),
+    ] {
+        let result = set(fixture.owner, globex_publisher(namespace)).await;
+        assert!(
+            matches!(result, Err(Error::Invalid(Problem::InvalidCsafNamespace))),
+            "{namespace}: {result:?}"
+        );
+    }
+    let blank = Publisher {
+        name: " ".to_owned(),
+        ..globex
+    };
+    let result = set(fixture.owner, blank).await;
+    assert!(
+        matches!(result, Err(Error::Invalid(Problem::InvalidName(_)))),
+        "{result:?}"
+    );
+    let own = csaf_publisher::find(database, &fixture.owner, acme).await;
+    assert_eq!(own.unwrap(), None);
+}
+
+#[tokio::test]
+async fn the_provider_distributes_only_its_own_publisher() {
+    let fixture = Fixture::new().await;
+    let database = &fixture.database;
+    let instance = publisher();
+    let acme = organizations::find(database, &fixture.owner, "acme")
+        .await
+        .unwrap()
+        .id;
+    let set = |own: Option<Publisher>| {
+        let instance = &instance;
+        async move {
+            csaf_publisher::set(database, &fixture.owner, acme, own.as_ref(), instance)
+                .await
+                .unwrap()
+        }
+    };
+    let list = || {
+        public_pages::set_csaf_listed(database, &fixture.owner, fixture.project, true, &instance)
+    };
+    let name = csaf::file_name(&csaf::tracking_id(fixture.project, fixture.version));
+    public_pages::enable(database, &fixture.owner, fixture.project)
+        .await
+        .unwrap();
+    list().await.unwrap();
+    // A project of another organization, which the choices of the first one do not touch.
+    let globex = organizations::find(database, &fixture.stranger, "globex")
+        .await
+        .unwrap()
+        .id;
+    let shop = projects::create(database, &fixture.stranger, globex, "shop", "Shop")
+        .await
+        .unwrap()
+        .id;
+    public_pages::enable(database, &fixture.stranger, shop)
+        .await
+        .unwrap();
+    public_pages::set_csaf_listed(database, &fixture.stranger, shop, true, &instance)
+        .await
+        .unwrap();
+    // Which of the two projects the provider of a publisher has.
+    let distributed = |provider: Publisher| async move {
+        let entries = csaf_provider::entries(database, &provider).await.unwrap();
+        assert_eq!(
+            csaf_provider::active(database, &provider).await.unwrap(),
+            !entries.is_empty()
+        );
+        let has = |project: i64| {
+            let prefix = format!("nanobom-{project}-");
+            entries
+                .iter()
+                .any(|entry| entry.file_name.starts_with(&prefix))
+        };
+        (has(fixture.project), has(shop))
+    };
+    assert_eq!(distributed(publisher()).await, (true, true));
+
+    // Another name under the namespace of the instance stays in the provider.
+    let removed = set(Some(globex_publisher("https://nanobom.example.com/"))).await;
+    assert_eq!(removed, 0);
+    let document = csaf_provider::document(database, &instance, 2026, &name)
+        .await
+        .unwrap();
+    assert_eq!(document.document.publisher.name, "Globex Security");
+
+    // The instance changes its namespace: only the organization that set the old one leaves.
+    let renamed = globex_publisher("https://other.example");
+    assert_eq!(distributed(renamed.clone()).await, (false, true));
+    let listed = |provider: Publisher| async move {
+        public_pages::csaf_listed(database, &fixture.owner, fixture.project, &provider)
+            .await
+            .unwrap()
+    };
+    assert!(listed(publisher()).await);
+    assert!(!listed(renamed.clone()).await);
+    let result = csaf_provider::check(database, &renamed, &name).await;
+    assert!(matches!(result, Err(Error::NotFound)), "{result:?}");
+    let result = csaf_provider::document(database, &renamed, 2026, &name).await;
+    assert!(matches!(result, Err(Error::NotFound)), "{result:?}");
+
+    // Another namespace takes the project out, and listing it again is refused.
+    let removed = set(Some(globex_publisher("https://www.globex.example"))).await;
+    assert_eq!(removed, 1);
+    assert_eq!(distributed(publisher()).await, (false, true));
+    let result = list().await;
+    assert!(
+        matches!(
+            &result,
+            Err(Error::Conflict(Problem::OtherCsafPublisher { namespace }))
+                if namespace == "https://nanobom.example.com"
+        ),
+        "{result:?}"
+    );
+
+    // Back to the publisher of the instance, the project is listed only by a new decision.
+    assert_eq!(set(None).await, 0);
+    assert_eq!(distributed(publisher()).await, (false, true));
+    list().await.unwrap();
+    assert_eq!(distributed(publisher()).await, (true, true));
+}
+
+#[tokio::test]
+async fn a_listing_waits_for_a_change_of_publisher() {
+    let fixture = Fixture::new().await;
+    let database = &fixture.database;
+    let acme = organizations::find(database, &fixture.owner, "acme")
+        .await
+        .unwrap()
+        .id;
+    public_pages::enable(database, &fixture.owner, fixture.project)
+        .await
+        .unwrap();
+
+    let change = nanobom_domain::database::begin_write(database)
+        .await
+        .unwrap();
+    let globex = globex_publisher("https://www.globex.example");
+    csaf_publisher::set(&change, &fixture.owner, acme, Some(&globex), &publisher())
+        .await
+        .unwrap();
+    let (connection, owner, project) = (database.clone(), fixture.owner, fixture.project);
+    let mut listing = tokio::spawn(async move {
+        public_pages::set_csaf_listed(&connection, &owner, project, true, &publisher()).await
+    });
+    // On PostgreSQL, long enough for the listing to read the organization before the change is
+    // committed, if it did not wait on its row. On SQLite, it waits for the database.
+    let early = tokio::time::timeout(std::time::Duration::from_millis(500), &mut listing).await;
+    assert!(early.is_err(), "the listing waits for the change");
+    change.commit().await.unwrap();
+    let result = listing.await.unwrap();
+    assert!(
+        matches!(
+            result,
+            Err(Error::Conflict(Problem::OtherCsafPublisher { .. }))
+        ),
+        "{result:?}"
+    );
 }
 
 #[tokio::test]
@@ -1177,12 +1440,25 @@ async fn the_provider_serves_the_active_versions_of_listed_projects() {
     public_pages::enable(database, &fixture.owner, fixture.project)
         .await
         .unwrap();
-    assert!(csaf_provider::entries(database).await.unwrap().is_empty());
-    public_pages::set_csaf_listed(database, &fixture.owner, fixture.project, true)
+    assert!(
+        csaf_provider::entries(database, &publisher())
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    public_pages::set_csaf_listed(
+        database,
+        &fixture.owner,
+        fixture.project,
+        true,
+        &publisher(),
+    )
+    .await
+    .unwrap();
+
+    let entries = csaf_provider::entries(database, &publisher())
         .await
         .unwrap();
-
-    let entries = csaf_provider::entries(database).await.unwrap();
     assert_eq!(entries.len(), 1, "{entries:#?}");
     let listed = &entries[0];
     let name = format!("nanobom-{}-{}.json", fixture.project, fixture.version);
@@ -1290,7 +1566,7 @@ async fn the_provider_lists_only_the_projects_listed_in_it() {
         public_pages::enable(database, actor, project)
             .await
             .unwrap();
-        public_pages::set_csaf_listed(database, actor, project, true)
+        public_pages::set_csaf_listed(database, actor, project, true, &publisher())
             .await
             .unwrap();
     }
@@ -1310,7 +1586,9 @@ async fn the_provider_lists_only_the_projects_listed_in_it() {
         .await;
 
     let name = |(project, version): (i64, i64)| format!("nanobom-{project}-{version}.json");
-    let entries = csaf_provider::entries(database).await.unwrap();
+    let entries = csaf_provider::entries(database, &publisher())
+        .await
+        .unwrap();
     let names: Vec<&str> = entries
         .iter()
         .map(|entry| entry.file_name.as_str())

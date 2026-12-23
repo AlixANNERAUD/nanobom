@@ -16,6 +16,10 @@ pub struct Model {
     pub license_unlisted_action: String,
     pub license_unknown_action: String,
     pub reporting_enabled: bool,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub csaf_publisher_name: Option<String>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub csaf_publisher_namespace: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

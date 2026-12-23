@@ -21,6 +21,7 @@ pub enum Field {
     DisplayName,
     OrganizationSlug,
     OrganizationName,
+    CsafPublisherName,
     ProjectSlug,
     ProjectName,
     TokenName,
@@ -36,6 +37,7 @@ impl Field {
             Field::DisplayName => t!("fields.display_name", locale = locale),
             Field::OrganizationSlug => t!("fields.organization_slug", locale = locale),
             Field::OrganizationName => t!("fields.organization_name", locale = locale),
+            Field::CsafPublisherName => t!("fields.csaf_publisher_name", locale = locale),
             Field::ProjectSlug => t!("fields.project_slug", locale = locale),
             Field::ProjectName => t!("fields.project_name", locale = locale),
             Field::TokenName => t!("fields.token_name", locale = locale),
@@ -90,6 +92,8 @@ pub enum Problem {
     ExpiryNotInFuture,
     OnlyOpenCanBeIgnored,
     OnlyIgnoredCanBeRestored,
+    InvalidCsafNamespace,
+    OtherCsafPublisher { namespace: String },
     InvalidWebhookUrl,
     WebhookScheme,
     UnknownWebhookFormat,
@@ -362,6 +366,18 @@ impl Problem {
             P::OnlyIgnoredCanBeRestored => {
                 output.write_str(t!("problems.only_ignored_can_be_restored", locale = locale))
             }
+            P::InvalidCsafNamespace => {
+                output.write_str(t!("problems.invalid_csaf_namespace", locale = locale))
+            }
+            P::OtherCsafPublisher { namespace } => write!(
+                output,
+                "{}",
+                t!(
+                    "problems.other_csaf_publisher",
+                    namespace = namespace,
+                    locale = locale
+                )
+            ),
             P::InvalidWebhookUrl => {
                 output.write_str(t!("problems.invalid_webhook_url", locale = locale))
             }
