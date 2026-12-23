@@ -153,6 +153,28 @@
       "medium": "medium",
       "low": "low",
       "unknown": "unknown"
+    },
+    "reports_due_subject": {
+      "one": "nanobom: {count} CRA report needs attention in {organization}",
+      "other": "nanobom: {count} CRA reports need attention in {organization}"
+    },
+    "reports_due_headline": {
+      "one": "{organization}: {count} reporting candidate needs attention",
+      "other": "{organization}: {count} reporting candidates need attention"
+    },
+    "candidate_line": "{vulnerability} in {project}: {reason}",
+    "new_reporting_candidate": "new reporting candidate, actively exploited",
+    "report_due": "{report} due {time}",
+    "report_overdue": "{report} overdue since {time}",
+    "provisional": "provisional, counted from detection",
+    "reports": {
+      "early_warning": "early warning",
+      "notification": "vulnerability notification",
+      "final_report": "final report"
+    },
+    "hidden_candidates": {
+      "one": "{count} more entry not shown.",
+      "other": "{count} more entries not shown."
     }
   },
   "reporting": {

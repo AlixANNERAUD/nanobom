@@ -56,8 +56,8 @@ use crate::{
     deliveries::{self, Attempt, Channel},
     error::{Error, Result},
     notifications::{
-        NewFindingsPayload, PayloadFinding, PayloadOrganization, StaleProjectsPayload,
-        SupportEndingPayload, link,
+        NewFindingsPayload, PayloadFinding, PayloadOrganization, ReportsDuePayload,
+        StaleProjectsPayload, SupportEndingPayload, link,
     },
     problem::{ENGLISH, Problem},
 };
@@ -762,6 +762,78 @@ pub fn support_ending(payload: &SupportEndingPayload, language: Language) -> Mes
     let hidden = count.saturating_sub(MAX_ITEMS);
     let hidden = (hidden > 0)
         .then(|| t!("email.hidden_versions", count = hidden, locale = locale).to_string());
+    frame.message(subject, &headline, None, &items, hidden)
+}
+
+/// The email of a `reports.due` document.
+pub fn reports_due(payload: &ReportsDuePayload, language: Language) -> Message {
+    let locale = language.locale();
+    let frame = Frame {
+        organization: &payload.organization,
+        locale,
+        language,
+    };
+    let organization = frame.organization_name();
+    let count = payload.candidates.len();
+    let subject = t!(
+        "email.reports_due_subject",
+        count = count,
+        organization = organization,
+        locale = locale
+    )
+    .to_string();
+    let headline = t!(
+        "email.reports_due_headline",
+        count = payload.distinct_candidates(),
+        organization = organization,
+        locale = locale
+    )
+    .to_string();
+    let items: Vec<(Vec<Line>, String)> = payload
+        .candidates
+        .iter()
+        .take(MAX_ITEMS)
+        .map(|candidate| {
+            let report = match candidate.reason.as_str() {
+                "early_warning" => Some(t!("email.reports.early_warning", locale = locale)),
+                "notification" => Some(t!("email.reports.notification", locale = locale)),
+                "final_report" => Some(t!("email.reports.final_report", locale = locale)),
+                _ => None,
+            };
+            let reason = match (report, candidate.due_at) {
+                (Some(report), Some(due_at)) => {
+                    let key = if candidate.overdue {
+                        t!("email.report_overdue", locale = locale)
+                    } else {
+                        t!("email.report_due", locale = locale)
+                    };
+                    let mut reason = fill(key, &[("report", report), ("time", &utc(due_at))]);
+                    if candidate.provisional {
+                        reason = format!("{reason} ({})", t!("email.provisional", locale = locale));
+                    }
+                    reason
+                }
+                _ => t!("email.new_reporting_candidate", locale = locale).to_owned(),
+            };
+            (
+                vec![Line::new(
+                    t!("email.candidate_line", locale = locale),
+                    &[
+                        (
+                            "vulnerability",
+                            &value(&candidate.vulnerability_id, NAME_LIMIT),
+                        ),
+                        ("project", &value(&candidate.project, NAME_LIMIT)),
+                        ("reason", &reason),
+                    ],
+                )],
+                candidate.url.clone(),
+            )
+        })
+        .collect();
+    let hidden = count.saturating_sub(MAX_ITEMS);
+    let hidden = (hidden > 0)
+        .then(|| t!("email.hidden_candidates", count = hidden, locale = locale).to_string());
     frame.message(subject, &headline, None, &items, hidden)
 }
 

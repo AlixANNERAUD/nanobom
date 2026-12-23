@@ -420,6 +420,12 @@ async fn notify(
             Ok(ids) => queued.extend(ids),
             Err(error) => tracing::error!(%error, "preparing notification deliveries failed"),
         }
+        // After the exploitation refresh: a vulnerability that became exploited in this run
+        // makes a reporting candidate now.
+        match notifications::queue_reports_due(database, true, &settings.public_url, email).await {
+            Ok(ids) => queued.extend(ids),
+            Err(error) => tracing::error!(%error, "preparing reporting deliveries failed"),
+        }
         if outcome.trigger == Trigger::Scheduled {
             match notifications::queue_stale(
                 database,

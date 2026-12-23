@@ -153,6 +153,28 @@
       "medium": "moyenne",
       "low": "faible",
       "unknown": "inconnue"
+    },
+    "reports_due_subject": {
+      "one": "nanobom : {count} signalement CRA demande votre attention dans {organization}",
+      "other": "nanobom : {count} signalements CRA demandent votre attention dans {organization}"
+    },
+    "reports_due_headline": {
+      "one": "{organization} : {count} candidat au signalement demande votre attention",
+      "other": "{organization} : {count} candidats au signalement demandent votre attention"
+    },
+    "candidate_line": "{vulnerability} dans {project} : {reason}",
+    "new_reporting_candidate": "nouveau candidat au signalement, activement exploité",
+    "report_due": "{report} à envoyer avant le {time}",
+    "report_overdue": "{report} en retard depuis le {time}",
+    "provisional": "provisoire, compté depuis la détection",
+    "reports": {
+      "early_warning": "alerte précoce",
+      "notification": "notification de vulnérabilité",
+      "final_report": "rapport final"
+    },
+    "hidden_candidates": {
+      "one": "{count} autre entrée non affichée.",
+      "other": "{count} autres entrées non affichées."
     }
   },
   "reporting": {

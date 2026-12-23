@@ -550,6 +550,7 @@ async fn runs_interrupted_by_a_restart_are_closed_at_startup() {
         server.database.clone(),
         Notifier::new().unwrap(),
         Duration::from_millis(20),
+        crate::common::options(&[]).public_url,
     );
     tokio::time::timeout(Duration::from_secs(10), async {
         while receiver.received_requests().await.unwrap().is_empty() {
@@ -611,6 +612,7 @@ async fn failed_webhook_deliveries_are_retried() {
         server.database.clone(),
         Notifier::new().unwrap(),
         Duration::from_millis(20),
+        crate::common::options(&[]).public_url,
     );
     let delivered = tokio::time::timeout(Duration::from_secs(10), async {
         loop {

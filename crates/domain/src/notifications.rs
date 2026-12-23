@@ -11,7 +11,10 @@
 //! - `projects.stale`: projects of one organization whose SBOM stopped coming;
 //! - `versions.support_ending`: versions of one organization whose end of support is near, once
 //!   for each advance notice step ([`crate::versions::notice_step`]);
-//! - `run.failed`: a run that could not complete, sent to the instance's failure webhook.
+//! - `run.failed`: a run that could not complete, sent to the instance's failure webhook;
+//! - `reports.due`: reporting candidates of one organization under the Cyber Resilience Act
+//!   ([`crate::reporting`]) that are new or whose report is due soon, sent to every destination
+//!   of the organization whatever its filters, since every candidate is actively exploited.
 //!
 //! Deliveries go through the queue of [`crate::deliveries`], which retries failed ones. An
 //! organization's webhook and its email recipients are two [`Target`]s of the same documents,
@@ -56,7 +59,7 @@ use nanobom_osv::Severity;
 use reqwest::Url;
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseConnection,
-    EntityTrait, ModelTrait, QueryFilter, QueryOrder,
+    EntityTrait, ModelTrait, QueryFilter, QueryOrder, TransactionTrait,
 };
 use serde::{Deserialize, Serialize};
 
@@ -70,7 +73,7 @@ use crate::{
     evaluation::{self, RunOutcome, Scope},
     exploitation::{self, Exploitation, ExploitationSource, QUERY_CHUNK},
     problem::Problem,
-    staleness,
+    reporting, staleness,
 };
 
 /// What a webhook receives.
@@ -1495,4 +1498,179 @@ fn log(row: &webhook_deliveries::Model, channel: Channel, attempt: &Attempt) {
             "notification delivery failed"
         );
     }
+}
+
+/// A reporting candidate in a `reports.due` document.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PayloadReportingCandidate {
+    pub project: String,
+    pub vulnerability_id: String,
+    /// `candidate` or `confirmed`; a dismissed candidate is never sent.
+    pub state: String,
+    /// `candidate` for a new candidate, or the report whose deadline is near or passed:
+    /// `early_warning`, `notification`, `final_report`.
+    pub reason: String,
+    /// The deadline of the report; `None` for a new candidate.
+    pub due_at: Option<DateTime<FixedOffset>>,
+    /// The deadline counts from the detection time, because no time of awareness is recorded
+    /// yet.
+    pub provisional: bool,
+    /// The deadline had passed when the document was prepared.
+    #[serde(default)]
+    pub overdue: bool,
+    pub url: String,
+}
+
+/// `reports.due`: reporting candidates of one organization that are new or whose report is
+/// due soon (see [`crate::reporting`]).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ReportsDuePayload {
+    pub event: String,
+    pub organization: PayloadOrganization,
+    pub candidates: Vec<PayloadReportingCandidate>,
+}
+
+impl ReportsDuePayload {
+    /// How many candidates the message is about: one candidate has an entry for each reason.
+    pub(crate) fn distinct_candidates(&self) -> usize {
+        self.candidates
+            .iter()
+            .map(|candidate| candidate.url.as_str())
+            .collect::<std::collections::BTreeSet<_>>()
+            .len()
+    }
+}
+
+impl Payload for ReportsDuePayload {
+    fn event(&self) -> &str {
+        &self.event
+    }
+
+    fn render(&self, format: Format) -> String {
+        match format {
+            Format::Json => serde_json::to_string(self).expect("payloads serialize to JSON"),
+            Format::Slack => chat::slack_reports_due(self),
+            Format::Teams => chat::teams_reports_due(self),
+        }
+    }
+
+    fn email(&self, language: Language) -> Option<email::Message> {
+        Some(email::reports_due(self, language))
+    }
+}
+
+/// The `reports.due` deliveries of `reminders`: one per organization and destination,
+/// whatever the destination's minimum severity and `exploited_only`, since every candidate is
+/// actively exploited.
+async fn reminder_deliveries(
+    database: &impl ConnectionTrait,
+    reminders: Vec<reporting::Reminder>,
+    now: DateTime<Utc>,
+    public_url: &Url,
+    email: bool,
+) -> Result<Vec<Delivery<ReportsDuePayload>>> {
+    let mut by_organization: BTreeMap<i64, Vec<reporting::Reminder>> = BTreeMap::new();
+    for reminder in reminders {
+        by_organization
+            .entry(reminder.organization_id)
+            .or_default()
+            .push(reminder);
+    }
+    let mut deliveries = Vec::new();
+    for (organization_id, reminders) in by_organization {
+        let Some(organization) = organizations::Entity::find_by_id(organization_id)
+            .one(database)
+            .await?
+        else {
+            continue;
+        };
+        let destinations = destinations(database, organization_id, email).await?;
+        if destinations.is_empty() {
+            continue;
+        }
+        let payload = ReportsDuePayload {
+            event: "reports.due".to_owned(),
+            candidates: reminders
+                .into_iter()
+                .map(|reminder| {
+                    let candidate = reminder.candidate;
+                    let deadline = match reminder.reason {
+                        reporting::Reason::Candidate => None,
+                        reporting::Reason::Due(step) => candidate
+                            .deadlines
+                            .iter()
+                            .find(|deadline| deadline.step == step)
+                            .copied(),
+                    };
+                    PayloadReportingCandidate {
+                        url: link(
+                            public_url,
+                            &format!(
+                                "organizations/{}/reporting/{}",
+                                organization.slug, candidate.id
+                            ),
+                        ),
+                        project: candidate.project_slug,
+                        vulnerability_id: candidate.vulnerability_id,
+                        state: candidate.state.as_str().to_owned(),
+                        reason: reminder.reason.as_str().to_owned(),
+                        due_at: deadline.and_then(|deadline| deadline.due_at),
+                        provisional: deadline.is_some_and(|deadline| deadline.provisional),
+                        overdue: deadline.is_some_and(|deadline| deadline.is_overdue(now)),
+                    }
+                })
+                .collect(),
+            organization: PayloadOrganization {
+                url: link(public_url, &format!("organizations/{}", organization.slug)),
+                slug: organization.slug,
+                name: organization.name,
+            },
+        };
+        for destination in destinations {
+            deliveries.push(Delivery {
+                organization_id: Some(organization_id),
+                target: destination.target,
+                payload: payload.clone(),
+            });
+        }
+    }
+    Ok(deliveries)
+}
+
+/// The `reports.due` deliveries to make at `now`: the candidates not announced yet, after a
+/// detection when `detect` (after a run, see [`reporting::detect`]), and the reports whose
+/// deadline is near or passed (see [`reporting::reminder_lead`]). The announcements and
+/// reminders are marked as sent, also in organizations without a destination, so a destination
+/// added later does not replay them.
+pub async fn reports_due_deliveries(
+    database: &(impl ConnectionTrait + TransactionTrait),
+    detect: bool,
+    now: DateTime<Utc>,
+    public_url: &Url,
+    email: bool,
+) -> Result<Vec<Delivery<ReportsDuePayload>>> {
+    if detect {
+        reporting::detect(database, None).await?;
+    }
+    let mut reminders = reporting::announcements(database, now).await?;
+    reminders.extend(reporting::due_reminders(database, now).await?);
+    reminder_deliveries(database, reminders, now, public_url, email).await
+}
+
+/// Prepares the `reports.due` deliveries ([`reports_due_deliveries`]) and records them in the
+/// queue, in the transaction that creates the candidates and marks the reminders: a crash
+/// cannot lose a reminder, and the lock on each candidate keeps two callers at once (the delivery
+/// loop and the run worker) from sending it twice. Returns the ids to attempt.
+pub async fn queue_reports_due(
+    database: &DatabaseConnection,
+    detect: bool,
+    public_url: &Url,
+    email: bool,
+) -> Result<Vec<i64>> {
+    let transaction = crate::database::begin_write(database).await?;
+    let deliveries =
+        reports_due_deliveries(&transaction, detect, Utc::now(), public_url, email).await?;
+    let ids = enqueue(&transaction, &deliveries).await?;
+    transaction.commit().await?;
+    Ok(ids)
 }

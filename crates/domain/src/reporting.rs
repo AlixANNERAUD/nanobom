@@ -53,8 +53,8 @@ use nanobom_entity::{
 use sea_orm::{
     ActiveModelTrait,
     ActiveValue::Set,
-    ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
-    TransactionSession, TransactionTrait,
+    ColumnTrait, Condition, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
+    TransactionSession, TransactionTrait, TryIntoModel,
     sea_query::{Expr, OnConflict, SelectStatement},
 };
 use serde::{Deserialize, Serialize};
@@ -813,18 +813,16 @@ fn past(time: DateTime<FixedOffset>) -> Result<DateTime<FixedOffset>> {
     Ok(time.to_utc().fixed_offset())
 }
 
-/// Loads a candidate for a change and checks [`Permission::ManageReporting`] in its project's
-/// organization. Call it in a write transaction.
+/// Locks a candidate, then reads it. Call it in a write transaction.
 ///
 /// It first writes the row unchanged. On PostgreSQL this locks the row until the transaction
 /// ends, so two changes of one candidate run one after the other and the second reads what the
-/// first wrote: no lost update, no event for a change that no longer applies. On SQLite the
-/// write transaction already holds the database lock.
-async fn managed(
+/// first wrote: no lost update, no event or message for a state that no longer applies. On
+/// SQLite the write transaction already holds the database lock.
+async fn locked(
     database: &impl ConnectionTrait,
-    actor: &Actor,
     candidate_id: i64,
-) -> Result<reporting_candidates::Model> {
+) -> Result<Option<reporting_candidates::Model>> {
     reporting_candidates::Entity::update_many()
         .col_expr(
             reporting_candidates::Column::State,
@@ -833,8 +831,19 @@ async fn managed(
         .filter(reporting_candidates::Column::Id.eq(candidate_id))
         .exec(database)
         .await?;
-    let candidate = reporting_candidates::Entity::find_by_id(candidate_id)
+    Ok(reporting_candidates::Entity::find_by_id(candidate_id)
         .one(database)
+        .await?)
+}
+
+/// Loads a candidate for a change, [`locked`], and checks [`Permission::ManageReporting`] in
+/// its project's organization. Call it in a write transaction.
+async fn managed(
+    database: &impl ConnectionTrait,
+    actor: &Actor,
+    candidate_id: i64,
+) -> Result<reporting_candidates::Model> {
+    let candidate = locked(database, candidate_id)
         .await?
         .ok_or(Error::NotFound)?;
     crate::projects::authorize(
@@ -858,6 +867,25 @@ async fn confirmed(
         return Err(Error::conflict(Problem::OnlyConfirmedHasReports));
     }
     Ok(candidate)
+}
+
+/// Clears the reminder mark of each report whose deadline the change in `active` moves later,
+/// so that the new deadline gets a reminder of its own.
+fn remind_moved_deadlines(
+    before: &reporting_candidates::Model,
+    active: &mut reporting_candidates::ActiveModel,
+) -> Result<()> {
+    let after = active.clone().try_into_model()?;
+    for (old, new) in deadlines(before).into_iter().zip(deadlines(&after)) {
+        if new.due_at > old.due_at {
+            match new.step {
+                Step::EarlyWarning => active.early_warning_reminded_at = Set(None),
+                Step::Notification => active.notification_reminded_at = Set(None),
+                Step::FinalReport => active.final_report_reminded_at = Set(None),
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Confirms that a report is due and sets the time of awareness: `aware_at`, or when `None` the
@@ -885,9 +913,11 @@ pub async fn confirm(
     if aware_at > current && reason.is_none() {
         return Err(Error::invalid(Problem::ReportingReasonRequired));
     }
+    let before = candidate.clone();
     let mut active: reporting_candidates::ActiveModel = candidate.into();
     active.state = Set(State::Confirmed.as_str().to_owned());
     active.aware_at = Set(Some(aware_at));
+    remind_moved_deadlines(&before, &mut active)?;
     active.update(&transaction).await?;
     let change = Change {
         occurred_at: Some(aware_at),
@@ -988,8 +1018,10 @@ pub async fn change_awareness(
     let aware_at = past(aware_at)?;
     let transaction = crate::database::begin_write(database).await?;
     let candidate = confirmed(&transaction, actor, candidate_id).await?;
+    let before = candidate.clone();
     let mut active: reporting_candidates::ActiveModel = candidate.into();
     active.aware_at = Set(Some(aware_at));
+    remind_moved_deadlines(&before, &mut active)?;
     active.update(&transaction).await?;
     let change = Change {
         occurred_at: Some(aware_at),
@@ -1019,8 +1051,10 @@ pub async fn record_measure(
     if candidate.measure_available_at.is_some() && note.is_none() {
         return Err(Error::invalid(Problem::ReportingReasonRequired));
     }
+    let before = candidate.clone();
     let mut active: reporting_candidates::ActiveModel = candidate.into();
     active.measure_available_at = Set(Some(available_at));
+    remind_moved_deadlines(&before, &mut active)?;
     active.update(&transaction).await?;
     let change = Change {
         occurred_at: Some(available_at),
@@ -1072,6 +1106,173 @@ pub async fn record_report(
     record(&transaction, candidate_id, kind, actor, change).await?;
     transaction.commit().await?;
     Ok(())
+}
+
+/// Why a candidate is in a `reports.due` document.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reason {
+    /// Detection created it.
+    Candidate,
+    /// The deadline of this report is near or passed, and the report is not recorded as sent.
+    Due(Step),
+}
+
+impl Reason {
+    /// The name used in documents: `candidate`, or the step's name.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Reason::Candidate => "candidate",
+            Reason::Due(step) => step.as_str(),
+        }
+    }
+}
+
+/// How long before a deadline its reminder is sent: 6 hours for the early warning, 24 hours for
+/// the notification and three days for the final report.
+pub fn reminder_lead(step: Step) -> TimeDelta {
+    match step {
+        Step::EarlyWarning => TimeDelta::hours(6),
+        Step::Notification => TimeDelta::hours(24),
+        Step::FinalReport => TimeDelta::days(3),
+    }
+}
+
+/// A candidate to announce or remind, with the organization it belongs to.
+#[derive(Debug, Clone)]
+pub(crate) struct Reminder {
+    pub organization_id: i64,
+    pub candidate: Candidate,
+    pub reason: Reason,
+}
+
+/// The candidates of organizations that track reporting that match `condition`, with their
+/// project.
+async fn tracked(
+    database: &impl ConnectionTrait,
+    condition: Condition,
+) -> Result<Vec<(reporting_candidates::Model, projects::Model)>> {
+    let query = reporting_candidates::Entity::find()
+        .find_also_related(projects::Entity)
+        .filter(
+            projects::Column::OrganizationId.in_subquery(
+                sea_orm::sea_query::Query::select()
+                    .column(organizations::Column::Id)
+                    .from(organizations::Entity)
+                    .and_where(organizations::Column::ReportingEnabled.eq(true))
+                    .to_owned(),
+            ),
+        )
+        .filter(condition)
+        .order_by_asc(reporting_candidates::Column::Id);
+    Ok(query
+        .all(database)
+        .await?
+        .into_iter()
+        .filter_map(|(candidate, project)| Some((candidate, project?)))
+        .collect())
+}
+
+/// The undecided candidates that no `reports.due` message announced yet, as reminders of
+/// reason [`Reason::Candidate`], marked as announced at `now`. This also announces the
+/// candidates that turning reporting on created outside a run. Call it in the transaction that
+/// queues the messages.
+pub(crate) async fn announcements(
+    database: &impl ConnectionTrait,
+    now: DateTime<Utc>,
+) -> Result<Vec<Reminder>> {
+    let unannounced = Condition::all()
+        .add(reporting_candidates::Column::AnnouncedAt.is_null())
+        .add(reporting_candidates::Column::State.eq(State::Candidate.as_str()));
+    let mut reminders = Vec::new();
+    for (model, project) in tracked(database, unannounced).await? {
+        // Read again under the lock: another transaction may have announced it, or a member
+        // decided on it, since the query.
+        let Some(model) = locked(database, model.id).await? else {
+            continue;
+        };
+        if model.announced_at.is_some() || State::parse(&model.state) != State::Candidate {
+            continue;
+        }
+        let mut active: reporting_candidates::ActiveModel = model.into();
+        active.announced_at = Set(Some(now.fixed_offset()));
+        let model = active.update(database).await?;
+        reminders.push(Reminder {
+            organization_id: project.organization_id,
+            candidate: Candidate::new(model, &project),
+            reason: Reason::Candidate,
+        });
+    }
+    Ok(reminders)
+}
+
+/// The reports of a candidate to remind at `now`: the deadline is less than [`reminder_lead`]
+/// away or passed, and the report is neither reminded nor recorded as sent.
+fn steps_to_remind(model: &reporting_candidates::Model, now: DateTime<Utc>) -> Vec<Step> {
+    if State::parse(&model.state) == State::Dismissed {
+        return Vec::new();
+    }
+    let reminded = [
+        model.early_warning_reminded_at,
+        model.notification_reminded_at,
+        model.final_report_reminded_at,
+    ];
+    deadlines(model)
+        .into_iter()
+        .zip(reminded)
+        .filter(|(deadline, reminded)| {
+            reminded.is_none()
+                && deadline.sent_at.is_none()
+                && deadline
+                    .due_at
+                    .is_some_and(|due_at| due_at - reminder_lead(deadline.step) <= now)
+        })
+        .map(|(deadline, _)| deadline.step)
+        .collect()
+}
+
+/// The reports whose deadline is less than [`reminder_lead`] away, or passed, at `now`, in the
+/// organizations that track reporting, and marks them reminded: each report of a candidate is
+/// reminded once. A report recorded as sent, a dismissed candidate and an unknown final report
+/// deadline are not reminded. Call it in the transaction that queues the reminders.
+pub(crate) async fn due_reminders(
+    database: &impl ConnectionTrait,
+    now: DateTime<Utc>,
+) -> Result<Vec<Reminder>> {
+    let mut reminders = Vec::new();
+    let undismissed =
+        Condition::all().add(reporting_candidates::Column::State.ne(State::Dismissed.as_str()));
+    for (model, project) in tracked(database, undismissed).await? {
+        if steps_to_remind(&model, now).is_empty() {
+            continue;
+        }
+        // Read again under the lock: a change since the query may have moved the deadline, and
+        // marking the old one would lose the reminder of the new one.
+        let Some(model) = locked(database, model.id).await? else {
+            continue;
+        };
+        let steps = steps_to_remind(&model, now);
+        if steps.is_empty() {
+            continue;
+        }
+        let mut active: reporting_candidates::ActiveModel = model.into();
+        let reminded_at = Some(now.fixed_offset());
+        for step in &steps {
+            match step {
+                Step::EarlyWarning => active.early_warning_reminded_at = Set(reminded_at),
+                Step::Notification => active.notification_reminded_at = Set(reminded_at),
+                Step::FinalReport => active.final_report_reminded_at = Set(reminded_at),
+            }
+        }
+        let candidate = Candidate::new(active.update(database).await?, &project);
+        for step in steps {
+            reminders.push(Reminder {
+                organization_id: project.organization_id,
+                candidate: candidate.clone(),
+                reason: Reason::Due(step),
+            });
+        }
+    }
+    Ok(reminders)
 }
 
 /// One field of a pre-filled report.
