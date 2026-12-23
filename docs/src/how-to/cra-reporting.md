@@ -33,8 +33,9 @@ You need the member role or higher.
 3. Decide:
    - If a report is due, enter the time when the organization became aware of the
      vulnerability and select **Confirm: a report is due**. Enter the time in UTC, not your local
-     time: the hint shows the current UTC time. Leave the time empty to use the detection time. A
-     time after the detection time needs a reason.
+     time: the hint shows the current UTC time. Leave the time empty to use the detection time.
+     A later time needs a reason. After a reopening, a time recorded before, if there is
+     one, replaces the detection time in both cases.
    - If no report is due, enter the reason and select **Dismiss**. For example, the affected
      version is not made available on the EU market.
 

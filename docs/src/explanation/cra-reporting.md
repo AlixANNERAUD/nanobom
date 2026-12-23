@@ -77,10 +77,10 @@ it when confirming the candidate:
   marked *provisional*, because the obligation may already run. nanobom does not use the day a
   list added the CVE: that day says when the exploitation became known, not when the
   manufacturer learned of it. The evidence shows that day, to help a person set the time.
-- **Confirmed**: the deadlines count from the time of awareness. It is the detection time by
-  default. Set an earlier time when the organization knew before, for example from a security
-  advisory. A later time, and any later change, needs a reason, and the history keeps both
-  times.
+- **Confirmed**: the deadlines count from the time of awareness. By default it is
+  the time recorded before a dismissal, or else the detection time. Set an earlier time when the
+  organization knew before, for example from a security advisory. A later time, and any change
+  after the confirmation, needs a reason, and the history keeps both times.
 - **Dismissed**: no report is due. The reason is mandatory. A dismissed candidate has no
   deadlines. A member can reopen it with a reason, and the deadlines then count again from the
   recorded time of awareness.

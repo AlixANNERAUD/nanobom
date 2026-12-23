@@ -63,7 +63,7 @@ recorded as sent.
 
 | Action | From state | Fields | Result |
 | --- | --- | --- | --- |
-| Confirm | `candidate` | Time of awareness (empty: the time recorded before a dismissal, or else the detection time; not in the future), reason (required when the time is after the detection time) | `confirmed` |
+| Confirm | `candidate` | Time of awareness (empty: the time recorded before a dismissal, or else the detection time; not in the future), reason (required when the time is after the one that an empty field uses) | `confirmed` |
 | Dismiss | `candidate`, `confirmed` | Reason (required) | `dismissed`; the times and reports stay |
 | Reopen | `dismissed` | Reason (required) | `candidate`; a recorded time of awareness stays the start of the deadlines |
 | Change the time of awareness | `confirmed` | Time (not in the future), reason (required) | The deadlines move |
