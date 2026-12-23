@@ -744,13 +744,14 @@
       "one": "Reporting turned on; {count} candidate detected.",
       "other": "Reporting turned on; {count} candidates detected."
     },
-    "reporting_disabled": "Reporting turned off; existing candidates stay."
+    "reporting_disabled": "Reporting turned off; existing candidates stay.",
+    "invalid_switch": "Choose to turn reporting on or off."
   },
   "reporting": {
     "title": "CRA reporting",
     "candidate_title": "Reporting candidate",
     "enabled": "Reporting is on: nanobom detects actively exploited vulnerabilities in the products of this organization after each run.",
-    "disabled": "Reporting is off: nanobom detects no new candidates. Administrators can turn it on.",
+    "disabled": "Reporting is off: nanobom detects no new candidates. Admins and owners can turn it on.",
     "introduction": "Under Article 14 of the EU Cyber Resilience Act, a manufacturer notifies each actively exploited vulnerability in its product: an early warning within 24 hours of becoming aware of it, a vulnerability notification within 72 hours, and a final report within 14 days after a corrective or mitigating measure is available. nanobom prepares the reports; a person sends them on the single reporting platform.",
     "turn_on": "Turn reporting on",
     "turn_off": "Turn reporting off",

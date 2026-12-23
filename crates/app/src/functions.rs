@@ -1836,7 +1836,18 @@ pub async fn set_reporting(organization: String, enabled: String) -> Result<(), 
     let actor = actor().await?;
     let database = &context()?.database;
     let fallback = format!("/organizations/{organization}/reporting");
-    let enabled = enabled == "true";
+    // Only the two values of the switch: a missing or damaged field changes nothing.
+    let enabled = match enabled.as_str() {
+        "true" => true,
+        "false" => false,
+        _ => {
+            back(
+                Err(crate::t!("notices.invalid_switch").to_owned()),
+                &fallback,
+            );
+            return Ok(());
+        }
+    };
     let result = match organizations::find(database, &actor, &organization).await {
         Ok(organization) => reporting::set_enabled(database, &actor, organization.id, enabled)
             .await

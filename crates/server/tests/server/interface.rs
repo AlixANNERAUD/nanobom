@@ -3749,6 +3749,11 @@ async fn reporting_candidates_are_listed_and_shown() {
         "{}",
         location(&response)
     );
+    // A value other than the switch's two changes nothing.
+    let response = alice
+        .submit(page, "set_reporting", "organization=acme&enabled=yes")
+        .await;
+    assert!(location(&response).contains("error="));
     let html = alice.page(page).await;
     assert!(html.contains("Reporting is on"));
     assert!(html.contains("Turn reporting off"));

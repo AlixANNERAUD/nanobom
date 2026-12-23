@@ -744,13 +744,14 @@
       "one": "Signalement activé ; {count} candidat détecté.",
       "other": "Signalement activé ; {count} candidats détectés."
     },
-    "reporting_disabled": "Signalement désactivé ; les candidats existants restent."
+    "reporting_disabled": "Signalement désactivé ; les candidats existants restent.",
+    "invalid_switch": "Choisissez d’activer ou de désactiver le signalement."
   },
   "reporting": {
     "title": "Signalement CRA",
     "candidate_title": "Candidat au signalement",
     "enabled": "Le signalement est activé : nanobom détecte après chaque analyse les vulnérabilités activement exploitées dans les produits de cette organisation.",
-    "disabled": "Le signalement est désactivé : nanobom ne détecte aucun nouveau candidat. Les administrateurs peuvent l’activer.",
+    "disabled": "Le signalement est désactivé : nanobom ne détecte aucun nouveau candidat. Les administrateurs et les propriétaires de l’organisation peuvent l’activer.",
     "introduction": "Selon l’article 14 du règlement européen sur la cyberrésilience, un fabricant notifie chaque vulnérabilité activement exploitée dans son produit : une alerte précoce dans les 24 heures après en avoir pris connaissance, une notification de vulnérabilité dans les 72 heures, et un rapport final dans les 14 jours après qu’une mesure corrective ou d’atténuation est disponible. nanobom prépare les rapports ; une personne les envoie sur la plateforme unique de signalement.",
     "turn_on": "Activer le signalement",
     "turn_off": "Désactiver le signalement",
