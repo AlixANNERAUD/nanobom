@@ -221,7 +221,8 @@ pub async fn disable(
 }
 
 /// Whether the CSAF provider of `instance` ([`crate::csaf_provider`]) lists a project; `false`
-/// while its public page is off or its organization has another publisher. Requires [`Permission::ManageProjects`], like [`key`].
+/// while its public page is off or its organization has a publisher with another namespace.
+/// Requires [`Permission::ManageProjects`], like [`key`].
 pub async fn csaf_listed(
     database: &impl ConnectionTrait,
     actor: &Actor,

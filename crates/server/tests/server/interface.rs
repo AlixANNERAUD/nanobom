@@ -1549,6 +1549,77 @@ async fn stale_projects_are_flagged() {
 }
 
 #[tokio::test]
+async fn organizations_set_their_csaf_publisher() {
+    let server = server(&["--csaf-publisher-name", "Example Hosting"]).await;
+    let owner = local_user(&server.database, "alice", PASSWORD).await;
+    let organization = organizations::create(&server.database, &owner, "acme", "Acme")
+        .await
+        .unwrap();
+    let project = projects::create(&server.database, &owner, organization.id, "web", "Web")
+        .await
+        .unwrap();
+    nanobom_domain::public_pages::enable(&server.database, &owner, project.id)
+        .await
+        .unwrap();
+    let alice = Browser::sign_in(&server, "alice").await;
+    let page = "/organizations/acme/settings";
+    let project_page = "/organizations/acme/projects/web";
+    let list = "organization=acme&project=web";
+    alice
+        .submit(project_page, "list_in_csaf_provider", list)
+        .await;
+
+    // The publisher of the instance applies until the organization sets its own.
+    let html = alice.page(page).await;
+    assert!(
+        html.contains("action=\"/api/save_csaf_publisher\""),
+        "{html}"
+    );
+    assert!(html.contains("Example Hosting"), "{html}");
+
+    let save = |form: &'static str| {
+        let alice = &alice;
+        async move { location(&alice.submit(page, "save_csaf_publisher", form).await) }
+    };
+    let saved = "organization=acme&name=Acme+Security&namespace=https%3A%2F%2Facme.example%2F";
+    let location = save(saved).await;
+    assert!(
+        location.contains("1%20project%20left%20the%20CSAF%20provider"),
+        "{location}"
+    );
+    let location = save(saved).await;
+    assert!(
+        location.contains("notice=CSAF%20publisher%20saved."),
+        "{location}"
+    );
+    let html = alice.page(page).await;
+    assert!(html.contains("value=\"Acme Security\""), "{html}");
+    assert!(html.contains("value=\"https://acme.example\""), "{html}");
+
+    // The provider of the instance refuses another publisher, and says why.
+    let response = alice
+        .submit(project_page, "list_in_csaf_provider", list)
+        .await;
+    let location = self::location(&response);
+    assert!(location.contains("error="), "{location}");
+    assert!(
+        location.contains("distributes%20only%20documents%20of%20the%20publisher"),
+        "{location}"
+    );
+
+    // One field alone is refused and changes nothing; both empty return to the instance's.
+    let location = save("organization=acme&name=Acme&namespace=").await;
+    assert!(location.contains("error="), "{location}");
+    assert!(alice.page(page).await.contains("value=\"Acme Security\""));
+    let location = save("organization=acme&name=&namespace=").await;
+    assert!(
+        location.contains("uses%20the%20CSAF%20publisher%20of%20the%20instance"),
+        "{location}"
+    );
+    assert!(!alice.page(page).await.contains("Acme Security"));
+}
+
+#[tokio::test]
 async fn license_policies_are_edited_and_violations_shown() {
     let server = server(&[]).await;
     let owner = local_user(&server.database, "alice", PASSWORD).await;

@@ -21,6 +21,7 @@ Each member of an organization has one of four roles, each including the ones be
 | Create and revoke API tokens, upload or read; see and renew each project's [upload token](upload-api.md#the-projects-upload-token) | | | ✓ | ✓ |
 | Configure the webhook and email notifications, send a test email | | | ✓ | ✓ |
 | Change the [license policy](license-policy.md) | | | ✓ | ✓ |
+| Change the [CSAF publisher](csaf.md#publisher) of the organization | | | ✓ | ✓ |
 | Turn [CRA reporting](cra-reporting.md) on or off | | | ✓ | ✓ |
 | Rename the organization | | | ✓ | ✓ |
 | Grant and remove the owner role | | | | ✓ |

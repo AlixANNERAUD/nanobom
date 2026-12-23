@@ -85,7 +85,7 @@ emails still waiting for a retry.
 
 | Variable | Flag | Default | |
 | --- | --- | --- | --- |
-| `NANOBOM_CSAF_PUBLISHER_NAME` | `--csaf-publisher-name` | The host of `NANOBOM_PUBLIC_URL` | The publisher's name in [CSAF documents](csaf.md) and in the provider metadata, such as the name of your company. A blank name stops the server at startup. |
+| `NANOBOM_CSAF_PUBLISHER_NAME` | `--csaf-publisher-name` | The host of `NANOBOM_PUBLIC_URL` | The publisher's name in [CSAF documents](csaf.md) and in the provider metadata, such as the name of your company. An organization can [set its own publisher](csaf.md#publisher). A blank name stops the server at startup. |
 | `NANOBOM_CSAF_PUBLISHER_NAMESPACE` | `--csaf-publisher-namespace` | `NANOBOM_PUBLIC_URL` without its path | The publisher's namespace: an http or https URL that identifies the publisher, such as the company's website. Another URL stops the server at startup. Documents give it without a trailing slash. CSAF tools tell publishers apart by it: keep it once documents are published. |
 | `NANOBOM_CSAF_LIST_ON_AGGREGATORS` | `--csaf-list-on-aggregators` | `false` | With `true`, the [provider metadata](csaf.md#provider-structure) lets CSAF aggregators list the provider (`list_on_CSAF_aggregators`). |
 | `NANOBOM_CSAF_MIRROR_ON_AGGREGATORS` | `--csaf-mirror-on-aggregators` | `false` | With `true`, the provider metadata lets CSAF aggregators mirror its documents (`mirror_on_CSAF_aggregators`). |

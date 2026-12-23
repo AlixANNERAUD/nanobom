@@ -35,7 +35,7 @@ The public document has the headers and the `404` of the other public page docum
 | `document.csaf_version` | `2.0` |
 | `document.lang` | `en` |
 | `document.title` | `Vulnerability status of {project name} {version name}` |
-| `document.publisher` | Category `vendor`, the name and namespace of the [configuration](#configuration) |
+| `document.publisher` | Category `vendor`, the name and namespace of the [publisher](#publisher) |
 | `document.distribution` | Public documents only: `tlp.label` `WHITE`. Members' documents have no label |
 | `document.notes` | A summary, the meaning of the statuses, and the last day of support when the version has an [end of support](versions.md#support-period) |
 | `document.tracking` | See [Tracking](#tracking) |
@@ -95,7 +95,7 @@ same:
 - a change to an OSV record (summary, score);
 - a new name of the project or the version, a new end of support, or a version made inactive or
   active;
-- a change to the publisher options;
+- a change to the publisher of the organization or of the instance;
 - in members' documents, an upgrade of nanobom.
 
 ## Provider structure
@@ -103,7 +103,9 @@ same:
 The provider serves the public documents of the **active versions** of the projects whose
 public page is on and **listed in the CSAF provider** ([Publish CSAF
 advisories](../how-to/csaf.md)). While no project is listed, every path below is a `404`. A
-version that turns inactive leaves the provider: its document is no longer listed or served.
+version that turns inactive leaves the provider: its document is no longer listed or served. The
+projects of an organization whose publisher has another namespace than the instance are never in
+the provider ([Publisher](#publisher)).
 
 | Path (after `NANOBOM_PUBLIC_URL`) | Content |
 | --- | --- |
@@ -125,7 +127,7 @@ The provider metadata:
 | `last_updated` | The latest `current_release_date` of the documents; `1970-01-01T00:00:00Z` when the listed projects have no active version |
 | `list_on_CSAF_aggregators`, `mirror_on_CSAF_aggregators` | `false`, unless `NANOBOM_CSAF_LIST_ON_AGGREGATORS` or `NANOBOM_CSAF_MIRROR_ON_AGGREGATORS` is `true` ([Configuration](configuration.md#csaf)) |
 | `metadata_version` | `2.0` |
-| `publisher` | As in the documents |
+| `publisher` | The [publisher](#publisher) of the instance |
 | `role` | `csaf_provider` |
 
 Responses are `Cache-Control: public, max-age=300` and `X-Content-Type-Options: nosniff`.
@@ -166,10 +168,24 @@ Documents are not signed: there are no OpenPGP signatures (`.asc`, requirements 
 other two requirements of a trusted provider, so the instance is not one. There is no ROLIE feed (15 to 17), which the
 directory distribution makes optional.
 
-## Configuration
+## Publisher
 
-The publisher of every document and of the provider metadata comes from
-`NANOBOM_CSAF_PUBLISHER_NAME` and `NANOBOM_CSAF_PUBLISHER_NAMESPACE`
-([Configuration](configuration.md#csaf)): by default, the host and the origin of
-`NANOBOM_PUBLIC_URL`. Its category is always `vendor`. An instance has **one publisher for all
-its organizations**: every listed project is published under that name.
+| Publisher | Set by | Used for |
+| --- | --- | --- |
+| Of the instance | `NANOBOM_CSAF_PUBLISHER_NAME` and `NANOBOM_CSAF_PUBLISHER_NAMESPACE` ([Configuration](configuration.md#csaf)); by default, the host and the origin of `NANOBOM_PUBLIC_URL` | The provider metadata, and the documents of the organizations without their own publisher |
+| Of an organization | The **CSAF publisher** section of the organization settings, by its administrators and owners | The documents of the organization |
+
+The category is always `vendor`. The name has at most 200 characters. The namespace is an http or
+https URL of at most 500 characters, without a user name or a password, and is stored without a
+trailing slash. nanobom does not check that an organization owns the namespace that it sets.
+
+The provider distributes only documents with the namespace of the instance. An organization with
+the same namespace and another name stays in the provider. When an organization saves a different
+namespace, its projects are removed from the provider at once, and listing one is refused. They
+are not listed again by themselves when the organization returns to the namespace of the instance.
+When the namespace of the instance changes, an organization that set the old one leaves the
+provider until the two are equal again: its listed projects then return without a new listing. To
+prevent this, turn off their public pages.
+
+CSAF tools identify a document by its namespace and its `tracking.id`. Do not use one namespace on
+two instances: their identifiers can be equal.

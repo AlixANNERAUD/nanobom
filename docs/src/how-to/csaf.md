@@ -42,9 +42,23 @@ NANOBOM_CSAF_PUBLISHER_NAMESPACE=https://www.acme.example
 
 Restart nanobom. Choose the namespace once: CSAF tools use it to tell publishers apart.
 
-The instance has one publisher for all its organizations. A CSAF provider distributes only the
-documents of its own publisher, so on an instance shared by several companies, list only the
-projects of the company that you set here.
+This is the publisher of the instance. It applies to every organization that does not set its own.
+
+### Set the publisher of an organization
+
+On an instance shared by several companies, give each organization its own publisher:
+
+1. Open the settings of the organization.
+2. In the **CSAF publisher** section, enter the name of the company and its website.
+3. Select **Save publisher**.
+
+The CSAF documents of the organization, from the API and from the public pages, now name this
+publisher. To return to the publisher of the instance, empty both fields and save.
+
+A CSAF provider distributes only the documents of its own publisher. When the website differs from
+the namespace of the instance, the projects of the organization leave the CSAF provider of the
+instance, and you cannot list them there. Give the documents through the
+[public page](public-page.md) or the API.
 
 ## List a project in the CSAF provider
 

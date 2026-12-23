@@ -670,7 +670,12 @@
     "licenses_hint": "Identifiants de licence SPDX (https://spdx.org/licenses), sans tenir compte de la casse, ou noms LicenseRef-…, séparés par des espaces, des virgules ou des retours à la ligne. L’enregistrement remplace toutes les listes.",
     "licenses_unlisted": "Licences non listées",
     "licenses_unknown": "Licences inconnues",
-    "save_license_policy": "Enregistrer la politique"
+    "save_license_policy": "Enregistrer la politique",
+    "csaf_publisher_title": "Éditeur CSAF",
+    "csaf_publisher_description": "L’éditeur des documents CSAF de cette organisation. Laissez les deux champs vides pour utiliser l’éditeur de l’instance : {name}, {namespace}. Le fournisseur CSAF de l’instance ne diffuse que les documents qui ont son propre espace de noms : enregistrer un autre espace de noms en retire les projets de cette organisation.",
+    "csaf_publisher_name": "Nom",
+    "csaf_publisher_namespace": "Espace de noms (URL, par exemple votre site web)",
+    "save_csaf_publisher": "Enregistrer l’éditeur"
   },
   "administration": {
     "title": "Administration",
@@ -773,6 +778,12 @@
     "administrator_updated": "Droits d’administration mis à jour.",
     "password_changed": "Mot de passe modifié.",
     "license_policy_saved": "Politique de licences enregistrée.",
+    "csaf_publisher_saved": "Éditeur CSAF enregistré.",
+    "csaf_publisher_removed": "L’organisation utilise l’éditeur CSAF de l’instance.",
+    "csaf_publisher_unlisted": {
+      "one": "Éditeur CSAF enregistré. {count} projet a quitté le fournisseur CSAF de l’instance.",
+      "other": "Éditeur CSAF enregistré. {count} projets ont quitté le fournisseur CSAF de l’instance."
+    },
     "version_latest": "Version marquée comme dernière.",
     "version_inactive": "Version rendue inactive.",
     "version_active": "Version rendue active ; une analyse a démarré pour la vérifier.",
