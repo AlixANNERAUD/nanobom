@@ -119,7 +119,7 @@ For SPDX 3, the elements are in `@graph`:
 
 ```sh
 jq '{context: .["@context"],
-     graph: (.["@graph"] | length),
+     graph: (.["@graph"] | if type == "array" then length else null end),
      packages: ([.["@graph"][]? | select(.type == "software_Package")] | length),
      without_purl: ([.["@graph"][]?
                      | select(.type == "software_Package")
@@ -128,8 +128,9 @@ jq '{context: .["@context"],
                     | length)}' sbom.spdx3.json
 ```
 
-The `@context` must name version 3.0.0 or 3.0.1. `without_purl` counts the packages nanobom will
-not be able to check, including the package the document describes.
+The `@context` must name version 3.0.0 or 3.0.1, and `graph` must not be `null`: nanobom refuses a
+document without an `@graph`. `without_purl` counts the packages nanobom will not be able to
+check, including the package the document describes.
 
 ## Check what nanobom received
 

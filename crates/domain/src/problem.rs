@@ -64,6 +64,8 @@ pub enum Problem {
     UnsupportedSpdxVersion { version: String },
     InvalidCycloneDx { detail: String },
     InvalidSpdx { detail: String },
+    Spdx3WithoutGraph,
+    Spdx3EmbeddedElement { property: String },
     VexNotJson { detail: String },
     VexNotCycloneDx,
     UnsupportedVexVersion { version: String },
@@ -220,6 +222,18 @@ impl Problem {
                 output,
                 "{}",
                 t!("problems.invalid_spdx", detail = detail, locale = locale)
+            ),
+            P::Spdx3WithoutGraph => {
+                output.write_str(t!("problems.spdx3_without_graph", locale = locale))
+            }
+            P::Spdx3EmbeddedElement { property } => write!(
+                output,
+                "{}",
+                t!(
+                    "problems.spdx3_embedded_element",
+                    property = property,
+                    locale = locale
+                )
             ),
             P::VexNotJson { detail } => write!(
                 output,

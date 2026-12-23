@@ -177,7 +177,9 @@ pub struct DependencyEdge {
 /// specific message for XML, SPDX tag-value and SPDX RDF), neither CycloneDX nor SPDX, a
 /// specification version outside [`SUPPORTED_SPECIFICATION_VERSIONS`],
 /// [`SUPPORTED_SPDX_VERSIONS`] or [`SUPPORTED_SPDX3_VERSIONS`], or a document that does not
-/// follow it. Values of the document echoed in a message are cut to 200 characters.
+/// follow it. An SPDX 3 document without a `@graph`, or that writes an element where an
+/// identifier belongs, is refused: reading it would give an empty inventory that looks like a
+/// valid one. Values of the document echoed in a message are cut to 200 characters.
 ///
 /// CycloneDX documents are deserialized once, straight into the model of their specification
 /// version, to keep memory use low on large SBOMs; nested components are flattened. The

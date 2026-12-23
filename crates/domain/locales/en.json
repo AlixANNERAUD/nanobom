@@ -26,6 +26,8 @@
     "unsupported_spdx_version": "unsupported SPDX version \"{version}\"; supported versions are {supported}, in JSON",
     "invalid_cyclonedx": "invalid CycloneDX document: {detail}",
     "invalid_spdx": "invalid SPDX document: {detail}",
+    "spdx3_without_graph": "the SPDX 3 document has no @graph list: nanobom reads the elements of a JSON-LD document only from that list, so write every element in it",
+    "spdx3_embedded_element": "the SPDX 3 document writes an element inside the property {property}: nanobom reads only identifiers there, so move the element to the @graph list and write its spdxId in the property",
     "vex_not_json": "the VEX document is not valid JSON: {detail}",
     "vex_not_cyclonedx": "the VEX document must be a CycloneDX JSON document (bomFormat \"CycloneDX\")",
     "unsupported_vex_version": "unsupported CycloneDX version \"{version}\" for a VEX document; supported versions are {supported}",

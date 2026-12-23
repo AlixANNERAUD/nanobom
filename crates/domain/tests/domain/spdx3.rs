@@ -2,7 +2,7 @@
 
 use std::{sync::mpsc, thread, time::Duration};
 
-use nanobom_domain::{documents::SPDX_MEDIA_TYPE, inventory};
+use nanobom_domain::{documents::SPDX_MEDIA_TYPE, error::Error, inventory, problem::Problem};
 use serde_json::{Value, json};
 
 const BASE: &str = "https://example.org/spdx/web-1.0";
@@ -191,6 +191,13 @@ fn a_malformed_graph_is_an_invalid_document() {
     );
 }
 
+fn problem(document: &Value) -> Problem {
+    match inventory::parse(document.to_string().as_bytes()) {
+        Err(Error::Invalid(problem)) => problem,
+        other => panic!("expected a problem, got {other:?}"),
+    }
+}
+
 /// A document whose graph is `elements`, preceded by a document that has `urn:root` as root.
 fn graph(elements: Vec<Value>) -> Value {
     let mut graph = vec![
@@ -217,6 +224,73 @@ fn edges(sbom: &inventory::ParsedSbom) -> Vec<(Option<&str>, &str)> {
         .iter()
         .map(|edge| (edge.parent.as_deref(), edge.child.as_str()))
         .collect()
+}
+
+#[test]
+fn a_document_without_a_graph_is_refused_and_not_read_as_empty() {
+    let without = json!({"@context": CONTEXT});
+    assert_eq!(problem(&without), Problem::Spdx3WithoutGraph);
+    let null = json!({"@context": CONTEXT, "@graph": null});
+    assert_eq!(problem(&null), Problem::Spdx3WithoutGraph);
+    // An empty graph is a valid document with no component.
+    let empty = json!({"@context": CONTEXT, "@graph": []});
+    assert!(parse(&empty).components.is_empty());
+    assert!(
+        Problem::Spdx3WithoutGraph.to_string().contains("@graph"),
+        "{}",
+        Problem::Spdx3WithoutGraph
+    );
+}
+
+#[test]
+fn an_element_written_where_an_identifier_belongs_is_refused() {
+    let embedded = json!({"type": "software_Package", "spdxId": "urn:lib", "name": "lib"});
+    let cases = [
+        (
+            "rootElement",
+            json!({"type": "SpdxDocument", "spdxId": "urn:other", "rootElement": [embedded]}),
+        ),
+        (
+            "element",
+            json!({"type": "Bom", "spdxId": "urn:bom", "element": embedded}),
+        ),
+        (
+            "from",
+            json!({"type": "Relationship", "relationshipType": "dependsOn",
+                   "from": embedded, "to": ["urn:root"]}),
+        ),
+        (
+            "to",
+            json!({"type": "Relationship", "relationshipType": "dependsOn",
+                   "from": "urn:root", "to": [embedded]}),
+        ),
+        (
+            "subject",
+            json!({"type": "Annotation", "spdxId": "urn:note", "subject": embedded}),
+        ),
+        (
+            "security_assessedElement",
+            json!({"type": "security_VexFixedVulnAssessmentRelationship",
+                   "security_assessedElement": embedded}),
+        ),
+    ];
+    for (property, element) in cases {
+        let found = problem(&graph(vec![element]));
+        assert_eq!(
+            found,
+            Problem::Spdx3EmbeddedElement {
+                property: property.to_owned()
+            }
+        );
+        assert!(found.to_string().contains(property), "{found}");
+    }
+    // The creation information may be embedded, and is not read here.
+    let sbom = parse(&graph(vec![json!({
+        "type": "software_Package", "spdxId": "urn:lib", "name": "lib",
+        "software_packageUrl": "pkg:cargo/lib@1.0.0",
+        "creationInfo": {"type": "CreationInfo", "created": "2026-12-01T10:00:00Z"}
+    })]));
+    assert_eq!(sbom.components.len(), 1);
 }
 
 #[test]
