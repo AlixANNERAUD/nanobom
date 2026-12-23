@@ -294,6 +294,19 @@ fn an_element_written_where_an_identifier_belongs_is_refused() {
 }
 
 #[test]
+fn entries_of_the_graph_that_are_not_objects_are_ignored() {
+    // A list would be read as the fields of an element, in order: type, then `spdxId`.
+    let document = graph(vec![
+        json!(["software_Package", "urn:list"]),
+        json!("software_Package"),
+        package("urn:lib", Some("pkg:cargo/lib@1.0.0")),
+    ]);
+    let sbom = parse(&document);
+    assert_eq!(sbom.components.len(), 1);
+    assert_eq!(sbom.skipped_count, 0);
+}
+
+#[test]
 fn a_relationship_has_one_origin() {
     let document = graph(vec![
         package("urn:lib", Some("pkg:cargo/lib@1.0.0")),
@@ -403,6 +416,21 @@ fn root_packages_that_share_an_identifier_are_one_root() {
 }
 
 #[test]
+fn only_the_special_elements_of_spdx_stand_for_none() {
+    let link = |to: &str| {
+        let document = graph(vec![
+            package("urn:lib", Some("pkg:cargo/lib@1.0.0")),
+            package(to, Some("pkg:cargo/dep@1.0.0")),
+            relationship("dependsOn", json!("urn:lib"), json!([to])),
+        ]);
+        parse(&document).dependencies.len()
+    };
+    assert_eq!(link("https://example.org/NoneElement"), 1);
+    assert_eq!(link("https://spdx.org/rdf/3.0.1/terms/Core/NoneElement"), 0);
+    assert_eq!(link("NoAssertionElement"), 0);
+}
+
+#[test]
 fn a_long_identifier_is_not_read_again_for_each_target() {
     let long = "x".repeat(1024 * 1024);
     let document = graph(vec![
@@ -449,6 +477,132 @@ fn elements_that_share_an_identifier_do_not_repeat_its_relationships() {
     ));
     // Packages with one package URL are one component.
     assert_eq!(licenses(&parse_in_time(&graph(elements))), [None]);
+}
+
+#[test]
+fn a_lifecycle_scoped_relationship_is_a_dependency() {
+    let mut scoped = relationship("dependsOn", json!("urn:lib"), json!(["urn:dep"]));
+    scoped["type"] = json!("LifecycleScopedRelationship");
+    scoped["scope"] = json!("build");
+    let document = graph(vec![
+        package("urn:lib", Some("pkg:cargo/lib@1.0.0")),
+        package("urn:dep", Some("pkg:cargo/dep@1.0.0")),
+        relationship("dependsOn", json!("urn:root"), json!(["urn:lib"])),
+        scoped,
+    ]);
+    assert_eq!(
+        edges(&parse(&document)),
+        [
+            (None, "pkg:cargo/lib@1.0.0"),
+            (Some("pkg:cargo/lib@1.0.0"), "pkg:cargo/dep@1.0.0"),
+        ]
+    );
+}
+
+#[test]
+fn contains_links_two_packages_and_the_project_contains_without_depending() {
+    let document = graph(vec![
+        package("urn:lib", Some("pkg:cargo/lib@1.0.0")),
+        package("urn:dep", Some("pkg:cargo/dep@1.0.0")),
+        // The project contains every package, which says nothing about its dependencies.
+        relationship("contains", json!("urn:root"), json!(["urn:lib", "urn:dep"])),
+        relationship("contains", json!("urn:lib"), json!(["urn:dep"])),
+    ]);
+    assert_eq!(
+        edges(&parse(&document)),
+        [(Some("pkg:cargo/lib@1.0.0"), "pkg:cargo/dep@1.0.0")]
+    );
+}
+
+#[test]
+fn the_root_of_a_software_bom_is_the_project() {
+    let document = json!({
+        "@context": CONTEXT,
+        "@graph": [
+            {"type": "SpdxDocument", "spdxId": "urn:doc", "rootElement": ["urn:sbom"]},
+            {"type": "software_Sbom", "spdxId": "urn:sbom", "rootElement": ["urn:root"]},
+            package("urn:root", Some("pkg:cargo/app@1.0.0")),
+            package("urn:lib", Some("pkg:cargo/lib@1.0.0")),
+            package("urn:dep", Some("pkg:cargo/dep@1.0.0")),
+            relationship("dependsOn", json!("urn:root"), json!(["urn:lib"])),
+            relationship("dependsOn", json!("urn:lib"), json!(["urn:dep"])),
+        ]
+    });
+    let sbom = parse(&document);
+    assert_eq!(sbom.components.len(), 2);
+    assert_eq!(
+        edges(&sbom),
+        [
+            (None, "pkg:cargo/lib@1.0.0"),
+            (Some("pkg:cargo/lib@1.0.0"), "pkg:cargo/dep@1.0.0"),
+        ]
+    );
+}
+
+#[test]
+fn an_identifier_given_to_two_packages_is_ambiguous() {
+    let document = graph(vec![
+        package("urn:twin", Some("pkg:cargo/one@1.0.0")),
+        package("urn:twin", Some("pkg:cargo/two@1.0.0")),
+        package("urn:lib", Some("pkg:cargo/lib@1.0.0")),
+        relationship("dependsOn", json!("urn:lib"), json!(["urn:twin"])),
+    ]);
+    let sbom = parse(&document);
+    assert_eq!(sbom.components.len(), 3);
+    assert!(sbom.dependencies.is_empty());
+    assert!(sbom.dependencies_partial);
+}
+
+#[test]
+fn references_to_missing_elements_and_cycles_are_harmless() {
+    let document = graph(vec![
+        package("urn:a", Some("pkg:cargo/a@1.0.0")),
+        package("urn:b", Some("pkg:cargo/b@1.0.0")),
+        relationship(
+            "dependsOn",
+            json!("urn:root"),
+            json!(["urn:a", "urn:missing"]),
+        ),
+        relationship("dependsOn", json!("urn:a"), json!(["urn:b"])),
+        relationship("dependsOn", json!("urn:b"), json!(["urn:a"])),
+        relationship("dependsOn", json!("urn:missing"), json!(["urn:b"])),
+    ]);
+    assert_eq!(
+        edges(&parse(&document)),
+        [
+            (None, "pkg:cargo/a@1.0.0"),
+            (Some("pkg:cargo/a@1.0.0"), "pkg:cargo/b@1.0.0"),
+            (Some("pkg:cargo/b@1.0.0"), "pkg:cargo/a@1.0.0"),
+        ]
+    );
+}
+
+#[test]
+fn blank_nodes_identify_elements_without_a_spdx_id() {
+    let document = json!({
+        "@context": CONTEXT,
+        "@graph": [
+            {"type": "SpdxDocument", "spdxId": "urn:doc", "rootElement": ["_:root"]},
+            {"type": "software_Package", "@id": "_:root", "name": "app"},
+            {"type": "software_Package", "@id": "_:lib", "name": "lib",
+             "software_packageUrl": "pkg:cargo/lib@1.0.0"},
+            {"type": "software_Package", "@id": "_:dep", "name": "dep",
+             "software_packageUrl": "pkg:cargo/dep@1.0.0"},
+            {"type": "Relationship", "@id": "_:link", "relationshipType": "dependsOn",
+             "from": "_:root", "to": ["_:lib"]},
+            {"type": "Relationship", "@id": "_:link2", "relationshipType": "dependsOn",
+             "from": "_:lib", "to": ["_:dep"]},
+        ]
+    });
+    let sbom = parse(&document);
+    assert_eq!(sbom.components.len(), 2);
+    assert_eq!(
+        edges(&sbom),
+        [
+            (None, "pkg:cargo/lib@1.0.0"),
+            (Some("pkg:cargo/lib@1.0.0"), "pkg:cargo/dep@1.0.0"),
+        ]
+    );
 }
 
 #[test]
@@ -572,4 +726,53 @@ fn a_concluded_licence_that_cannot_be_read_gives_no_licence() {
             "{absent}"
         );
     }
+}
+
+/// `NONE` as a leaf says that a package has no dependency: it is no path through the package.
+#[test]
+fn a_package_without_dependencies_does_not_make_the_graph_partial() {
+    let document = graph(vec![
+        // `urn:lib` has no package URL, so nanobom skips it.
+        package("urn:lib", None),
+        package("urn:dep", Some("pkg:cargo/dep@1.0.0")),
+        relationship(
+            "dependsOn",
+            json!("urn:root"),
+            json!(["urn:lib", "urn:dep"]),
+        ),
+        relationship(
+            "dependsOn",
+            json!("urn:lib"),
+            json!(["https://spdx.org/rdf/3.0.1/terms/Core/NoneElement"]),
+        ),
+    ]);
+    assert!(!parse(&document).dependencies_partial);
+    // A skipped package that leads to a component loses a path.
+    let lost = graph(vec![
+        package("urn:lib", None),
+        package("urn:dep", Some("pkg:cargo/dep@1.0.0")),
+        relationship("dependsOn", json!("urn:root"), json!(["urn:lib"])),
+        relationship("dependsOn", json!("urn:lib"), json!(["urn:dep"])),
+    ]);
+    assert!(parse(&lost).dependencies_partial);
+}
+
+#[test]
+fn a_repeated_property_keeps_the_last_text_and_all_the_entries() {
+    let document = format!(
+        r#"{{"@context": "{CONTEXT}", "@graph": [
+            {{"type": "software_Package", "spdxId": "urn:a", "name": "a",
+              "software_packageUrl": "pkg:cargo/old@1.0.0",
+              "software_packageUrl": "pkg:cargo/a@1.0.0"}},
+            {{"type": "software_Package", "spdxId": "urn:b", "name": "b",
+              "software_packageUrl": "pkg:cargo/b@1.0.0"}},
+            {{"type": "Relationship", "relationshipType": "dependsOn", "from": "urn:a",
+              "to": ["urn:b"], "to": []}}
+        ]}}"#
+    );
+    let sbom = inventory::parse(document.as_bytes()).unwrap();
+    assert_eq!(
+        edges(&sbom),
+        [(Some("pkg:cargo/a@1.0.0"), "pkg:cargo/b@1.0.0")]
+    );
 }
