@@ -2801,7 +2801,7 @@
             "items": {
               "$ref": "#/components/schemas/ReportingFinding"
             },
-            "description": "The findings that affect the product now. Empty when they were all fixed or justified since detection; the candidate stays."
+            "description": "The findings that affect the product now, in an active version. Empty when they were all fixed or justified, or their versions made inactive, since detection; the candidate stays."
           },
           "events": {
             "type": "array",

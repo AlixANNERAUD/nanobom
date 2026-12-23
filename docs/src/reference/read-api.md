@@ -1,9 +1,10 @@
 # Read API
 
 The read API returns what nanobom knows as JSON: organizations, projects, findings, components,
-runs, license policies and CRA reporting candidates. It changes nothing. Scripts, dashboards and other tools use it instead of the
-interface. An example is in [Export findings to a spreadsheet](../how-to/export-findings.md);
-which token to give a tool is explained in [Tokens and scopes](../explanation/tokens.md).
+runs, license policies and CRA reporting candidates. It changes nothing. Scripts, dashboards
+and other tools use it instead of the interface. An example is in
+[Export findings to a spreadsheet](../how-to/export-findings.md); which token to give a tool is
+explained in [Tokens and scopes](../explanation/tokens.md).
 
 The API is described in OpenAPI 3.1 at `/api/openapi.json` on every instance, without
 authentication. Load it in an OpenAPI viewer or a client generator.
@@ -347,18 +348,23 @@ token gets the candidates of its project only.
 
 | Field | |
 | --- | --- |
+| `id`, `project_id`, `project_slug`, `project_name` | The candidate and its project |
 | `vulnerability_id` | The exploited CVE. A candidate is one project and one exploited CVE |
 | `state` | `candidate`, `confirmed` or `dismissed` |
 | `detected_at`, `aware_at`, `measure_available_at` | When nanobom detected it, when the organization became aware of it (`null` until a person records it) and when a corrective or mitigating measure became available (`null` until recorded) |
 | `deadlines[]` | One per report: `step` (`early_warning`, `notification`, `final_report`), `due_at` (`null` for the final report until the measure is recorded), `provisional` (counted from the detection time, because no time of awareness is recorded) and `sent_at` |
 
-`/api/reporting-candidates/{candidate}` adds:
+`/api/reporting-candidates/{candidate}` returns one candidate with its evidence, its history and
+the texts of its reports:
 
 | Field | |
 | --- | --- |
+| `candidate` | The candidate, an object with the fields above |
+| `organization_id`, `organization_slug` | The organization of the project |
+| `summary`, `cvss_score` | The summary of the vulnerability and its highest CVSS base score, each `null` when no record has one |
 | `evidence[]` | Why the CVE counts as actively exploited: `source` (`kev` or `euvd`; more sources can be added later, so ignore values you do not know), `identifier` (the CVE for `kev`, the EUVD identifier for `euvd`), `cve`, `since` and `ransomware` |
 | `findings[]` | The findings of a record that names the CVE and that affect the product now, in an active version: `finding_id`, `version`, `purl`, `vulnerability_id` and `status` (`open` or `ignored`) |
-| `events[]` | The history, oldest first: `kind`, `step`, `occurred_at`, `actor` (the username) and `reason` |
+| `events[]` | The history, oldest first: `created_at`, `kind`, `step`, `occurred_at`, `actor` (the username) and `reason` |
 | `drafts[]` | The three reports, each a `step` and its `fields`: `label`, `value` (`null` when a person completes the field) and `hint` (a fact that helps to complete it, or `null`), in `language`: `en` (default) or `fr` |
 | `to_complete` | What the interface writes in place of a `null` value, in the same language |
 | `can_manage` | Whether the caller can confirm, dismiss and record; always `false` for a token |
