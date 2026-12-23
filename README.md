@@ -115,7 +115,7 @@ upload to nanobom with a new address and key: see [Dependency-Track clients](htt
 ## What you get
 
 **Know what you ship**
-- CycloneDX 1.3 to 1.7 and SPDX 2.2 and 2.3 (JSON) from any generator: cargo-cyclonedx,
+- CycloneDX 1.3 to 1.7 and SPDX 2.2, 2.3 and 3.0 (JSON) from any generator: cargo-cyclonedx,
   cyclonedx-npm, cyclonedx-py, Syft and Trivy for container images and anything else, GitHub's
   dependency graph export.
 - Every component matched against OSV, which aggregates GitHub, PyPI, RustSec, Go, npm, Debian,

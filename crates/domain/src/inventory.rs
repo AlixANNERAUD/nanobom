@@ -68,7 +68,6 @@ mod header;
 mod listing;
 mod quality;
 pub mod spdx;
-#[allow(dead_code, reason = "the parser that uses the reader follows")]
 mod spdx3;
 
 pub use listing::{
@@ -82,6 +81,11 @@ pub const SUPPORTED_SPECIFICATION_VERSIONS: [&str; 5] = ["1.3", "1.4", "1.5", "1
 /// SPDX versions accepted at upload, as the documents' `spdxVersion` spells them: the JSON
 /// serialization of SPDX 2.2 and 2.3, which share the fields nanobom reads.
 pub const SUPPORTED_SPDX_VERSIONS: [&str; 2] = ["SPDX-2.2", "SPDX-2.3"];
+
+/// SPDX 3 versions accepted at upload, as the version of the JSON-LD context spells them
+/// (`https://spdx.org/rdf/3.0.1/spdx-context.jsonld`): 3.0.0 and 3.0.1 share the fields nanobom
+/// reads. BSI TR-03183-2 asks for 3.0.1 or later, which the quality check reports.
+pub const SUPPORTED_SPDX3_VERSIONS: [&str; 2] = ["SPDX-3.0.0", "SPDX-3.0.1"];
 
 /// CycloneDX specification versions accepted for a standalone VEX document: `vulnerabilities`
 /// appeared in 1.4.
@@ -164,23 +168,23 @@ pub struct DependencyEdge {
     pub child: String,
 }
 
-/// Parses a CycloneDX or SPDX JSON document, telling them apart by their content
-/// (`bomFormat` or `spdxVersion`), never by a header. A document with both a
-/// `"bomFormat": "CycloneDX"` and an `spdxVersion` is read as CycloneDX.
+/// Parses a CycloneDX, SPDX 2 or SPDX 3 JSON document, telling them apart by their content,
+/// never by a header: `bomFormat` for CycloneDX, `spdxVersion` for SPDX 2, and the version in
+/// the JSON-LD `@context` for SPDX 3. A document with both a `"bomFormat": "CycloneDX"` and an
+/// `spdxVersion` is read as CycloneDX.
 ///
 /// Errors are [`Error::Invalid`] with a problem that tells CI what is wrong: not JSON (with a
-/// specific message for XML, SPDX tag-value and SPDX RDF), neither CycloneDX nor SPDX (with a
-/// specific message for SPDX 3, recognized by its JSON-LD `@context`), a specification version
-/// outside [`SUPPORTED_SPECIFICATION_VERSIONS`] or [`SUPPORTED_SPDX_VERSIONS`], or a document
-/// that does not follow it. Values of the document echoed in a message are cut to 200
-/// characters.
+/// specific message for XML, SPDX tag-value and SPDX RDF), neither CycloneDX nor SPDX, a
+/// specification version outside [`SUPPORTED_SPECIFICATION_VERSIONS`],
+/// [`SUPPORTED_SPDX_VERSIONS`] or [`SUPPORTED_SPDX3_VERSIONS`], or a document that does not
+/// follow it. Values of the document echoed in a message are cut to 200 characters.
 ///
 /// CycloneDX documents are deserialized once, straight into the model of their specification
 /// version, to keep memory use low on large SBOMs; nested components are flattened. The
 /// dependency graph is read from `dependencies`, whose references are the `bom-ref` of
 /// components; a reference to `metadata.component` is the project. A reference carried by
 /// components with different package URLs is ambiguous: no edge goes through it. See [`spdx`]
-/// for SPDX.
+/// for SPDX 2. SPDX 3 has a parser of its own with the same rules.
 pub fn parse(document: &[u8]) -> Result<ParsedSbom> {
     let (mut sbom, media_type) = parse_document(document)?;
     sbom.document = Some(StoredDocument::new(document, media_type));
@@ -221,6 +225,12 @@ fn parse_document(document: &[u8]) -> Result<(ParsedSbom, &'static str)> {
         None => {}
     }
     match header.context {
+        Some(Context {
+            version: Some(version),
+            ..
+        }) if SUPPORTED_SPDX3_VERSIONS.contains(&version.as_str()) => {
+            spdx3::parse(document, version).map(|sbom| (sbom, crate::documents::SPDX_MEDIA_TYPE))
+        }
         Some(Context {
             version: Some(version),
             ..
@@ -515,6 +525,14 @@ fn cyclonedx_license_of(
         }
         terms.insert(term.to_owned());
     }
+    join_licenses(terms)
+}
+
+/// Joins license terms with `AND`, as [`cyclonedx_license`] does for several entries: a single
+/// term is kept as it is, and a term with a space is put in parentheses, since `AND` binds
+/// tighter than `OR` and `WITH` terms read fine either way. `None` without terms, or when the
+/// result is too long.
+fn join_licenses(mut terms: BTreeSet<String>) -> Option<String> {
     let license = match terms.len() {
         0 => return None,
         1 => terms.pop_first()?,

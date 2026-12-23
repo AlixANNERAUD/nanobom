@@ -26,6 +26,7 @@ mod quality_cyclonedx;
 mod quality_spdx;
 mod report;
 mod reporting;
+mod spdx3;
 mod staleness;
 mod tokens;
 mod versions;

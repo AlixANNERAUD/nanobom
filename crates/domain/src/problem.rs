@@ -198,7 +198,12 @@ impl Problem {
                 t!(
                     "problems.unsupported_spdx_version",
                     version = version,
-                    supported = crate::inventory::SUPPORTED_SPDX_VERSIONS.join(", "),
+                    supported = crate::inventory::SUPPORTED_SPDX_VERSIONS
+                        .iter()
+                        .chain(&crate::inventory::SUPPORTED_SPDX3_VERSIONS)
+                        .copied()
+                        .collect::<Vec<_>>()
+                        .join(", "),
                     locale = locale
                 )
             ),

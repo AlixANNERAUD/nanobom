@@ -187,7 +187,10 @@ async fn invalid_and_oversized_documents_are_rejected() {
     let path = "/api/organizations/acme/projects/web/sbom";
 
     let refused = [
-        (&b"{\"name\": \"sbom\"}"[..], "or an SPDX JSON document"),
+        (
+            &b"{\"name\": \"sbom\"}"[..],
+            "or an SPDX 3 JSON-LD document",
+        ),
         (
             b"SPDXVersion: SPDX-2.3\nDataLicense: CC0-1.0\n",
             "SPDX tag-value documents are not supported",
@@ -197,8 +200,8 @@ async fn invalid_and_oversized_documents_are_rejected() {
             "SPDX RDF documents are not supported",
         ),
         (
-            b"{\"@context\": \"https://spdx.org/rdf/3.0.1/spdx-context.jsonld\"}",
-            "unsupported SPDX version \"SPDX-3.0.1\"",
+            b"{\"@context\": \"https://spdx.org/rdf/3.1.0/spdx-context.jsonld\"}",
+            "unsupported SPDX version \"SPDX-3.1.0\"",
         ),
     ];
     for (document, message) in refused {

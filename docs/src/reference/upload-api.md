@@ -66,21 +66,22 @@ value. Which token to give to what is discussed in [Tokens and scopes](../explan
 
 ## The document
 
-nanobom reads two formats, told apart by the document's content, never by a header:
+nanobom reads three formats, told apart by the document's content, never by a header:
 
 | Format | Recognized by | Versions | Recorded as |
 | --- | --- | --- | --- |
 | **CycloneDX JSON** | `"bomFormat": "CycloneDX"` | `specVersion` 1.3 to 1.7 | `1.6` |
-| **SPDX JSON** | `spdxVersion` | `SPDX-2.2` and `SPDX-2.3` | `SPDX-2.3` |
+| **SPDX 2 JSON** | `spdxVersion` | `SPDX-2.2` and `SPDX-2.3` | `SPDX-2.3` |
+| **SPDX 3.0 JSON-LD** | the version in the `@context` (`https://spdx.org/rdf/3.0.1/spdx-context.jsonld`) | `SPDX-3.0.0` and `SPDX-3.0.1` | `SPDX-3.0.1` |
 
 A document with both `"bomFormat": "CycloneDX"` and an `spdxVersion` is read as CycloneDX.
 Anything else is refused with a `422` and a message naming what was sent: XML (CycloneDX XML),
-SPDX tag-value, SPDX RDF (RDF/XML, Turtle, or JSON-LD with the SPDX 2 vocabulary), SPDX 3.0
-JSON-LD (recognized by its `@context`), older or newer versions of either format
+SPDX tag-value, SPDX RDF (RDF/XML, Turtle, or JSON-LD with the SPDX 2 vocabulary), older or
+newer versions of any format
 ([error messages](#error-messages)). The recorded version is shown in the project's upload
 history.
 
-In both formats:
+In every format:
 
 - Components are identified by their package URL (purl), such as `pkg:npm/lodash@4.17.20`.
   Components with the same package URL are merged.
@@ -125,7 +126,7 @@ In both formats:
   into the project ([statements inside an SBOM](vex-api.md#statements-inside-an-sbom)). Entries
   without one, such as a scanner's results, are not read.
 
-### SPDX
+### SPDX 2
 
 - Only `packages` count; `files` and `snippets` are ignored. A package's package URL is its
   first `externalRefs` entry of type `purl` in the `PACKAGE-MANAGER` category
@@ -158,6 +159,55 @@ In both formats:
   license field that is not a string is ignored like a missing one.
 - The document namespace (`documentNamespace`) is recorded with the upload as its serial
   number.
+
+### SPDX 3
+
+An SPDX 3.0.0 or 3.0.1 document is a JSON-LD file with an `@context` and an `@graph` of elements.
+nanobom reads these elements and ignores the others:
+
+- A `software_Package` with a package URL is a component: `software_packageUrl`, or an external
+  identifier of the type `packageUrl`. A package without one is skipped and counted. A package
+  whose `software_primaryPurpose` is `file` or `operatingSystem` is skipped silently. Files and
+  snippets are not components.
+- The elements the document is about are the project, not components: the `rootElement` of the
+  `SpdxDocument`, the `rootElement` of a collection found that way (such as a `software_Sbom`),
+  and what a `describes` relationship from the document names. Only a graph without an
+  `SpdxDocument` starts from each `software_Sbom`, so the SBOM of a library inside the document
+  does not hide the library.
+- When the document has several root packages, those with a package URL are components
+  and not the project. A root package without a package URL is skipped and counted, and keeps its
+  dependencies as those of the project. A single root package is always the project, and is
+  neither a component nor counted as skipped. Packages with the same `spdxId` are one root.
+- The license is the `simplelicensing_LicenseExpression` that a `hasConcludedLicense`
+  relationship reaches, or the one of `hasDeclaredLicense` when there is no concluded license.
+  Several licenses are joined as for CycloneDX. `NOASSERTION`, `NONE` and the special elements
+  `NoAssertionElement` and `NoneElement` mean no license. When one of the licenses has another
+  form, the component has no license: the declared license does not replace a concluded one that
+  nanobom cannot read.
+- The graph comes from relationships:
+
+  | Relationship | Edge |
+  | --- | --- |
+  | `A dependsOn B`, `hasOptionalDependency`, `hasProvidedDependency`, `hasStaticLink`, `hasDynamicLink` | A depends on B |
+  | `A contains B`, between two packages | A depends on B |
+  | `contains` from the project, any other type | none |
+
+  The rules of [SPDX 2](#spdx-2) for the edges from the project and for an identifier given to
+  several packages apply. A `LifecycleScopedRelationship` counts like a `Relationship`. A
+  relationship has one `from`: a relationship with several is ignored. A relationship to
+  `NoneElement` or `NoAssertionElement` links nothing.
+- A property that holds a list can hold one value, as JSON-LD compaction writes it. A `null`, a
+  value of another type, or a relationship without one of its ends counts as absent. A
+  reference written as an embedded object instead of an identifier is ignored, and so is a list
+  in place of an element of the `@graph`.
+- The prefixes of the `@context` are not expanded: identifiers are read as written. A context
+  that defines a prefix (`{"ex": "https://example.org/"}`) and an `spdxId` that uses it keep
+  the prefixed form.
+- An element of the `@graph` without a `type` (or `@type`, its JSON-LD name) is ignored. When an
+  object repeats a property, nanobom uses the last text, or all the entries of the lists.
+- The `spdxId` of the `SpdxDocument` is recorded with the upload as its serial number.
+- nanobom does not check the quality of an SPDX 3 document yet: the upload has no `quality`
+  object, and an upload with `minimum_quality` fails.
 
 ## Stored document
 
@@ -494,11 +544,11 @@ cut to 200 characters, followed by `…`.
 | `422` | `the project slug must be 1 to 64 characters: letters, digits, '.', '_' or '-', starting with a letter or a digit` |
 | `422` | `the SBOM is not valid JSON: …` |
 | `422` | `XML SBOMs are not supported: generate the SBOM as CycloneDX JSON or SPDX JSON` |
-| `422` | `SPDX tag-value documents are not supported: generate the SBOM as SPDX JSON (SPDX 2.2 or 2.3) or CycloneDX JSON` |
-| `422` | `SPDX RDF documents are not supported: generate the SBOM as SPDX JSON (SPDX 2.2 or 2.3) or CycloneDX JSON` |
-| `422` | `the SBOM must be a CycloneDX JSON document (bomFormat "CycloneDX") or an SPDX JSON document (spdxVersion "SPDX-2.3")` |
+| `422` | `SPDX tag-value documents are not supported: generate the SBOM as SPDX JSON (SPDX 2.2, 2.3 or 3.0) or CycloneDX JSON` |
+| `422` | `SPDX RDF documents are not supported: generate the SBOM as SPDX JSON (SPDX 2.2, 2.3 or 3.0) or CycloneDX JSON` |
+| `422` | `the SBOM must be a CycloneDX JSON document (bomFormat "CycloneDX"), an SPDX 2 JSON document (spdxVersion "SPDX-2.3") or an SPDX 3 JSON-LD document (an @context that names the SPDX 3 version)` |
 | `422` | `unsupported CycloneDX version "1.2"; supported versions are 1.3, 1.4, 1.5, 1.6, 1.7` |
-| `422` | `unsupported SPDX version "SPDX-3.0.1"; supported versions are SPDX-2.2, SPDX-2.3, in JSON` |
+| `422` | `unsupported SPDX version "SPDX-3.1.0"; supported versions are SPDX-2.2, SPDX-2.3, SPDX-3.0.0, SPDX-3.0.1, in JSON` |
 | `422` | `invalid CycloneDX document: …` |
 | `422` | `invalid SPDX document: …` |
 | `409` | `the minimum_elements quality score is 74, below the minimum 80` (or `the tr_03183 quality score …`) |

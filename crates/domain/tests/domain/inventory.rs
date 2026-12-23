@@ -473,31 +473,31 @@ fn unsupported_formats_are_named() {
     }
 
     let spdx_3 = json!({
-        "@context": "https://spdx.org/rdf/3.0.1/spdx-context.jsonld",
+        "@context": "https://spdx.org/rdf/3.1.0/spdx-context.jsonld",
         "@graph": [{"type": "SpdxDocument", "spdxId": "https://example.org/document"}]
     });
     let spdx_3 = problem(spdx_3.to_string().as_bytes());
     assert_eq!(
         spdx_3,
         Problem::UnsupportedSpdxVersion {
-            version: "SPDX-3.0.1".to_owned()
+            version: "SPDX-3.1.0".to_owned()
         }
     );
     assert_eq!(
         spdx_3.to_string(),
-        "unsupported SPDX version \"SPDX-3.0.1\"; supported versions are SPDX-2.2, SPDX-2.3, \
-         in JSON"
+        "unsupported SPDX version \"SPDX-3.1.0\"; supported versions are SPDX-2.2, SPDX-2.3, \
+         SPDX-3.0.0, SPDX-3.0.1, in JSON"
     );
     // An inline context.
     let spdx_3 = json!({
-        "@context": {"spdx": "https://spdx.org/rdf/3.0.1/terms/",
-                     "name": {"@id": "https://spdx.org/rdf/3.0.1/terms/Core/name"}},
+        "@context": {"spdx": "https://spdx.org/rdf/3.1.0/terms/",
+                     "name": {"@id": "https://spdx.org/rdf/3.1.0/terms/Core/name"}},
         "@graph": []
     });
     assert_eq!(
         problem(spdx_3.to_string().as_bytes()),
         Problem::UnsupportedSpdxVersion {
-            version: "SPDX-3.0.1".to_owned()
+            version: "SPDX-3.1.0".to_owned()
         }
     );
     assert_eq!(
@@ -520,11 +520,9 @@ fn unsupported_formats_are_named() {
         Problem::InvalidCycloneDx { .. }
     ));
     assert_eq!(problem(br#"{"name": "sbom"}"#), Problem::UnknownSbomFormat);
-    assert!(
-        Problem::UnknownSbomFormat
-            .to_string()
-            .contains("SPDX JSON document")
-    );
+    let message = Problem::UnknownSbomFormat.to_string();
+    assert!(message.contains("SPDX 2 JSON document"), "{message}");
+    assert!(message.contains("SPDX 3 JSON-LD document"), "{message}");
 }
 
 #[test]
@@ -579,11 +577,11 @@ fn documents_that_claim_both_formats_are_cyclonedx() {
 fn large_contexts_are_read_without_building_them() {
     let mut document = br#"{"name": "sbom", "@context": ["#.to_vec();
     document.extend(b"0,".repeat(4 * 1024 * 1024));
-    document.extend(br#"{"spdx": "https://spdx.org/rdf/3.0.1/terms/"}]}"#);
+    document.extend(br#"{"spdx": "https://spdx.org/rdf/3.1.0/terms/"}]}"#);
     assert_eq!(
         problem(&document),
         Problem::UnsupportedSpdxVersion {
-            version: "SPDX-3.0.1".to_owned()
+            version: "SPDX-3.1.0".to_owned()
         }
     );
 }
