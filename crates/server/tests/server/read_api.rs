@@ -1640,7 +1640,7 @@ async fn reporting_candidates_are_read_with_their_drafts() {
     assert_eq!(detail["drafts"][0]["step"], "early_warning");
     assert_eq!(
         detail["drafts"][0]["fields"][0],
-        json!({"label": "Product", "value": "api"})
+        json!({"label": "Product", "value": "api", "hint": null})
     );
     let french = read(server, &format!("{candidate}?language=fr"), token).await;
     assert_eq!(french["drafts"][0]["fields"][0]["label"], "Produit");

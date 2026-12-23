@@ -2508,7 +2508,7 @@
           },
           "vulnerability_id": {
             "type": "string",
-            "description": "The smallest CVE that a source of exploitation data lists as exploited."
+            "description": "The exploited CVE. A finding belongs to every candidate whose CVE its record names."
           },
           "state": {
             "type": "string",
@@ -2726,11 +2726,19 @@
               "null"
             ],
             "description": "`null` when a person has to complete the field."
+          },
+          "hint": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A fact that helps to complete a field without answering it, for example the time a measure became available where the field asks what the measure is."
           }
         },
         "required": [
           "label",
-          "value"
+          "value",
+          "hint"
         ]
       },
       "Draft": {
