@@ -90,7 +90,8 @@ In every format:
   checked. So is a component whose package URL gives a version requirement rather than a
   version (`pkg:npm/ava@%5E6.1.2`, that is `^6.1.2`; `2.*.*`): its `reason` is
   `version requirement "^6.1.2" instead of a resolved version`. So is a component whose package
-  URL is longer than 2,048 bytes: its `reason` is `package URL longer than 2048 bytes`.
+  URL is longer than 2,048 bytes, as written or once its special characters are encoded: its
+  `reason` is `package URL longer than 2048 bytes`.
 - A component whose package URL has no version is kept in the inventory and in search results,
   but cannot be matched.
 - Qualifiers and subpath of the package URL (`?arch=amd64&distro=debian-12`) are kept for display

@@ -663,7 +663,7 @@ pub(crate) fn statements(bom: &Bom) -> Vec<Statement> {
 }
 
 /// `bom-ref` to package URL, for every component of a document, nested ones included. A package
-/// URL that is too long for the inventory cannot match a finding, so it is left out.
+/// URL that is too long for the inventory is left out here too.
 fn collect_references(components: &[Component], references: &mut HashMap<String, Arc<str>>) {
     for component in components {
         if let (Some(reference), Some(purl)) = (&component.bom_ref, &component.purl) {
