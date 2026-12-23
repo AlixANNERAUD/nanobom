@@ -602,19 +602,12 @@ pub fn teams_support_ending(payload: &SupportEndingPayload) -> String {
 }
 
 fn reports_due_headline(payload: &ReportsDuePayload) -> String {
+    let count = payload.distinct_candidates();
     format!(
         "{}: {} {} attention under the Cyber Resilience Act",
         payload.organization.name,
-        plural(
-            payload.candidates.len(),
-            "reporting candidate",
-            "reporting candidates"
-        ),
-        if payload.candidates.len() == 1 {
-            "needs"
-        } else {
-            "need"
-        },
+        plural(count, "reporting candidate", "reporting candidates"),
+        if count == 1 { "needs" } else { "need" },
     )
 }
 
@@ -659,7 +652,7 @@ pub fn slack_reports_due(payload: &ReportsDuePayload) -> String {
         })
         .collect();
     let hidden = payload.candidates.len().saturating_sub(MAX_ITEMS);
-    let mut footer: Vec<String> = hidden_line(hidden, "candidates").into_iter().collect();
+    let mut footer: Vec<String> = hidden_line(hidden, "entries").into_iter().collect();
     footer.push(slack_link(
         &payload.organization.url,
         &format!("Open {} in nanobom", payload.organization.name),
@@ -688,7 +681,7 @@ pub fn teams_reports_due(payload: &ReportsDuePayload) -> String {
         .collect();
     teams_message(
         &reports_due_headline(payload),
-        "candidates",
+        "entries",
         (
             &payload.organization.url,
             &format!("Open {} in nanobom", payload.organization.name),

@@ -1055,8 +1055,7 @@ async fn reminders_follow_the_lead_times_and_the_moved_deadlines() {
     reporting::confirm(database, member, id, Some(aware), None)
         .await
         .unwrap();
-    // Without a destination the announcement is marked, and a webhook added later gets none.
-    assert!(due(Utc::now()).await.unwrap().is_empty());
+    // Confirmed before its announcement: there is nothing to announce.
     let json = notifications::Format::Json;
     webhook(database, &fixture.owner, fixture.acme, json).await;
     assert!(due(Utc::now()).await.unwrap().is_empty());
@@ -1087,6 +1086,28 @@ async fn reminders_follow_the_lead_times_and_the_moved_deadlines() {
         .unwrap();
     let moved = due(later.to_utc() + TimeDelta::hours(48)).await.unwrap();
     assert_eq!(reasons(&moved), ["early_warning", "notification"]);
+}
+
+#[tokio::test]
+async fn candidates_found_when_reporting_is_turned_on_are_announced_once() {
+    let url = nanobom_domain::Url::parse("https://nanobom.example.org/").unwrap();
+    let json = notifications::Format::Json;
+
+    // `with_candidate` turns reporting on, which finds the candidate outside a run.
+    let (fixture, _) = with_candidate().await;
+    let database = &fixture.database;
+    let due = || notifications::reports_due_deliveries(database, false, Utc::now(), &url, false);
+    webhook(database, &fixture.owner, fixture.acme, json).await;
+    assert_eq!(reasons(&due().await.unwrap()), ["candidate"]);
+    assert!(due().await.unwrap().is_empty());
+
+    // Without a destination the announcement is marked, and a webhook added later gets none.
+    let (fixture, _) = with_candidate().await;
+    let database = &fixture.database;
+    let due = || notifications::reports_due_deliveries(database, false, Utc::now(), &url, false);
+    assert!(due().await.unwrap().is_empty());
+    webhook(database, &fixture.owner, fixture.acme, json).await;
+    assert!(due().await.unwrap().is_empty());
 }
 
 #[test]
@@ -1135,7 +1156,8 @@ fn reports_due_render_for_teams_and_email() {
     assert!(french.text.contains("nouveau candidat au signalement"));
     let teams = notifications::Payload::render(&payload, notifications::Format::Teams);
     assert!(
-        teams.contains("Acme: 2 reporting candidates need attention"),
+        // Two reasons of one candidate.
+        teams.contains("Acme: 1 reporting candidate needs attention"),
         "{teams}"
     );
     assert!(teams.contains("early warning overdue since 2026-12-01 08:30 UTC (provisional"));

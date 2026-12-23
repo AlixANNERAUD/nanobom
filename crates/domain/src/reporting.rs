@@ -813,18 +813,16 @@ fn past(time: DateTime<FixedOffset>) -> Result<DateTime<FixedOffset>> {
     Ok(time.to_utc().fixed_offset())
 }
 
-/// Loads a candidate for a change and checks [`Permission::ManageReporting`] in its project's
-/// organization. Call it in a write transaction.
+/// Locks a candidate, then reads it. Call it in a write transaction.
 ///
 /// It first writes the row unchanged. On PostgreSQL this locks the row until the transaction
 /// ends, so two changes of one candidate run one after the other and the second reads what the
-/// first wrote: no lost update, no event for a change that no longer applies. On SQLite the
-/// write transaction already holds the database lock.
-async fn managed(
+/// first wrote: no lost update, no event or message for a state that no longer applies. On
+/// SQLite the write transaction already holds the database lock.
+async fn locked(
     database: &impl ConnectionTrait,
-    actor: &Actor,
     candidate_id: i64,
-) -> Result<reporting_candidates::Model> {
+) -> Result<Option<reporting_candidates::Model>> {
     reporting_candidates::Entity::update_many()
         .col_expr(
             reporting_candidates::Column::State,
@@ -833,8 +831,19 @@ async fn managed(
         .filter(reporting_candidates::Column::Id.eq(candidate_id))
         .exec(database)
         .await?;
-    let candidate = reporting_candidates::Entity::find_by_id(candidate_id)
+    Ok(reporting_candidates::Entity::find_by_id(candidate_id)
         .one(database)
+        .await?)
+}
+
+/// Loads a candidate for a change, [`locked`], and checks [`Permission::ManageReporting`] in
+/// its project's organization. Call it in a write transaction.
+async fn managed(
+    database: &impl ConnectionTrait,
+    actor: &Actor,
+    candidate_id: i64,
+) -> Result<reporting_candidates::Model> {
+    let candidate = locked(database, candidate_id)
         .await?
         .ok_or(Error::NotFound)?;
     crate::projects::authorize(
@@ -1163,24 +1172,6 @@ async fn tracked(
         .collect())
 }
 
-/// Sets `column` of one candidate to `now` if it is still empty, and says whether this call
-/// set it. Of two transactions that prepare the same message at once, also on PostgreSQL, only
-/// the one whose update changes the row sends it.
-async fn mark(
-    database: &impl ConnectionTrait,
-    candidate_id: i64,
-    column: reporting_candidates::Column,
-    now: DateTime<Utc>,
-) -> Result<bool> {
-    let result = reporting_candidates::Entity::update_many()
-        .col_expr(column, Expr::value(now.fixed_offset()))
-        .filter(reporting_candidates::Column::Id.eq(candidate_id))
-        .filter(column.is_null())
-        .exec(database)
-        .await?;
-    Ok(result.rows_affected == 1)
-}
-
 /// The undecided candidates that no `reports.due` message announced yet, as reminders of
 /// reason [`Reason::Candidate`], marked as announced at `now`. This also announces the
 /// candidates that turning reporting on created outside a run. Call it in the transaction that
@@ -1194,16 +1185,49 @@ pub(crate) async fn announcements(
         .add(reporting_candidates::Column::State.eq(State::Candidate.as_str()));
     let mut reminders = Vec::new();
     for (model, project) in tracked(database, unannounced).await? {
-        let column = reporting_candidates::Column::AnnouncedAt;
-        if mark(database, model.id, column, now).await? {
-            reminders.push(Reminder {
-                organization_id: project.organization_id,
-                candidate: Candidate::new(model, &project),
-                reason: Reason::Candidate,
-            });
+        // Read again under the lock: another transaction may have announced it, or a member
+        // decided on it, since the query.
+        let Some(model) = locked(database, model.id).await? else {
+            continue;
+        };
+        if model.announced_at.is_some() || State::parse(&model.state) != State::Candidate {
+            continue;
         }
+        let mut active: reporting_candidates::ActiveModel = model.into();
+        active.announced_at = Set(Some(now.fixed_offset()));
+        let model = active.update(database).await?;
+        reminders.push(Reminder {
+            organization_id: project.organization_id,
+            candidate: Candidate::new(model, &project),
+            reason: Reason::Candidate,
+        });
     }
     Ok(reminders)
+}
+
+/// The reports of a candidate to remind at `now`: the deadline is less than [`reminder_lead`]
+/// away or passed, and the report is neither reminded nor recorded as sent.
+fn steps_to_remind(model: &reporting_candidates::Model, now: DateTime<Utc>) -> Vec<Step> {
+    if State::parse(&model.state) == State::Dismissed {
+        return Vec::new();
+    }
+    let reminded = [
+        model.early_warning_reminded_at,
+        model.notification_reminded_at,
+        model.final_report_reminded_at,
+    ];
+    deadlines(model)
+        .into_iter()
+        .zip(reminded)
+        .filter(|(deadline, reminded)| {
+            reminded.is_none()
+                && deadline.sent_at.is_none()
+                && deadline
+                    .due_at
+                    .is_some_and(|due_at| due_at - reminder_lead(deadline.step) <= now)
+        })
+        .map(|(deadline, _)| deadline.step)
+        .collect()
 }
 
 /// The reports whose deadline is less than [`reminder_lead`] away, or passed, at `now`, in the
@@ -1218,39 +1242,29 @@ pub(crate) async fn due_reminders(
     let undismissed =
         Condition::all().add(reporting_candidates::Column::State.ne(State::Dismissed.as_str()));
     for (model, project) in tracked(database, undismissed).await? {
-        let reminded = [
-            model.early_warning_reminded_at,
-            model.notification_reminded_at,
-            model.final_report_reminded_at,
-        ];
-        let due: Vec<Step> = deadlines(&model)
-            .into_iter()
-            .zip(reminded)
-            .filter(|(deadline, reminded)| {
-                reminded.is_none()
-                    && deadline.sent_at.is_none()
-                    && deadline
-                        .due_at
-                        .is_some_and(|due_at| due_at - reminder_lead(deadline.step) <= now)
-            })
-            .map(|(deadline, _)| deadline.step)
-            .collect();
-        let mut marked = Vec::new();
-        for step in due {
-            let column = match step {
-                Step::EarlyWarning => reporting_candidates::Column::EarlyWarningRemindedAt,
-                Step::Notification => reporting_candidates::Column::NotificationRemindedAt,
-                Step::FinalReport => reporting_candidates::Column::FinalReportRemindedAt,
-            };
-            if mark(database, model.id, column, now).await? {
-                marked.push(step);
-            }
-        }
-        if marked.is_empty() {
+        if steps_to_remind(&model, now).is_empty() {
             continue;
         }
-        let candidate = Candidate::new(model, &project);
-        for step in marked {
+        // Read again under the lock: a change since the query may have moved the deadline, and
+        // marking the old one would lose the reminder of the new one.
+        let Some(model) = locked(database, model.id).await? else {
+            continue;
+        };
+        let steps = steps_to_remind(&model, now);
+        if steps.is_empty() {
+            continue;
+        }
+        let mut active: reporting_candidates::ActiveModel = model.into();
+        let reminded_at = Some(now.fixed_offset());
+        for step in &steps {
+            match step {
+                Step::EarlyWarning => active.early_warning_reminded_at = Set(reminded_at),
+                Step::Notification => active.notification_reminded_at = Set(reminded_at),
+                Step::FinalReport => active.final_report_reminded_at = Set(reminded_at),
+            }
+        }
+        let candidate = Candidate::new(active.update(database).await?, &project);
+        for step in steps {
             reminders.push(Reminder {
                 organization_id: project.organization_id,
                 candidate: candidate.clone(),

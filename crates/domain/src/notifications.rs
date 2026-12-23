@@ -1530,6 +1530,17 @@ pub struct ReportsDuePayload {
     pub candidates: Vec<PayloadReportingCandidate>,
 }
 
+impl ReportsDuePayload {
+    /// How many candidates the message is about: one candidate has an entry for each reason.
+    pub(crate) fn distinct_candidates(&self) -> usize {
+        self.candidates
+            .iter()
+            .map(|candidate| candidate.url.as_str())
+            .collect::<std::collections::BTreeSet<_>>()
+            .len()
+    }
+}
+
 impl Payload for ReportsDuePayload {
     fn event(&self) -> &str {
         &self.event
@@ -1648,7 +1659,7 @@ pub async fn reports_due_deliveries(
 
 /// Prepares the `reports.due` deliveries ([`reports_due_deliveries`]) and records them in the
 /// queue, in the transaction that creates the candidates and marks the reminders: a crash
-/// cannot lose a reminder, and the conditional marks keep two callers at once (the delivery
+/// cannot lose a reminder, and the lock on each candidate keeps two callers at once (the delivery
 /// loop and the run worker) from sending it twice. Returns the ids to attempt.
 pub async fn queue_reports_due(
     database: &DatabaseConnection,

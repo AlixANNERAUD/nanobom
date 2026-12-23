@@ -784,7 +784,7 @@ pub fn reports_due(payload: &ReportsDuePayload, language: Language) -> Message {
     .to_string();
     let headline = t!(
         "email.reports_due_headline",
-        count = count,
+        count = payload.distinct_candidates(),
         organization = organization,
         locale = locale
     )

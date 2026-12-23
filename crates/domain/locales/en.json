@@ -173,8 +173,8 @@
       "final_report": "final report"
     },
     "hidden_candidates": {
-      "one": "{count} more candidate not shown.",
-      "other": "{count} more candidates not shown."
+      "one": "{count} more entry not shown.",
+      "other": "{count} more entries not shown."
     }
   },
   "reporting": {
