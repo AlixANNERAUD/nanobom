@@ -3803,6 +3803,7 @@ async fn reporting_candidates_are_decided_from_the_interface() {
     );
     let owner = local_user(&server.database, "alice", PASSWORD).await;
     local_user(&server.database, "victor", PASSWORD).await;
+    local_user(&server.database, "mallory", PASSWORD).await;
     let organization = organizations::create(&server.database, &owner, "acme", "Acme")
         .await
         .unwrap();
@@ -3850,6 +3851,46 @@ async fn reporting_candidates_are_decided_from_the_interface() {
     let html = victor.page(&page).await;
     assert!(html.contains("Reports to copy"));
     assert!(!html.contains("confirm_reporting_candidate"), "no form");
+    // A forged form changes nothing: forbidden for a viewer, not found for another
+    // organization's user.
+    let mallory = Browser::sign_in(&server, "mallory").await;
+    let time = "2026-12-20T08%3A00";
+    let forged = [
+        (
+            "confirm_reporting_candidate",
+            format!("aware_at={time}&reason="),
+        ),
+        ("dismiss_reporting_candidate", "reason=No".to_owned()),
+        ("reopen_reporting_candidate", "reason=No".to_owned()),
+        (
+            "change_reporting_awareness",
+            format!("aware_at={time}&reason=No"),
+        ),
+        (
+            "record_reporting_measure",
+            format!("available_at={time}&note="),
+        ),
+        (
+            "record_reporting_report",
+            format!("step=early_warning&sent_at={time}&note="),
+        ),
+    ];
+    for (function, form) in &forged {
+        let form = format!("candidate={candidate}&{form}");
+        let refused = victor.submit(&page, function, &form).await;
+        assert!(location(&refused).contains("error="), "{function}");
+        let refused = mallory.submit(&page, function, &form).await;
+        assert!(
+            location(&refused).contains("error=Not%20found"),
+            "{function}: {}",
+            location(&refused)
+        );
+    }
+    let events = reporting::detail(&server.database, &owner, candidate)
+        .await
+        .unwrap()
+        .events;
+    assert_eq!(events.len(), 1, "only the detection");
 
     let alice = Browser::sign_in(&server, "alice").await;
     let html = alice.page(&page).await;

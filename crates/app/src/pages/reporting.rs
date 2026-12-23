@@ -202,12 +202,15 @@ pub fn ReportingPage() -> impl IntoView {
 #[component]
 fn TimeField(
     #[prop(into)] label: String,
+    /// The current time, in the hint.
+    #[prop(into)]
+    now: String,
     #[prop(into)] id: String,
     #[prop(into)] name: String,
     #[prop(optional)] required: bool,
 ) -> impl IntoView {
     view! {
-        <Field label input_id=id.clone() hint=t!("reporting.utc_hint")>
+        <Field label input_id=id.clone() hint=tf!("reporting.utc_hint", now = now)>
             <input id=id name=name type="datetime-local" class=format!("{INPUT} w-fit") required=required />
         </Field>
     }
@@ -232,6 +235,7 @@ fn TextField(
 #[component]
 fn Decisions(page: ReportingCandidateData) -> impl IntoView {
     let candidate = page.candidate.id.to_string();
+    let now = format_time(page.now);
     let dismiss = view! {
         <form method="post" action={action::<DismissReportingCandidate>()} class="grid gap-4">
             <input type="hidden" name="candidate" value=candidate.clone() />
@@ -243,7 +247,7 @@ fn Decisions(page: ReportingCandidateData) -> impl IntoView {
         "candidate" => view! {
             <form method="post" action={action::<ConfirmReportingCandidate>()} class="grid gap-4">
                 <input type="hidden" name="candidate" value=candidate.clone() />
-                <TimeField label=t!("reporting.aware_at") id="confirm-aware-at" name="aware_at" />
+                <TimeField now=now.clone() label=t!("reporting.aware_at") id="confirm-aware-at" name="aware_at" />
                 <p class="text-muted-foreground text-sm">{t!("reporting.aware_at_hint")}</p>
                 <TextField label=t!("reporting.reason_optional") id="confirm-reason" name="reason" />
                 <div><Button>{t!("reporting.confirm")}</Button></div>
@@ -262,19 +266,19 @@ fn Decisions(page: ReportingCandidateData) -> impl IntoView {
                             .collect_view()}
                     </select>
                 </Field>
-                <TimeField label=t!("reporting.sent_at") id="report-sent-at" name="sent_at" required=true />
+                <TimeField now=now.clone() label=t!("reporting.sent_at") id="report-sent-at" name="sent_at" required=true />
                 <TextField label=t!("reporting.note") id="report-note" name="note" />
                 <div><Button>{t!("reporting.record_report")}</Button></div>
             </form>
             <form method="post" action={action::<RecordReportingMeasure>()} class="grid gap-4">
                 <input type="hidden" name="candidate" value=candidate.clone() />
-                <TimeField label=t!("reporting.measure_at") id="measure-at" name="available_at" required=true />
+                <TimeField now=now.clone() label=t!("reporting.measure_at") id="measure-at" name="available_at" required=true />
                 <TextField label=t!("reporting.note") id="measure-note" name="note" />
                 <div><Button variant=ButtonVariant::Secondary>{t!("reporting.record_measure")}</Button></div>
             </form>
             <form method="post" action={action::<ChangeReportingAwareness>()} class="grid gap-4">
                 <input type="hidden" name="candidate" value=candidate.clone() />
-                <TimeField label=t!("reporting.aware_at") id="awareness-at" name="aware_at" required=true />
+                <TimeField now=now.clone() label=t!("reporting.aware_at") id="awareness-at" name="aware_at" required=true />
                 <TextField label=t!("reporting.reason") id="awareness-reason" name="reason" required=true />
                 <div><Button variant=ButtonVariant::Secondary>{t!("reporting.change_awareness")}</Button></div>
             </form>

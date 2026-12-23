@@ -23,6 +23,8 @@
 
 use leptos::prelude::*;
 
+#[cfg(feature = "ssr")]
+use crate::components::format_time;
 use crate::model::*;
 #[cfg(feature = "ssr")]
 use crate::server::{actor, back, context, failure, finish, redirect_with};
@@ -1827,6 +1829,7 @@ pub async fn load_reporting_candidate(
             .collect(),
         can_manage: detail.can_manage,
         drafts,
+        now: chrono::Utc::now().fixed_offset(),
     })
 }
 
@@ -1909,15 +1912,28 @@ pub async fn confirm_reporting_candidate(
             return Ok(());
         }
     };
-    let result = nanobom_domain::reporting::confirm(
+    let confirmed = nanobom_domain::reporting::confirm(
         database,
         &actor,
         candidate,
         aware_at,
         reason.as_deref(),
     )
-    .await
-    .map(|()| crate::t!("notices.reporting_confirmed").to_owned());
+    .await;
+    // The notice gives the time the deadlines count from, which may be the detection time or a
+    // time recorded before.
+    let result = match confirmed {
+        Ok(()) => nanobom_domain::reporting::detail(database, &actor, candidate)
+            .await
+            .map(|detail| {
+                let time = detail.candidate.aware_at.map(format_time);
+                crate::tf!(
+                    "notices.reporting_confirmed",
+                    time = time.unwrap_or_default()
+                )
+            }),
+        Err(error) => Err(error),
+    };
     finish(result, fallback);
     Ok(())
 }
@@ -1965,7 +1981,10 @@ pub async fn change_reporting_awareness(
     let result =
         nanobom_domain::reporting::change_awareness(database, &actor, candidate, aware_at, &reason)
             .await
-            .map(|()| crate::t!("notices.reporting_awareness_changed").to_owned());
+            .map(|()| {
+                let time = format_time(aware_at);
+                crate::tf!("notices.reporting_awareness_changed", time = time)
+            });
     finish(result, fallback);
     Ok(())
 }
@@ -1990,7 +2009,14 @@ pub async fn record_reporting_measure(
         note.as_deref(),
     )
     .await
-    .map(|()| crate::t!("notices.reporting_measure_recorded").to_owned());
+    .map(|()| {
+        let due = available_at + nanobom_domain::reporting::FINAL_REPORT_DELAY;
+        crate::tf!(
+            "notices.reporting_measure_recorded",
+            time = format_time(available_at),
+            due = format_time(due)
+        )
+    });
     finish(result, fallback);
     Ok(())
 }
@@ -2016,7 +2042,12 @@ pub async fn record_reporting_report(
     let result =
         reporting::record_report(database, &actor, candidate, step, sent_at, note.as_deref())
             .await
-            .map(|()| crate::t!("notices.reporting_report_recorded").to_owned());
+            .map(|()| {
+                crate::tf!(
+                    "notices.reporting_report_recorded",
+                    time = format_time(sent_at)
+                )
+            });
     finish(result, fallback);
     Ok(())
 }
