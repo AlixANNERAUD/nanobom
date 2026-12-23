@@ -68,6 +68,8 @@ mod header;
 mod listing;
 mod quality;
 pub mod spdx;
+#[allow(dead_code, reason = "the parser that uses the reader follows")]
+mod spdx3;
 
 pub use listing::{
     COMPONENTS_PER_PAGE, ComponentFilter, ComponentPage, ComponentQuery, DependencyKind,
