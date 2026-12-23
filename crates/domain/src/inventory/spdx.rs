@@ -358,7 +358,7 @@ impl Id {
     /// `NOASSERTION`, which says that it is not known.
     pub(super) const NOASSERTION: Self = Self(1);
 
-    fn is_special(self) -> bool {
+    pub(super) fn is_special(self) -> bool {
         self == Self::NONE || self == Self::NOASSERTION
     }
 }
@@ -387,6 +387,24 @@ impl<'a> Identifiers<'a> {
     pub(super) fn id(&mut self, text: impl Into<Cow<'a, str>>) -> Id {
         let next = u32::try_from(self.numbers.len()).expect("fewer identifiers than memory holds");
         *self.numbers.entry(text.into()).or_insert(Id(next))
+    }
+
+    /// The texts back from the numbers.
+    pub(super) fn texts(&self) -> Texts<'_> {
+        let mut texts = vec![""; self.numbers.len()];
+        for (text, id) in &self.numbers {
+            texts[id.0 as usize] = text;
+        }
+        Texts(texts)
+    }
+}
+
+/// The text of each identifier, by its number.
+pub(super) struct Texts<'a>(Vec<&'a str>);
+
+impl<'a> Texts<'a> {
+    pub(super) fn get(&self, id: Id) -> &'a str {
+        self.0[id.0 as usize]
     }
 }
 

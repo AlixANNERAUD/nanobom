@@ -39,7 +39,7 @@ cost to run nanobom and Dependency-Track: download size, time to start and memor
 
 - **It does not generate SBOMs.** Your build does, with the generator of your ecosystem (see
   [Generate an SBOM](how-to/generate-sbom.md)). nanobom only reads JSON: CycloneDX 1.3 to 1.7
-  and SPDX 2.2 and 2.3.
+  and SPDX 2.2, 2.3, 3.0.0 and 3.0.1.
 - **It does not scan images or file systems.** It trusts the SBOM. A component missing from the
   SBOM is invisible to nanobom.
 - **It only knows what OSV knows.** Components are matched by their

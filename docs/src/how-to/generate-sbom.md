@@ -1,7 +1,7 @@
 # Generate an SBOM
 
-nanobom reads CycloneDX JSON (specification versions 1.3 to 1.7) and SPDX JSON (SPDX 2.2 and
-2.3), and matches each component by its package URL (`pkg:npm/lodash@4.17.20`). Whatever the
+nanobom reads CycloneDX JSON (specification versions 1.3 to 1.7), SPDX 2 JSON (SPDX 2.2 and 2.3)
+and SPDX 3 JSON-LD (3.0.0 and 3.0.1), and matches each component by its package URL (`pkg:npm/lodash@4.17.20`). Whatever the
 generator, make sure it writes one of these formats in JSON and gives components a package URL
 with a version. How nanobom reads the document is described in the
 [upload API reference](../reference/upload-api.md#the-document).
@@ -29,8 +29,10 @@ Use [Syft](https://github.com/anchore/syft) for container images, binaries, and 
 
 ## Generate SPDX
 
-When a tool or policy requires SPDX, ask for SPDX **JSON**, version 2.2 or 2.3. Tag-value
-(`.spdx`), RDF and SPDX 3.0 are refused.
+When a tool or policy requires SPDX, ask for SPDX **JSON**: version 2.2 or 2.3, or the JSON-LD
+of SPDX 3.0.0 or 3.0.1. Tag-value (`.spdx`) and RDF are refused. Most generators still write
+SPDX 2.3 by default. BSI TR-03183-2 asks for SPDX 3.0.1 or later: see
+[SBOM quality checks](../reference/sbom-quality.md).
 
 | Generator | Command | Notes |
 | --- | --- | --- |
@@ -98,7 +100,7 @@ jq '{format: .bomFormat, version: .specVersion,
 older or newer specification with an option (Syft: `-o cyclonedx-json@1.6=sbom.json`).
 `without_purl` counts the components nanobom will not be able to check.
 
-For SPDX:
+For SPDX 2:
 
 ```sh
 jq '{version: .spdxVersion,
@@ -112,6 +114,22 @@ jq '{version: .spdxVersion,
 `version` must be `SPDX-2.2` or `SPDX-2.3`. `without_purl` leaves out files and the operating
 system, which nanobom ignores, but counts the package the document describes (the scanned
 directory or image) when it has no package URL, though it is the project and not a component.
+
+For SPDX 3, the elements are in `@graph`:
+
+```sh
+jq '{context: .["@context"],
+     graph: (.["@graph"] | length),
+     packages: ([.["@graph"][]? | select(.type == "software_Package")] | length),
+     without_purl: ([.["@graph"][]?
+                     | select(.type == "software_Package")
+                     | select(.software_packageUrl == null)
+                     | select(all(.externalIdentifier[]?; .externalIdentifierType != "packageUrl"))]
+                    | length)}' sbom.spdx3.json
+```
+
+The `@context` must name version 3.0.0 or 3.0.1. `without_purl` counts the packages nanobom will
+not be able to check, including the package the document describes.
 
 ## Check what nanobom received
 

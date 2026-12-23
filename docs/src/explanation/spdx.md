@@ -12,7 +12,7 @@ is lost.
 An SPDX document lists `packages`, and says which of them it is about with a `DESCRIBES`
 relationship. nanobom keeps the packages that have a package URL, like CycloneDX components, and
 treats the described package as the project, like the CycloneDX `metadata.component`. A
-package without a package URL is skipped and reported to CI the same way in both formats. A
+package without a package URL is skipped and reported to CI the same way in every format. A
 package with several package URLs (several `purl` references) gets the first one: CycloneDX
 gives a component one package URL, and the others usually name the same package in another
 ecosystem's terms.
@@ -73,9 +73,12 @@ project (cargo-cyclonedx, cyclonedx-npm).
 - **Tag-value and RDF** are other serializations of the same model. Every generator that writes
   them also writes JSON, so nanobom refuses them with a message saying so rather than carrying
   three parsers.
-- **SPDX 3.0** is a different model (a JSON-LD graph of elements), and no maintained Rust library
-  reads it. It is refused with a message naming the supported versions; generators still default
-  to SPDX 2.3.
+- **SPDX 3.0.0 and 3.0.1 JSON-LD** are a different model: a graph of elements in which a package
+  does not hold its licence or its dependencies, relationships and licence elements do. No
+  maintained Rust library reads it, so nanobom reads the graph with serde, with the same lenient
+  rules, and ignores what it does not use. The two versions share every field that nanobom reads.
+  The reference page of the [upload API](../reference/upload-api.md#spdx-3) lists the mapping.
+  Generators still default to SPDX 2.3.
 
 ## What else is lost
 
