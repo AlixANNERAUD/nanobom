@@ -43,7 +43,7 @@ use sea_orm::{
     ActiveValue::Set,
     ColumnTrait, ConnectionTrait, DbErr, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder,
     QuerySelect, TransactionSession, TransactionTrait,
-    sea_query::{Expr, OnConflict, Query, SelectStatement},
+    sea_query::{Alias, Expr, OnConflict, Query, SelectStatement},
 };
 use serde::{Deserialize, Serialize};
 
@@ -52,6 +52,7 @@ use crate::{
     error::{Error, Result},
     findings::{EventKind, SeverityCounts, Status},
     problem::Problem,
+    quality::{Assessment, Report},
 };
 
 /// The name of the version uploads go to when they name none.
@@ -764,6 +765,69 @@ pub async fn list(
             active: version.active,
             created_at: version.created_at,
             last_upload_at: version.last_upload_at,
+        })
+        .collect())
+}
+
+/// The quality check of the latest upload of each version of a project that has a result, by
+/// version identifier. A version without an upload, and a version whose latest upload was not
+/// checked, are absent. Requires [`Permission::View`].
+///
+/// The latest upload is the one that [`crate::inventory::latest_upload`] returns: no other upload
+/// of the version is newer, by upload time and then by identifier. For each version of the
+/// project, a correlated subquery picks that one upload with `ORDER BY ... LIMIT 1`, which the
+/// index of the migration `sbom_quality` serves. The work grows with the versions of the project
+/// and not with the uploads of the whole database. The query has no parameter for each version,
+/// so a project with many versions stays within the limits of the database, and it reads only
+/// the columns it needs.
+pub async fn latest_qualities(
+    database: &impl ConnectionTrait,
+    reader: impl Into<Reader>,
+    project_id: i64,
+) -> Result<HashMap<i64, Assessment>> {
+    // Local: the trait's `min` would be ambiguous with `Ord::min` on dates in this module.
+    use sea_orm::ExprTrait;
+
+    crate::projects::authorize(database, reader, project_id, Permission::View).await?;
+    let version = Alias::new("v");
+    let upload = Alias::new("u");
+    let latest_upload = Query::select()
+        .column((upload.clone(), sbom_uploads::Column::Id))
+        .from_as(sbom_uploads::Entity, upload.clone())
+        .and_where(
+            Expr::col((upload.clone(), sbom_uploads::Column::ProjectId))
+                .equals((version.clone(), project_versions::Column::ProjectId)),
+        )
+        .and_where(
+            Expr::col((upload.clone(), sbom_uploads::Column::VersionId))
+                .equals((version.clone(), project_versions::Column::Id)),
+        )
+        .order_by(
+            (upload.clone(), sbom_uploads::Column::UploadedAt),
+            sea_orm::Order::Desc,
+        )
+        .order_by((upload, sbom_uploads::Column::Id), sea_orm::Order::Desc)
+        .limit(1)
+        .to_owned();
+    let latest_uploads = Query::select()
+        .expr(Expr::SubQuery(None, Box::new(latest_upload.into())))
+        .from_as(project_versions::Entity, version.clone())
+        .and_where(Expr::col((version, project_versions::Column::ProjectId)).eq(project_id))
+        .to_owned();
+    let rows: Vec<(Option<i64>, Option<String>)> = sbom_uploads::Entity::find()
+        .select_only()
+        .column(sbom_uploads::Column::VersionId)
+        .column(sbom_uploads::Column::Quality)
+        .filter(sbom_uploads::Column::ProjectId.eq(project_id))
+        .filter(sbom_uploads::Column::Id.in_subquery(latest_uploads))
+        .into_tuple()
+        .all(database)
+        .await?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|(version, quality)| {
+            let report = Report::from_stored(quality.as_deref())?;
+            Some((version?, report.assess()))
         })
         .collect())
 }

@@ -58,7 +58,11 @@ GET /api/organizations/{organization}/projects/{project}/findings?version=2.4
       "last_upload_at": "2026-11-09T08:12:40Z",
       "support_ends_on": "2027-06-30",
       "supported": true,
-      "open": {"critical": 0, "high": 1, "medium": 2, "low": 0, "unknown": 0}
+      "open": {"critical": 0, "high": 1, "medium": 2, "low": 0, "unknown": 0},
+      "quality": {
+        "components": 214,
+        "scores": {"minimum_elements": 71, "tr_03183": 58}
+      }
     },
     {
       "name": "",
@@ -68,7 +72,8 @@ GET /api/organizations/{organization}/projects/{project}/findings?version=2.4
       "last_upload_at": "2026-11-08T03:00:12Z",
       "support_ends_on": null,
       "supported": true,
-      "open": {"critical": 0, "high": 1, "medium": 3, "low": 1, "unknown": 0}
+      "open": {"critical": 0, "high": 1, "medium": 3, "low": 1, "unknown": 0},
+      "quality": null
     }
   ]
 }
@@ -83,6 +88,7 @@ GET /api/organizations/{organization}/projects/{project}/findings?version=2.4
 | `support_ends_on` | The last day the version is supported, `YYYY-MM-DD` in UTC; `null` when the version declares none ([support period](versions.md#support-period)) |
 | `supported` | Whether the version is supported on the day of the request: it is active, and its end of support is not in the past |
 | `open` | The version's open findings by severity |
+| `quality` | The number of components and the scores of the [quality check](sbom-quality.md) of the version's latest upload; `null` for a version before its first upload, and for an upload that nanobom did not check. The checks themselves are in `quality` of the [uploads](#uploads) |
 
 ## Uploads
 
@@ -108,6 +114,14 @@ nanobom keeps of each [stored document](upload-api.md#stored-document):
         "digest": "4b8a…",
         "available": true,
         "removed_at": null
+      },
+      "quality": {
+        "components": 212,
+        "scores": {"minimum_elements": 71, "tr_03183": 58},
+        "checks": [
+          {"id": "sbom_author", "scope": "document", "profiles": ["minimum_elements"], "met": 1, "total": 1},
+          {"id": "component_hash", "scope": "component", "profiles": ["minimum_elements"], "met": 0, "total": 212}
+        ]
       }
     }
   ],
@@ -123,6 +137,7 @@ nanobom keeps of each [stored document](upload-api.md#stored-document):
 | `version` | The version uploaded to; `""` for the unnamed version |
 | `document` | `null` for an upload made before nanobom kept documents |
 | `document.digest` | The SHA-256 digest of the document as received, in lower-case hexadecimal |
+| `quality` | The [quality check](sbom-quality.md) of the upload, as in the [upload response](upload-api.md#the-quality-object) (the example lists two of its checks); `null` for an upload that nanobom did not check. Clients must ignore the checks that they do not know, because nanobom can add checks |
 | `document.available` | `false` once a retention removed the content; `size`, `digest` and `removed_at` remain. A document that is not available answers `404` in the download route |
 
 ## Authentication

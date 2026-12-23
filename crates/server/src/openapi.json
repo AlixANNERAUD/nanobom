@@ -2245,6 +2245,149 @@
           "warned"
         ]
       },
+      "QualityCheck": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The check; the reference page of the SBOM quality checks describes each one.",
+            "enum": [
+              "sbom_author",
+              "sbom_author_contact",
+              "sbom_timestamp",
+              "sbom_tool_name",
+              "sbom_tool_version",
+              "sbom_generation_context",
+              "sbom_version",
+              "sbom_format_version",
+              "sbom_dependency_completeness",
+              "sbom_signature",
+              "component_version",
+              "component_producer",
+              "component_creator_contact",
+              "component_identifier",
+              "component_hash",
+              "component_hash_sha512",
+              "component_license",
+              "component_license_valid",
+              "component_dependencies",
+              "component_dependency_entry",
+              "component_filename",
+              "component_bsi_properties"
+            ]
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "document",
+              "component"
+            ],
+            "description": "What the check applies to: the document once, or each component."
+          },
+          "profiles": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "minimum_elements",
+                "tr_03183"
+              ]
+            },
+            "description": "The profiles that require the check; empty for an informational check."
+          },
+          "met": {
+            "type": "integer",
+            "description": "Documents or components that meet the check."
+          },
+          "total": {
+            "type": "integer",
+            "description": "1 for a document check, the number of components for a component check."
+          }
+        },
+        "required": [
+          "id",
+          "scope",
+          "profiles",
+          "met",
+          "total"
+        ]
+      },
+      "QualityAssessment": {
+        "type": "object",
+        "description": "How well an SBOM fills the data elements of the 2026 Minimum Elements and of BSI TR-03183-2. Clients must ignore checks they do not know: nanobom can add checks.",
+        "properties": {
+          "components": {
+            "type": "integer",
+            "description": "The components that the component checks count."
+          },
+          "scores": {
+            "type": "object",
+            "description": "The score of each profile, from 0 to 100: the mean coverage of its checks, rounded down.",
+            "properties": {
+              "minimum_elements": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 100
+              },
+              "tr_03183": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 100
+              }
+            },
+            "required": [
+              "minimum_elements",
+              "tr_03183"
+            ]
+          },
+          "checks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/QualityCheck"
+            },
+            "description": "Every check, in a fixed order."
+          }
+        },
+        "required": [
+          "components",
+          "scores",
+          "checks"
+        ]
+      },
+      "QualityScores": {
+        "type": "object",
+        "description": "The components and the scores of a quality check, without its list of checks.",
+        "properties": {
+          "components": {
+            "type": "integer",
+            "description": "The components that the component checks count."
+          },
+          "scores": {
+            "type": "object",
+            "description": "The score of each profile, from 0 to 100: the mean coverage of its checks, rounded down.",
+            "properties": {
+              "minimum_elements": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 100
+              },
+              "tr_03183": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 100
+              }
+            },
+            "required": [
+              "minimum_elements",
+              "tr_03183"
+            ]
+          }
+        },
+        "required": [
+          "components",
+          "scores"
+        ]
+      },
       "Version": {
         "type": "object",
         "properties": {
@@ -2286,6 +2429,17 @@
           },
           "open": {
             "$ref": "#/components/schemas/SeverityCounts"
+          },
+          "quality": {
+            "description": "The scores of the quality check of the version's latest upload; null before the first upload, and for an upload that was not checked. The checks are on the uploads.",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/QualityScores"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -2296,7 +2450,8 @@
           "last_upload_at",
           "support_ends_on",
           "supported",
-          "open"
+          "open",
+          "quality"
         ]
       },
       "VersionList": {
@@ -2437,6 +2592,17 @@
               }
             ],
             "description": "Null for an upload made before nanobom kept documents."
+          },
+          "quality": {
+            "description": "The quality check of the upload, with every check; null for an upload that was not checked. Clients must ignore checks they do not know.",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/QualityAssessment"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -2449,7 +2615,8 @@
           "image_tag",
           "component_count",
           "components_without_purl",
-          "document"
+          "document",
+          "quality"
         ]
       },
       "ReportingDeadline": {
