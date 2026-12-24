@@ -224,9 +224,9 @@ has reached end of life, and version 5 is the current one (the quickstart compos
 | Memory 60 s after ready | 6.5 to 8.9 MiB | Not measured | 798 to 951 MiB |
 | External database | No (SQLite; PostgreSQL optional) | Yes | Yes |
 
-The load of the machine was not the same: a load average of 9 to 16 for Dependency-Track, and of
-about 4 for nanobom. Under the higher load, nanobom 0.1.4 was ready after 1.0 to 4.5 s. The times
-are upper bounds.
+The two tools were measured at different loads of the machine: a load average of 9 to 16 for
+Dependency-Track, so its times are upper bounds, and of about 4 for nanobom 0.2.2. At the higher
+load, nanobom 0.1.4 was ready after 1.0 to 4.5 s.
 
 Dependency-Track 4 also ships a single-container image, `dependencytrack/bundled` (231.8 MB
 compressed), with an embedded H2 database that its documentation calls "not intended for production

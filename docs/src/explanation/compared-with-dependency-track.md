@@ -32,8 +32,8 @@ This page measures both. The measurements of 4.14.8 are the most complete. The m
 | Memory 60 s after ready, empty instance | 6.5 to 8.9 MiB (4.5 to 4.9 MiB anonymous), 5 runs | Not measured | 798 to 951 MiB, 3 runs (443 MiB anonymous; the values of each run were not kept) |
 | Memory 300 s after ready, empty instance | Not measured | Not measured | 667 to 717 MiB (486 to 552 MiB anonymous), 3 runs |
 
-The load of the machine was not the same for the two tools: see
-[Method and machine](#method-and-machine) before you compare the times.
+The two tools were measured at different loads of the machine. At the load of the Dependency-Track
+runs, nanobom 0.1.4 was ready after 1.0 to 4.5 s: see [Method and machine](#method-and-machine).
 
 The sizes are those of the `linux/arm64` images. On `linux/amd64`, the compressed downloads are
 29.7 MB for nanobom, 286.9 MB for Dependency-Track 5.2.1 and 367.0 MB for Dependency-Track
@@ -70,8 +70,10 @@ Each point comes from the documentation of Dependency-Track. nanobom does less o
 
 - **More sources of vulnerability data.** Its documentation lists the National Vulnerability
   Database (NVD), GitHub Advisories, OSV, Snyk, Trivy, Sonatype OSS Index and VulnDB from Risk
-  Based Security. nanobom uses OSV, plus CISA KEV, the EUVD of ENISA and FIRST EPSS for
-  exploitation data. Dependency-Track also uses EPSS, version 4.14.8 included. Version 5.1 and later also mirrors KEV catalogs.
+  Based Security. nanobom uses OSV, and three sources of exploitation data: CISA KEV, FIRST EPSS and
+  the European Vulnerability Database (EUVD) of ENISA, the cybersecurity agency of the European
+  Union. Dependency-Track also uses EPSS, version 4.14.8 included. Version 5.1 and later also
+  mirrors KEV catalogs.
 - **Components without a package URL.** The NVD describes affected products as CPE names, and the
   internal analyzer matches by CPE and by package URL. A component that has a CPE and no package
   URL can have findings. nanobom matches package URLs only, as
@@ -120,7 +122,7 @@ Sources:
 | Machine | 8 `aarch64` cores, 9.7 GiB of memory, Debian 13, Linux 6.12 |
 | Docker | Engine 29.10.1, with the containerd image store |
 | Images | `ghcr.io/alixanneraud/nanobom:0.2.2`, `dependencytrack/apiserver:4.14.8`, `dependencytrack/frontend:4.14.8`, `dependencytrack/bundled:4.14.8`, `ghcr.io/dependencytrack/apiserver:5.2.1`, `ghcr.io/dependencytrack/frontend:5.2.1`, `postgres:17-alpine`, `postgres:18-alpine` |
-| nanobom | `docker run` with a new volume and the default settings. The five instances started one after the other, and ran at the same time while they were idle. |
+| nanobom | `docker run` with a new volume and the default settings. Five instances started one after the other. The earlier ones kept running, idle, while the next ones started. |
 | Dependency-Track 4.14.8 | [`examples/comparison/compose-dependency-track-4.yaml`](https://github.com/AlixANNERAUD/nanobom/blob/main/examples/comparison/compose-dependency-track-4.yaml), with PostgreSQL 17 (see the note below) |
 | Dependency-Track 5.2.1 | The quickstart compose file of its documentation, with PostgreSQL 18, with other host ports. It limits the API server to 2 GB of memory. |
 
@@ -142,12 +144,16 @@ file of the version that you want to measure. The file for 5.2.1 is
 of the documentation repository.
 
 The machine was not idle: other programs ran on it. For Dependency-Track, its load average was
-between 9 and 16, and its swap was nearly full. For nanobom 0.2.2, its load average was about 4, and
-most of its swap was free. nanobom 0.1.4, measured on 2026-12-20 under the higher load, was ready
-after 1.0 to 4.5 s (median 2.6 s, 5 runs) and used 5 to 18 MiB of memory.
+between 9 and 16, and its swap was nearly full. The times of Dependency-Track are therefore upper
+bounds.
 
-The times to ready are therefore upper bounds. The memory of the Java process depends on the memory
-of the machine, because the Java virtual machine sizes its heap from it. Run the commands below on your own machine before you rely on these numbers.
+For nanobom 0.2.2, the load average was about 4, and about 1.5 GB of the 9 GB of swap was in use.
+These times are not measured under the same conditions as those of Dependency-Track. nanobom 0.1.4 was
+measured on 2026-12-20 at the higher load: it was ready after 1.0 to 4.5 s (median 2.6 s, 5 runs) and
+used 5 to 18 MiB of memory.
+
+The memory of the Java process depends on the memory of the machine, because the Java virtual
+machine sizes its heap from it. Run the commands below on your own machine before you rely on these numbers.
 
 How each value was obtained:
 
