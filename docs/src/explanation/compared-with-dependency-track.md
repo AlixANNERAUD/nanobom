@@ -22,18 +22,21 @@ This page measures both. The measurements of 4.14.8 are the most complete. The m
 
 ## Summary
 
-| | nanobom 0.1.4 | Dependency-Track 5.2.1 (quickstart compose file, PostgreSQL 18) | Dependency-Track 4.14.8, final v4 (API server, frontend, PostgreSQL 17) |
+| | nanobom 0.2.2 | Dependency-Track 5.2.1 (quickstart compose file, PostgreSQL 18) | Dependency-Track 4.14.8, final v4 (API server, frontend, PostgreSQL 17) |
 | --- | --- | --- | --- |
 | Containers | 1 | 3 | 3 |
 | External database | No. SQLite in a volume. PostgreSQL is optional. | Yes. The compose file starts PostgreSQL. | Yes. PostgreSQL is the recommended database. |
-| Images, compressed download | 26.9 MB | 284.6 MB | 365.2 MB |
-| Images, unpacked | 72.5 MB | 546.6 MB | 755.5 MB |
-| Time to ready, empty instance | 1.0 to 4.5 s (median 2.6 s, 5 runs) | About 40 s (1 run, not repeated) | 27.3 to 48.5 s (median 37.1 s, 3 runs) |
-| Memory 60 s after ready, empty instance | 5 to 18 MiB (3 to 4 MiB anonymous), 5 runs | Not measured | 798 to 951 MiB, 3 runs (443 MiB anonymous; the values of each run were not kept) |
+| Images, compressed download | 28.9 MB | 284.6 MB | 365.2 MB |
+| Images, unpacked | 76.5 MB | 546.6 MB | 755.5 MB |
+| Time to ready, empty instance | 0.4 to 1.3 s (median 0.4 s, 5 runs) | About 40 s (1 run, not repeated) | 27.3 to 48.5 s (median 37.1 s, 3 runs) |
+| Memory 60 s after ready, empty instance | 6.5 to 8.9 MiB (4.5 to 4.9 MiB anonymous), 5 runs | Not measured | 798 to 951 MiB, 3 runs (443 MiB anonymous; the values of each run were not kept) |
 | Memory 300 s after ready, empty instance | Not measured | Not measured | 667 to 717 MiB (486 to 552 MiB anonymous), 3 runs |
 
+The load of the machine was not the same for the two tools: see
+[Method and machine](#method-and-machine) before you compare the times.
+
 The sizes are those of the `linux/arm64` images. On `linux/amd64`, the compressed downloads are
-27.7 MB for nanobom, 286.9 MB for Dependency-Track 5.2.1 and 367.0 MB for Dependency-Track
+29.7 MB for nanobom, 286.9 MB for Dependency-Track 5.2.1 and 367.0 MB for Dependency-Track
 4.14.8. The unpacked sizes for `linux/amd64` are not measured.
 
 Dependency-Track 4 also has a single-container image, `dependencytrack/bundled`, with an embedded
@@ -58,7 +61,7 @@ These are the values of the pages
 [Deploying to production](https://dependencytrack.github.io/docs/next/guides/administration/deploying-to-production/)
 (version 5). The version 5 page also gives a starting point of 8 GB of memory and 4 CPU cores for
 the PostgreSQL server, and says to go no lower than 4 GB and 2 cores, even for evaluation.
-nanobom used 5 to 18 MiB of memory when idle in the runs above. Idle memory is not the memory
+nanobom used 6.5 to 8.9 MiB of memory when idle in the runs above. Idle memory is not the memory
 that a large portfolio needs: that is not measured for either tool.
 
 ## What Dependency-Track does better
@@ -67,8 +70,8 @@ Each point comes from the documentation of Dependency-Track. nanobom does less o
 
 - **More sources of vulnerability data.** Its documentation lists the National Vulnerability
   Database (NVD), GitHub Advisories, OSV, Snyk, Trivy, Sonatype OSS Index and VulnDB from Risk
-  Based Security. nanobom uses OSV, plus CISA KEV and FIRST EPSS for exploitation data. Dependency-Track also uses EPSS,
-  version 4.14.8 included. Version 5.1 and later also mirrors KEV catalogs.
+  Based Security. nanobom uses OSV, plus CISA KEV, the EUVD of ENISA and FIRST EPSS for
+  exploitation data. Dependency-Track also uses EPSS, version 4.14.8 included. Version 5.1 and later also mirrors KEV catalogs.
 - **Components without a package URL.** The NVD describes affected products as CPE names, and the
   internal analyzer matches by CPE and by package URL. A component that has a CPE and no package
   URL can have findings. nanobom matches package URLs only, as
@@ -100,8 +103,8 @@ Sources:
   which the NVD datasource documentation
   [describes](https://docs.dependencytrack.org/datasources/nvd/) as a full mirror, kept up to date
   every day. nanobom keeps no mirror of the vulnerability database: it asks the OSV API after each
-  upload and every night, and it caches the advisory details. It calls CISA and FIRST for
-  exploitation data. It needs access to the internet at that time (see
+  upload and every night, and it caches the advisory details. It calls CISA, ENISA and FIRST
+  for exploitation data. It needs access to the internet at that time (see
   [Run without internet access](../how-to/offline.md)).
 - Memory of Dependency-Track 5.2.1 once started, and a second and third run of its start time.
 - Whether both tools report the same findings for the same SBOM.
@@ -113,11 +116,11 @@ Sources:
 
 | | |
 | --- | --- |
-| Date | 2026-12-20. The unpacked sizes, the `linux/amd64` sizes and the check of the reconstruction are from 2026-12-21. |
+| Date | nanobom: 2026-12-24. Dependency-Track: 2026-12-20, with the unpacked sizes, the `linux/amd64` sizes and the check of the reconstruction from 2026-12-21. |
 | Machine | 8 `aarch64` cores, 9.7 GiB of memory, Debian 13, Linux 6.12 |
 | Docker | Engine 29.10.1, with the containerd image store |
-| Images | `ghcr.io/alixanneraud/nanobom:0.1.4`, `dependencytrack/apiserver:4.14.8`, `dependencytrack/frontend:4.14.8`, `dependencytrack/bundled:4.14.8`, `ghcr.io/dependencytrack/apiserver:5.2.1`, `ghcr.io/dependencytrack/frontend:5.2.1`, `postgres:17-alpine`, `postgres:18-alpine` |
-| nanobom | `docker run` with a new volume and the default settings |
+| Images | `ghcr.io/alixanneraud/nanobom:0.2.2`, `dependencytrack/apiserver:4.14.8`, `dependencytrack/frontend:4.14.8`, `dependencytrack/bundled:4.14.8`, `ghcr.io/dependencytrack/apiserver:5.2.1`, `ghcr.io/dependencytrack/frontend:5.2.1`, `postgres:17-alpine`, `postgres:18-alpine` |
+| nanobom | `docker run` with a new volume and the default settings. The five instances started one after the other, and ran at the same time while they were idle. |
 | Dependency-Track 4.14.8 | [`examples/comparison/compose-dependency-track-4.yaml`](https://github.com/AlixANNERAUD/nanobom/blob/main/examples/comparison/compose-dependency-track-4.yaml), with PostgreSQL 17 (see the note below) |
 | Dependency-Track 5.2.1 | The quickstart compose file of its documentation, with PostgreSQL 18, with other host ports. It limits the API server to 2 GB of memory. |
 
@@ -138,10 +141,13 @@ file of the version that you want to measure. The file for 5.2.1 is
 [`docker-compose.quickstart.yml`](https://raw.githubusercontent.com/DependencyTrack/docs/main/docs/tutorials/docker-compose.quickstart.yml)
 of the documentation repository.
 
-The machine was not idle. Other programs ran on it, its load average was between 9 and 16, and
-its swap was nearly full. The times to ready are therefore upper bounds, and the memory of the
-Java process depends on the memory of the machine, because the Java virtual machine sizes its heap
-from it. Run the commands below on your own machine before you rely on these numbers.
+The machine was not idle: other programs ran on it. For Dependency-Track, its load average was
+between 9 and 16, and its swap was nearly full. For nanobom 0.2.2, its load average was about 4, and
+most of its swap was free. nanobom 0.1.4, measured on 2026-12-20 under the higher load, was ready
+after 1.0 to 4.5 s (median 2.6 s, 5 runs) and used 5 to 18 MiB of memory.
+
+The times to ready are therefore upper bounds. The memory of the Java process depends on the memory
+of the machine, because the Java virtual machine sizes its heap from it. Run the commands below on your own machine before you rely on these numbers.
 
 How each value was obtained:
 
@@ -173,7 +179,7 @@ Time to ready and memory of nanobom:
 docker volume rm -f nanobom-measure
 start=$(date +%s.%N)
 docker run -d --name nanobom-measure -p 8080:8080 -v nanobom-measure:/data \
-  ghcr.io/alixanneraud/nanobom:0.1.4
+  ghcr.io/alixanneraud/nanobom:0.2.2
 until curl -fs http://localhost:8080/healthz >/dev/null; do sleep 0.1; done
 awk -v a="$start" -v b="$(date +%s.%N)" 'BEGIN { print "ready after", b - a, "s" }'
 sleep 60
@@ -211,14 +217,14 @@ until curl -fs http://localhost:8080/api/version >/dev/null; do sleep 4; done
 Compressed size of an image:
 
 ```sh
-docker manifest inspect ghcr.io/alixanneraud/nanobom:0.1.4   # find the digest of linux/arm64
+docker manifest inspect ghcr.io/alixanneraud/nanobom:0.2.2   # find the digest of linux/arm64
 docker manifest inspect ghcr.io/alixanneraud/nanobom@sha256:<digest> | jq '[.layers[].size] | add'
 ```
 
 Unpacked size of an image:
 
 ```sh
-container=$(docker create ghcr.io/alixanneraud/nanobom:0.1.4)
+container=$(docker create ghcr.io/alixanneraud/nanobom:0.2.2)
 docker export "$container" | wc -c
 docker rm "$container"
 ```
