@@ -32,14 +32,13 @@ self-hosted alternative to heavier platforms such as OWASP Dependency-Track.
   <img
     src="docs/src/images/demonstration.gif"
     width="760"
-    alt="A browser using nanobom for about 9 seconds: an organization with six projects and a bar of open findings for each, the findings of one project with the known exploited ones first, one finding with its advisory, and a search for log4j across every project."
+    alt="A browser using nanobom for about 14 seconds: an organization with six projects and a bar of open findings for each, the findings of one project with the known exploited ones first, one finding with its advisory, the candidates for a Cyber Resilience Act report with their deadlines, and the prepared reports of one candidate."
   ><br>
   <sub>
-    nanobom 0.1.4 in a browser, in real time (<a href="docs/src/images/demonstration.webm">WebM</a>).
+    nanobom 0.2.2 in a browser, in real time (<a href="docs/src/images/demonstration.webm">WebM</a>).
     Six projects in one organization: real SBOMs from Syft, cyclonedx-npm, cyclonedx-py and
-    cargo-cyclonedx, the dependency graph of a public repository, and a hand-written list of old
-    Java libraries. The findings come from the live OSV API and CISA KEV. The project shown is
-    <code>checkout-service</code>.
+    cargo-cyclonedx, and a hand-written list of old Java libraries, <code>checkout-service</code>.
+    The findings come from the live OSV API, CISA KEV and the EUVD of ENISA.
   </sub>
 </p>
 
