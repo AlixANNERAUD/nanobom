@@ -37,8 +37,8 @@ self-hosted alternative to heavier platforms such as OWASP Dependency-Track.
   <sub>
     nanobom 0.2.2 in a browser, in real time (<a href="docs/src/images/demonstration.webm">WebM</a>).
     Six projects in one organization: real SBOMs from Syft, cyclonedx-npm, cyclonedx-py and
-    cargo-cyclonedx, and a hand-written list of old Java libraries, <code>checkout-service</code>.
-    The findings come from the live OSV API, CISA KEV and the EUVD of ENISA.
+    cargo-cyclonedx, and a hand-written list of old Java libraries. The findings come from the live
+    OSV API, CISA KEV and the EUVD of ENISA. The project shown is <code>checkout-service</code>.
   </sub>
 </p>
 
