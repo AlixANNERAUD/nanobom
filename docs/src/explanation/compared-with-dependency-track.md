@@ -118,7 +118,7 @@ Sources:
 
 | | |
 | --- | --- |
-| Date | nanobom: 2026-12-24. Dependency-Track: 2026-12-20, with the unpacked sizes, the `linux/amd64` sizes and the check of the reconstruction from 2026-12-21. |
+| Date | nanobom: 2026-12-25. Dependency-Track: 2026-12-20, with the unpacked sizes, the `linux/amd64` sizes and the check of the reconstruction from 2026-12-21. |
 | Machine | 8 `aarch64` cores, 9.7 GiB of memory, Debian 13, Linux 6.12 |
 | Docker | Engine 29.10.1, with the containerd image store |
 | Images | `ghcr.io/alixanneraud/nanobom:0.2.2`, `dependencytrack/apiserver:4.14.8`, `dependencytrack/frontend:4.14.8`, `dependencytrack/bundled:4.14.8`, `ghcr.io/dependencytrack/apiserver:5.2.1`, `ghcr.io/dependencytrack/frontend:5.2.1`, `postgres:17-alpine`, `postgres:18-alpine` |
