@@ -118,8 +118,19 @@ is that workflow in full. Without the action, upload with `curl` as in
 
 The [GitLab CI template](../reference/gitlab-template.md) adds a `nanobom` job that does what
 the GitHub action does: it generates the SBOM with Syft unless you give one, uploads it, writes
-the evaluation to the job log, and fails the job on your threshold. Include it in
-`.gitlab-ci.yml`, pinned to a release tag:
+the evaluation to the job log, and fails the job on your threshold. On gitlab.com, include it in
+`.gitlab-ci.yml` from the [CI/CD Catalog](https://gitlab.com/explore/catalog/AlixANNERAUD/nanobom):
+
+```yaml
+include:
+  - component: gitlab.com/AlixANNERAUD/nanobom/nanobom@0.2.2
+    inputs:
+      organization: acme
+      fail-on: high
+```
+
+On another GitLab instance, include the same template from GitHub, pinned to a release tag. The
+examples below use this form, and the inputs are the same for the component:
 
 ```yaml
 include:
@@ -130,9 +141,11 @@ include:
 ```
 
 Replace `vX.Y.Z` with a [release](https://github.com/AlixANNERAUD/nanobom/releases), v0.1.0 or
-later (older releases do not contain the template). `main` works too, but changes under you. Define `NANOBOM_URL` and `NANOBOM_TOKEN` (masked) under
-**Settings → CI/CD → Variables**. The project defaults to the GitLab project's name, the scanned
-directory to the checkout. Every input is in the [reference](../reference/gitlab-template.md#inputs).
+later (older releases do not contain the template). `main` works too, but changes under you.
+
+Define `NANOBOM_URL` and `NANOBOM_TOKEN` (masked) under **Settings → CI/CD → Variables**. The
+project defaults to the GitLab project's name, the scanned directory to the checkout. Every input is
+in the [reference](../reference/gitlab-template.md#inputs).
 
 The template sets no `rules`: the job runs in every pipeline. Add them, and anything else, in a
 job of the same name:
@@ -185,8 +198,8 @@ The job runs in `alpine:3.24` and installs `curl` and `jq` at each run. To run i
 such as in a mirror of the image or in an image that already has `curl`, `jq` and `syft`, set
 the `image` input ([requirements](../reference/gitlab-template.md#the-job)).
 
-The template is not in the GitLab CI/CD Catalog: `include: component` does not work, and the
-remote include is fetched from GitHub when the pipeline is created.
+GitLab fetches the remote include from GitHub when it creates the pipeline: when GitHub does not
+answer, GitLab creates no pipeline. The component does not have this limit.
 [`examples/gitlab-ci.yml`](https://github.com/AlixANNERAUD/nanobom/blob/main/examples/gitlab-ci.yml)
 is a complete pipeline. Without the template, upload with `curl` as below.
 
