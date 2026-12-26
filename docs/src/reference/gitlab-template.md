@@ -3,8 +3,18 @@
 [`ci/gitlab/nanobom.yml`](https://github.com/AlixANNERAUD/nanobom/blob/main/ci/gitlab/nanobom.yml)
 adds one job to a GitLab pipeline: it generates an SBOM with Syft unless one is given, uploads
 it with the [upload API](upload-api.md), writes the project's evaluation to the job log and
-fails the job when it crosses a threshold. It is included from this repository, not from the
-GitLab CI/CD Catalog:
+fails the job when it crosses a threshold. On gitlab.com, include it as a component of the
+[CI/CD Catalog](https://gitlab.com/explore/catalog/AlixANNERAUD/nanobom):
+
+```yaml
+include:
+  - component: gitlab.com/AlixANNERAUD/nanobom/nanobom@0.2.2
+    inputs:
+      organization: acme
+```
+
+GitLab loads a component only from its own instance. On another instance, include the same file from
+GitHub:
 
 ```yaml
 include:
@@ -13,9 +23,10 @@ include:
       organization: acme
 ```
 
-The template is in releases from v0.1.0 on: an older tag answers 404. The inputs
-`minimum-quality` and `quality-profile` are in the releases after v0.2.1: GitLab refuses them with
-an older tag.
+Version `X.Y.Z` of the component is the template of the release `vX.Y.Z`. The component starts at
+0.2.2, and gets a new version only when the template changes. On GitHub, the template is in releases
+from v0.1.0 on: an older tag answers 404. The inputs `minimum-quality` and `quality-profile` are in
+the releases after v0.2.1: GitLab refuses them with an older tag.
 
 How to use it is in [Upload from CI](../how-to/upload-from-ci.md#gitlab-ci).
 

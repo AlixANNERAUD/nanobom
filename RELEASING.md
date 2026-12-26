@@ -28,6 +28,18 @@ release with the changelog and the Linux archives (x86_64 and aarch64), and cont
 Ordinary merges never release (`release_always = false`). If the build fails, the release stays
 a draft: fix the cause and run `Release` again for the tag from the Actions tab.
 
+## GitLab component
+
+The project [AlixANNERAUD/nanobom](https://gitlab.com/AlixANNERAUD/nanobom) on gitlab.com publishes
+`ci/gitlab/nanobom.yml` in the GitLab CI/CD Catalog. No workflow updates it. After a release that
+changes the template:
+
+1. Copy `ci/gitlab/nanobom.yml` of the tag `vX.Y.Z` to `templates/nanobom.yml` in that project.
+2. Put the version `X.Y.Z` in the `component:` line of its README, and push both to `main`.
+3. Push the tag `X.Y.Z`, without `v`. Its pipeline checks that the template is the released one, then
+   creates the release that the catalog lists.
+4. Put the new version in the `component:` lines of the guide.
+
 ## Versions and the changelog
 
 Every crate inherits the workspace version, and the versions are read from the `vX.Y.Z` tags
