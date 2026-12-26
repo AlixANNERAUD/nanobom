@@ -198,8 +198,8 @@ The job runs in `alpine:3.24` and installs `curl` and `jq` at each run. To run i
 such as in a mirror of the image or in an image that already has `curl`, `jq` and `syft`, set
 the `image` input ([requirements](../reference/gitlab-template.md#the-job)).
 
-GitLab fetches the remote include from GitHub when it creates the pipeline. The component does not
-need GitHub at that time.
+GitLab fetches the remote include from GitHub when it creates the pipeline: when GitHub does not
+answer, GitLab creates no pipeline. The component does not have this limit.
 [`examples/gitlab-ci.yml`](https://github.com/AlixANNERAUD/nanobom/blob/main/examples/gitlab-ci.yml)
 is a complete pipeline. Without the template, upload with `curl` as below.
 

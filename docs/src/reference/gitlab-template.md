@@ -26,7 +26,7 @@ include:
 Version `X.Y.Z` of the component is the template of the release `vX.Y.Z`. The component starts at
 0.2.2, and gets a new version only when the template changes. On GitHub, the template is in releases
 from v0.1.0 on: an older tag answers 404. The inputs `minimum-quality` and `quality-profile` are in
-the releases after v0.2.1: GitLab refuses them with an older tag.
+the releases after v0.2.1: GitLab refuses them with an older tag of GitHub.
 
 How to use it is in [Upload from CI](../how-to/upload-from-ci.md#gitlab-ci).
 

@@ -31,8 +31,8 @@ a draft: fix the cause and run `Release` again for the tag from the Actions tab.
 ## GitLab component
 
 The project [AlixANNERAUD/nanobom](https://gitlab.com/AlixANNERAUD/nanobom) on gitlab.com publishes
-`ci/gitlab/nanobom.yml` in the GitLab CI/CD Catalog. No workflow updates it. After a release that
-changes the template:
+a copy of `ci/gitlab/nanobom.yml` in the GitLab CI/CD Catalog. No workflow updates it. After a
+release that changes the template:
 
 1. Copy `ci/gitlab/nanobom.yml` of the tag `vX.Y.Z` to `templates/nanobom.yml` in that project.
 2. Put the version `X.Y.Z` in the `component:` line of its README, and push both to `main`.
