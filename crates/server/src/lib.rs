@@ -85,7 +85,7 @@ pub async fn run(command_line: CommandLine) -> Result<(), Failure> {
         Command::Serve(options) => {
             let connection = connect().await?;
             database::migrate(&connection).await?;
-            serve::run(connection, *options).await
+            serve::run(connection, options).await
         }
         Command::Migrate => {
             database::migrate(&connect().await?).await?;
@@ -102,12 +102,12 @@ pub async fn run(command_line: CommandLine) -> Result<(), Failure> {
             database::migrate(&connection).await?;
             administration::create_administrator(&connection, options).await
         }
-        Command::Token(command) => {
+        Command::Token { command } => {
             let connection = connect().await?;
             database::migrate(&connection).await?;
             administration::token(&connection, command).await
         }
-        Command::Project(command) => {
+        Command::Project { command } => {
             let connection = connect().await?;
             database::migrate(&connection).await?;
             administration::project(&connection, command).await

@@ -132,18 +132,19 @@ async fn project_commands_print_the_project_token() {
 /// The advance notice steps are a list of days, and a step beyond ten years is refused.
 #[test]
 fn support_notice_steps_are_a_bounded_list() {
-    use clap::Parser;
+    use getargs_derive::GetArgs;
     use nanobom::command_line::ServeOptions;
 
-    #[derive(Parser)]
+    #[derive(GetArgs)]
     struct Options {
         #[command(flatten)]
         serve: ServeOptions,
     }
 
     let steps = |argument: &str| {
-        Options::try_parse_from(["nanobom", "--support-notice-days", argument])
+        Options::from_args(["--support-notice-days", argument].into_iter())
             .map(|options| options.serve.support_notice_days)
+            .map_err(|error| error.to_string())
     };
     assert_eq!(steps("90,30,7").unwrap(), [90, 30, 7]);
     assert_eq!(steps("0").unwrap(), [0]);
@@ -152,7 +153,7 @@ fn support_notice_steps_are_a_bounded_list() {
     assert!(steps("soon").is_err());
     assert!(steps("-1").is_err());
     assert_eq!(
-        Options::try_parse_from(["nanobom"])
+        Options::from_args(std::iter::empty())
             .unwrap()
             .serve
             .support_notice_days,
@@ -164,16 +165,20 @@ fn support_notice_steps_are_a_bounded_list() {
 /// server at startup, not at the first document.
 #[test]
 fn csaf_publisher_options_are_checked_at_startup() {
-    use clap::Parser;
+    use getargs_derive::GetArgs;
     use nanobom::command_line::ServeOptions;
 
-    #[derive(Parser)]
+    #[derive(GetArgs)]
     struct Options {
         #[command(flatten)]
         serve: ServeOptions,
     }
 
-    let parse = |option: &str, value: &str| Options::try_parse_from(["nanobom", option, value]);
+    let parse = |option: &str, value: &str| {
+        Options::from_args([option, value].into_iter())
+            .map(|options| options.serve)
+            .map_err(|error| error.to_string())
+    };
     assert!(parse("--csaf-publisher-name", "Acme PSIRT").is_ok());
     assert!(parse("--csaf-publisher-name", "").is_err());
     assert!(parse("--csaf-publisher-name", "   ").is_err());
@@ -190,5 +195,89 @@ fn csaf_publisher_options_are_checked_at_startup() {
             parse("--csaf-publisher-namespace", namespace).is_err(),
             "{namespace}"
         );
+    }
+}
+
+/// Runs the binary with only the given environment variables.
+fn run(arguments: &[&str], environment: &[(&str, &str)]) -> (Option<i32>, String, String) {
+    let output = Command::new(env!("CARGO_BIN_EXE_nanobom"))
+        .args(arguments)
+        .env_clear()
+        .envs(environment.iter().copied())
+        .output()
+        .expect("run the nanobom binary");
+    (
+        output.status.code(),
+        String::from_utf8(output.stdout).expect("UTF-8 output"),
+        String::from_utf8(output.stderr).expect("UTF-8 output"),
+    )
+}
+
+#[test]
+fn help_and_version_go_to_standard_output() {
+    let (code, stdout, stderr) = run(&["--version"], &[]);
+    assert_eq!(code, Some(0));
+    assert_eq!(
+        stdout.trim_end(),
+        concat!("nanobom ", env!("CARGO_PKG_VERSION"))
+    );
+    assert_eq!(stderr, "");
+
+    let (code, stdout, stderr) = run(&["--help"], &[]);
+    assert_eq!(code, Some(0));
+    assert!(stdout.contains("create-administrator"), "{stdout}");
+    assert_eq!(stderr, "");
+}
+
+/// The help shows the names of the variables, never the values, which can be secrets.
+#[test]
+fn help_does_not_show_the_value_of_a_variable() {
+    let (code, stdout, _) = run(
+        &["serve", "--help"],
+        &[("NANOBOM_OIDC_CLIENT_SECRET", "hunter2")],
+    );
+    assert_eq!(code, Some(0));
+    assert!(stdout.contains("NANOBOM_OIDC_CLIENT_SECRET"), "{stdout}");
+    assert!(!stdout.contains("hunter2"), "{stdout}");
+}
+
+#[test]
+fn a_wrong_command_line_exits_with_2_on_standard_error() {
+    for arguments in [&["serve", "--unknown"][..], &["unknown"], &["token"], &[]] {
+        let (code, stdout, stderr) = run(arguments, &[]);
+        assert_eq!(code, Some(2), "{arguments:?}: {stderr}");
+        assert_eq!(stdout, "", "{arguments:?}");
+        assert!(stderr.starts_with("error: "), "{arguments:?}: {stderr}");
+    }
+}
+
+/// The operator must know which setting to correct.
+#[test]
+fn a_wrong_variable_is_named_in_the_error() {
+    for (name, value) in [
+        ("NANOBOM_LISTEN_ADDRESS", "nowhere"),
+        ("NANOBOM_RUN_AFTER_UPLOAD", "maybe"),
+        ("NANOBOM_MAX_WAITING_UPLOADS", "0"),
+        ("NANOBOM_LOG_FORMAT", "xml"),
+    ] {
+        let (code, _, stderr) = run(&["serve"], &[(name, value)]);
+        assert_eq!(code, Some(2), "{name}: {stderr}");
+        assert!(stderr.contains(name), "{name}: {stderr}");
+    }
+}
+
+/// The global options are accepted after a nested subcommand too.
+#[test]
+fn global_options_are_accepted_after_a_nested_subcommand() {
+    use nanobom::command_line::CommandLine;
+
+    let options = ["--database-url", "sqlite::memory:"];
+    let command = ["token", "list", "--organization", "acme"];
+    for arguments in [
+        [&options[..], &command].concat(),
+        [&command[..], &options].concat(),
+    ] {
+        let parsed = CommandLine::from_args(arguments.iter().copied()).expect("a valid command");
+        assert_eq!(parsed.database_url, "sqlite::memory:");
     }
 }
