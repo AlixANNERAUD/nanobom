@@ -198,11 +198,16 @@ fn csaf_publisher_options_are_checked_at_startup() {
     }
 }
 
-/// Runs the binary with only the given environment variables.
-fn run(arguments: &[&str], environment: &[(&str, &str)]) -> (Option<i32>, String, String) {
+/// Runs the binary with only the given environment variables. The database cannot be opened, so
+/// a server that accepts a wrong option by mistake stops instead of blocking the test.
+fn run(
+    arguments: &[impl AsRef<std::ffi::OsStr>],
+    environment: &[(&str, &str)],
+) -> (Option<i32>, String, String) {
     let output = Command::new(env!("CARGO_BIN_EXE_nanobom"))
         .args(arguments)
         .env_clear()
+        .env("NANOBOM_DATABASE_URL", "unknown://")
         .envs(environment.iter().copied())
         .output()
         .expect("run the nanobom binary");
@@ -243,7 +248,8 @@ fn help_does_not_show_the_value_of_a_variable() {
 
 #[test]
 fn a_wrong_command_line_exits_with_2_on_standard_error() {
-    for arguments in [&["serve", "--unknown"][..], &["unknown"], &["token"], &[]] {
+    let command_lines: [&[&str]; 4] = [&["serve", "--unknown"], &["unknown"], &["token"], &[]];
+    for arguments in command_lines {
         let (code, stdout, stderr) = run(arguments, &[]);
         assert_eq!(code, Some(2), "{arguments:?}: {stderr}");
         assert_eq!(stdout, "", "{arguments:?}");
@@ -259,11 +265,45 @@ fn a_wrong_variable_is_named_in_the_error() {
         ("NANOBOM_RUN_AFTER_UPLOAD", "maybe"),
         ("NANOBOM_MAX_WAITING_UPLOADS", "0"),
         ("NANOBOM_LOG_FORMAT", "xml"),
+        ("NANOBOM_PUBLIC_URL", "nanobom.example.org"),
+        ("NANOBOM_SITE_ROOT", ""),
     ] {
         let (code, _, stderr) = run(&["serve"], &[(name, value)]);
         assert_eq!(code, Some(2), "{name}: {stderr}");
         assert!(stderr.contains(name), "{name}: {stderr}");
     }
+}
+
+/// SQLite accepts an empty destination and writes no file: the backup would report success.
+#[test]
+fn an_empty_backup_destination_is_refused() {
+    for (arguments, environment) in [
+        (&["backup", ""][..], &[][..]),
+        (&["backup"], &[("NANOBOM_BACKUP_DESTINATION", "")]),
+    ] {
+        let (code, _, stderr) = run(arguments, environment);
+        assert_eq!(code, Some(2), "{stderr}");
+        assert!(stderr.contains("the path is empty"), "{stderr}");
+    }
+}
+
+/// A password in another encoding must not reach the log of the service.
+#[cfg(unix)]
+#[test]
+fn a_value_that_is_not_utf8_is_not_shown() {
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+
+    let (code, _, stderr) = run(
+        &[
+            OsStr::new("serve"),
+            OsStr::new("--smtp-url"),
+            OsStr::from_bytes(b"smtps://user:hunter2\xe9@smtp.example.org"),
+        ],
+        &[],
+    );
+    assert_eq!(code, Some(2), "{stderr}");
+    assert!(stderr.contains("--smtp-url"), "{stderr}");
+    assert!(!stderr.contains("hunter2"), "{stderr}");
 }
 
 /// The global options are accepted after a nested subcommand too.

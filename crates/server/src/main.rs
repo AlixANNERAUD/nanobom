@@ -3,6 +3,7 @@
 
 use std::{io::Write, process::ExitCode};
 
+use getargs_derive::Error;
 use nanobom::command_line::CommandLine;
 
 #[tokio::main]
@@ -13,6 +14,12 @@ async fn main() -> ExitCode {
             // The reader can close the pipe early, as in `nanobom --help | head`.
             let _ = writeln!(std::io::stdout(), "{error}");
             return ExitCode::SUCCESS;
+        }
+        // The value can be a secret, and the message can go to the log of a service.
+        Err(Error::InvalidUtf8 { name, .. }) => {
+            let name = name.unwrap_or("an argument");
+            eprintln!("error: the value of '{name}' is not valid UTF-8");
+            return ExitCode::from(2);
         }
         // A wrong command line or setting exits with 2, as command-line tools do.
         Err(error) => {

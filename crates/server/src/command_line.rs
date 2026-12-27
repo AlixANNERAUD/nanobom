@@ -66,7 +66,7 @@ pub enum Command {
     /// PostgreSQL).
     Backup {
         /// Destination file; it must not exist yet.
-        #[arg(env = "NANOBOM_BACKUP_DESTINATION")]
+        #[arg(env = "NANOBOM_BACKUP_DESTINATION", value_parser = path)]
         destination: PathBuf,
     },
     /// Create a local instance administrator, typically the first one.
@@ -94,7 +94,7 @@ pub struct HealthcheckOptions {
     pub listen_address: SocketAddr,
 
     /// Health endpoint to check instead of the one derived from the listen address.
-    #[arg(long, env = "NANOBOM_HEALTHCHECK_URL")]
+    #[arg(long, env = "NANOBOM_HEALTHCHECK_URL", value_parser = url)]
     pub url: Option<reqwest::Url>,
 
     /// Seconds to wait for an answer.
@@ -219,12 +219,13 @@ pub struct ServeOptions {
     #[arg(
         long,
         env = "NANOBOM_PUBLIC_URL",
-        default_value = "http://localhost:8080"
+        default_value = "http://localhost:8080",
+        value_parser = url
     )]
     pub public_url: reqwest::Url,
 
     /// Directory holding the web interface's assets (the `site` directory of the build).
-    #[arg(long, env = "NANOBOM_SITE_ROOT", default_value = "site")]
+    #[arg(long, env = "NANOBOM_SITE_ROOT", default_value = "site", value_parser = path)]
     pub site_root: PathBuf,
 
     /// Largest accepted SBOM, in mebibytes. Parsing needs a few times this much memory.
@@ -252,7 +253,7 @@ pub struct ServeOptions {
     pub max_waiting_uploads: u32,
 
     /// Address of the OSV API.
-    #[arg(long, env = "NANOBOM_OSV_URL", default_value = "https://api.osv.dev/")]
+    #[arg(long, env = "NANOBOM_OSV_URL", default_value = "https://api.osv.dev/", value_parser = url)]
     pub osv_url: reqwest::Url,
 
     /// Download exploitation data (CISA KEV, ENISA EUVD, FIRST EPSS) after each run.
@@ -319,7 +320,8 @@ pub struct ServeOptions {
     #[arg(
         long,
         env = "NANOBOM_KEV_URL",
-        default_value = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
+        default_value = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json",
+        value_parser = url
     )]
     pub kev_url: reqwest::Url,
 
@@ -328,7 +330,8 @@ pub struct ServeOptions {
     #[arg(
         long,
         env = "NANOBOM_EUVD_URL",
-        default_value = "https://euvdservices.enisa.europa.eu/api/kev/dump"
+        default_value = "https://euvdservices.enisa.europa.eu/api/kev/dump",
+        value_parser = url
     )]
     pub euvd_url: reqwest::Url,
 
@@ -336,12 +339,13 @@ pub struct ServeOptions {
     #[arg(
         long,
         env = "NANOBOM_EPSS_URL",
-        default_value = "https://api.first.org/data/v1/epss"
+        default_value = "https://api.first.org/data/v1/epss",
+        value_parser = url
     )]
     pub epss_url: reqwest::Url,
 
     /// Webhook receiving a JSON payload when a run fails (OSV unreachable, for example).
-    #[arg(long, env = "NANOBOM_FAILURE_WEBHOOK_URL")]
+    #[arg(long, env = "NANOBOM_FAILURE_WEBHOOK_URL", value_parser = url)]
     pub failure_webhook_url: Option<reqwest::Url>,
 
     #[command(flatten)]
@@ -451,6 +455,21 @@ pub struct OpenIdOptions {
         default_value = "Sign in with single sign-on"
     )]
     pub oidc_button_label: String,
+}
+
+/// Refuses an empty path, which an unset variable of a script can give: SQLite takes an empty
+/// backup destination as a temporary file and reports success.
+fn path(value: &str) -> Result<PathBuf, &'static str> {
+    if value.is_empty() {
+        Err("the path is empty")
+    } else {
+        Ok(PathBuf::from(value))
+    }
+}
+
+/// Parses a URL and tells the operator the usual mistake, a missing scheme.
+fn url(value: &str) -> Result<reqwest::Url, &'static str> {
+    reqwest::Url::parse(value).map_err(|_| "not an absolute URL, such as https://example.org")
 }
 
 /// Refuses a blank CSAF publisher name at startup: the schema wants a name.
