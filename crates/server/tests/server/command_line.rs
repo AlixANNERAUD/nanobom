@@ -198,15 +198,21 @@ fn csaf_publisher_options_are_checked_at_startup() {
     }
 }
 
-/// Runs the binary with only the given environment variables. The database cannot be opened, so
-/// a server that accepts a wrong option by mistake stops instead of blocking the test.
+/// Runs the binary with only the given `NANOBOM_` variables; the others stay, since the coverage
+/// tool needs its own. The database cannot be opened, so a server that accepts a wrong option by
+/// mistake stops instead of blocking the test.
 fn run(
     arguments: &[impl AsRef<std::ffi::OsStr>],
     environment: &[(&str, &str)],
 ) -> (Option<i32>, String, String) {
-    let output = Command::new(env!("CARGO_BIN_EXE_nanobom"))
+    let mut command = Command::new(env!("CARGO_BIN_EXE_nanobom"));
+    for (name, _) in std::env::vars_os() {
+        if name.to_string_lossy().starts_with("NANOBOM_") {
+            command.env_remove(name);
+        }
+    }
+    let output = command
         .args(arguments)
-        .env_clear()
         .env("NANOBOM_DATABASE_URL", "unknown://")
         .envs(environment.iter().copied())
         .output()
@@ -306,18 +312,18 @@ fn a_value_that_is_not_utf8_is_not_shown() {
     assert!(!stderr.contains("hunter2"), "{stderr}");
 }
 
-/// The global options are accepted after a nested subcommand too.
+/// The global options are accepted after a nested subcommand too. The error of the connection
+/// shows which database address applied.
 #[test]
 fn global_options_are_accepted_after_a_nested_subcommand() {
-    use nanobom::command_line::CommandLine;
-
-    let options = ["--database-url", "sqlite::memory:"];
+    let options = ["--database-url", "other://"];
     let command = ["token", "list", "--organization", "acme"];
     for arguments in [
         [&options[..], &command].concat(),
         [&command[..], &options].concat(),
     ] {
-        let parsed = CommandLine::from_args(arguments.iter().copied()).expect("a valid command");
-        assert_eq!(parsed.database_url, "sqlite::memory:");
+        let (code, _, stderr) = run(&arguments, &[]);
+        assert_eq!(code, Some(1), "{arguments:?}: {stderr}");
+        assert!(stderr.contains("other://"), "{arguments:?}: {stderr}");
     }
 }
