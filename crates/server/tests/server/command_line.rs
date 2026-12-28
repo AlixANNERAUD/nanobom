@@ -283,14 +283,18 @@ fn a_wrong_variable_is_named_in_the_error() {
 /// SQLite accepts an empty destination and writes no file: the backup would report success.
 #[test]
 fn an_empty_backup_destination_is_refused() {
-    for (arguments, environment) in [
-        (&["backup", ""][..], &[][..]),
-        (&["backup"], &[("NANOBOM_BACKUP_DESTINATION", "")]),
+    for (arguments, environment, name) in [
+        (&["backup", ""][..], &[][..], "'<DESTINATION>'"),
+        (
+            &["backup"],
+            &[("NANOBOM_BACKUP_DESTINATION", "")],
+            "'<DESTINATION> [env: NANOBOM_BACKUP_DESTINATION]'",
+        ),
     ] {
         let (code, _, stderr) = run(arguments, environment);
         assert_eq!(code, Some(2), "{stderr}");
         assert!(
-            stderr.contains("a value is required for '<DESTINATION>"),
+            stderr.contains(&format!("a value is required for {name}")),
             "{stderr}"
         );
     }
