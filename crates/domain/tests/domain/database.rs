@@ -54,6 +54,23 @@ async fn backup_writes_a_usable_copy() {
     std::fs::remove_dir_all(&directory).ok();
 }
 
+/// A lossy conversion would write another file name and report success.
+#[cfg(unix)]
+#[tokio::test]
+async fn backup_refuses_a_destination_that_is_not_utf8() {
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+
+    let source = database::connect("sqlite::memory:")
+        .await
+        .expect("open the source database");
+    let destination = std::env::temp_dir().join(OsStr::from_bytes(b"nanobom-\xe9.db"));
+    let result = database::backup(&source, &destination).await;
+    assert!(matches!(
+        result,
+        Err(database::BackupError::DestinationNotUtf8(_))
+    ));
+}
+
 #[tokio::test]
 async fn migrations_create_the_exploitation_table() {
     use nanobom_entity::exploitation;

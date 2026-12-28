@@ -41,7 +41,7 @@ step. Migrations only go forward.
 
 | Argument | Variable | |
 | --- | --- | --- |
-| `<destination>` | `NANOBOM_BACKUP_DESTINATION` | The file to write; it must not exist yet. |
+| `<destination>` | `NANOBOM_BACKUP_DESTINATION` | The file to write; it must not exist yet, and its path must be valid UTF-8. |
 
 Writes a consistent copy of the live SQLite database with SQLite's `VACUUM INTO`, without
 stopping the server or blocking it. It never overwrites a file; the directory must exist and be
