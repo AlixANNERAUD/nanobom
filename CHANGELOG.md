@@ -5,6 +5,13 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.3](https://github.com/AlixANNERAUD/nanobom/compare/v0.2.2...v0.2.3) - 2026-12-28
+
+### Miscellaneous
+
+- *(deps)* parse the command line with getargs-derive instead of clap ([#192](https://github.com/AlixANNERAUD/nanobom/pull/192))
+- *(deps)* update getargs-derive to 0.2.0 ([#194](https://github.com/AlixANNERAUD/nanobom/pull/194))
+
 ## [0.2.2](https://github.com/AlixANNERAUD/nanobom/compare/v0.2.1...v0.2.2) - 2026-12-23
 
 ### Added
