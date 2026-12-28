@@ -86,6 +86,8 @@ pub enum BackupError {
     UnsupportedBackend(DatabaseBackend),
     #[error("the backup destination {0} already exists")]
     DestinationExists(String),
+    #[error("the backup destination {0} is not valid UTF-8, SQLite would write another file name")]
+    DestinationNotUtf8(String),
     #[error(transparent)]
     Database(#[from] DbErr),
 }
@@ -94,13 +96,19 @@ pub enum BackupError {
 /// runs inside a read transaction and does not block other connections.
 ///
 /// The destination must not exist (`VACUUM INTO` would fail on a non-empty file, and refusing
-/// up front avoids overwriting an earlier backup). PostgreSQL databases are refused with
+/// up front avoids overwriting an earlier backup). Its path must be valid UTF-8, because SQLite
+/// takes it as text ([`BackupError::DestinationNotUtf8`]). PostgreSQL databases are refused with
 /// [`BackupError::UnsupportedBackend`]: use `pg_dump`.
 pub async fn backup(database: &DatabaseConnection, destination: &Path) -> Result<(), BackupError> {
     let backend = database.get_database_backend();
     if backend != DatabaseBackend::Sqlite {
         return Err(BackupError::UnsupportedBackend(backend));
     }
+    let Some(path) = destination.to_str() else {
+        return Err(BackupError::DestinationNotUtf8(
+            destination.display().to_string(),
+        ));
+    };
     if destination.exists() {
         return Err(BackupError::DestinationExists(
             destination.display().to_string(),
@@ -110,7 +118,7 @@ pub async fn backup(database: &DatabaseConnection, destination: &Path) -> Result
         .execute_raw(Statement::from_sql_and_values(
             DatabaseBackend::Sqlite,
             "VACUUM INTO ?",
-            [destination.to_string_lossy().into_owned().into()],
+            [path.into()],
         ))
         .await?;
     Ok(())

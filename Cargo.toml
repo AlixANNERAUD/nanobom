@@ -51,7 +51,7 @@ tracing-subscriber = { version = "0.3.23", features = ["json", "env-filter"] }
 metrics = "0.24.6"
 metrics-exporter-prometheus = { version = "0.18.3", default-features = false }
 getargs = "0.5.0"
-getargs-derive = { version = "0.1.2", features = ["std"] }
+getargs-derive = { version = "0.2.0", features = ["std"] }
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "signal", "time", "sync"] }
 chrono = { version = "0.4.45", default-features = false, features = ["clock", "serde", "std"] }
 thiserror = "2.0.21"

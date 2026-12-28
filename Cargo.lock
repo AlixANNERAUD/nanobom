@@ -1776,9 +1776,9 @@ checksum = "084c6b182b01dec54ff12986b9cc8859a9b0d92b074f878c382a4481a070e66e"
 
 [[package]]
 name = "getargs-derive"
-version = "0.1.2"
+version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "92a000f5047ce40928e7f9e69560f34b9ab16be7cce700071237fad700d33b20"
+checksum = "9f917a6a798791ab4dee759222c9ae3d6c55254b80fc36261bf2a00fd6b55f3e"
 dependencies = [
  "getargs",
  "getargs-derive-macros",
@@ -1786,9 +1786,9 @@ dependencies = [
 
 [[package]]
 name = "getargs-derive-macros"
-version = "0.1.2"
+version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c5210de41952c3ee6fd08a90a02f8f0d965db0bf69917ef27db498b880740003"
+checksum = "d8296c83aad13605fcb407135cf737dedaafbfadc5ace40a1759b034d6a6273d"
 dependencies = [
  "proc-macro2",
  "quote",

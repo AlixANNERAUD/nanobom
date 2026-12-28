@@ -66,7 +66,7 @@ pub enum Command {
     /// PostgreSQL).
     Backup {
         /// Destination file; it must not exist yet.
-        #[arg(env = "NANOBOM_BACKUP_DESTINATION", value_parser = path)]
+        #[arg(env = "NANOBOM_BACKUP_DESTINATION")]
         destination: PathBuf,
     },
     /// Create a local instance administrator, typically the first one.
@@ -225,7 +225,7 @@ pub struct ServeOptions {
     pub public_url: reqwest::Url,
 
     /// Directory holding the web interface's assets (the `site` directory of the build).
-    #[arg(long, env = "NANOBOM_SITE_ROOT", default_value = "site", value_parser = path)]
+    #[arg(long, env = "NANOBOM_SITE_ROOT", default_value = "site")]
     pub site_root: PathBuf,
 
     /// Largest accepted SBOM, in mebibytes. Parsing needs a few times this much memory.
@@ -455,16 +455,6 @@ pub struct OpenIdOptions {
         default_value = "Sign in with single sign-on"
     )]
     pub oidc_button_label: String,
-}
-
-/// Refuses an empty path, which an unset variable of a script can give: SQLite takes an empty
-/// backup destination as a temporary file and reports success.
-fn path(value: &str) -> Result<PathBuf, &'static str> {
-    if value.is_empty() {
-        Err("the path is empty")
-    } else {
-        Ok(PathBuf::from(value))
-    }
 }
 
 /// Parses a URL and tells the operator the usual mistake, a missing scheme.
