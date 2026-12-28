@@ -289,8 +289,29 @@ fn an_empty_backup_destination_is_refused() {
     ] {
         let (code, _, stderr) = run(arguments, environment);
         assert_eq!(code, Some(2), "{stderr}");
-        assert!(stderr.contains("the path is empty"), "{stderr}");
+        assert!(
+            stderr.contains("a value is required for '<DESTINATION>"),
+            "{stderr}"
+        );
     }
+}
+
+/// The last value would win without a word, here with password sign-in on.
+#[test]
+fn an_option_given_two_times_is_refused() {
+    let (code, _, stderr) = run(
+        &[
+            "serve",
+            "--local-accounts",
+            "false",
+            "--local-accounts",
+            "true",
+        ],
+        &[],
+    );
+    assert_eq!(code, Some(2), "{stderr}");
+    assert!(stderr.contains("'--local-accounts "), "{stderr}");
+    assert!(stderr.contains("cannot be used multiple times"), "{stderr}");
 }
 
 /// A password in another encoding must not reach the log of the service.
