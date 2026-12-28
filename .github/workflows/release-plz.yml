@@ -26,7 +26,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: jdx/mise-action@v5.6.2
+      - uses: jdx/mise-action@v5.7.0
         env:
           MISE_ENV: ci
       - id: release-plz
@@ -74,7 +74,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: jdx/mise-action@v5.6.2
+      - uses: jdx/mise-action@v5.7.0
         env:
           MISE_ENV: ci
       - uses: release-plz/action@v0.5.149
