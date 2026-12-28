@@ -4,13 +4,16 @@
 //! written for operators, and document the variable in the README's configuration table too.
 //! Boolean options take an explicit value (`--local-accounts false`) so they can be turned off
 //! from the command line as well as from the environment.
+//!
+//! An error shows the reason of a value parser only when the parser returns a `&'static str`.
 
 use std::{net::SocketAddr, path::PathBuf};
 
-use clap::{ArgAction, Args, Parser, Subcommand, ValueEnum};
+use getargs_derive::{GetArgs, Subcommand, ValueEnum};
 
-#[derive(Debug, Parser)]
-#[command(name = "nanobom", version, about)]
+/// A lightweight, self-hosted SBOM vulnerability tracker.
+#[derive(Debug, GetArgs)]
+#[command(name = "nanobom", version)]
 pub struct CommandLine {
     /// Database URL: `sqlite://<path>` or `postgres://<user>:<password>@<host>/<database>`.
     #[arg(
@@ -28,12 +31,13 @@ pub struct CommandLine {
     pub command: Command,
 }
 
-#[derive(Debug, Args)]
+#[derive(Debug, GetArgs)]
 pub struct LoggingOptions {
     /// Log format: JSON lines for collectors, or human-readable text.
     #[arg(
         long,
         env = "NANOBOM_LOG_FORMAT",
+        value_enum,
         default_value = "json",
         global = true
     )]
@@ -50,33 +54,39 @@ pub enum LogFormat {
     Text,
 }
 
+// `Serve` has many options, but one command line is parsed for each process.
+#[expect(clippy::large_enum_variant)]
 #[derive(Debug, Subcommand)]
 pub enum Command {
     /// Apply pending migrations, then serve the web interface and the API.
-    Serve(Box<ServeOptions>),
+    Serve(ServeOptions),
     /// Apply pending database migrations and exit.
     Migrate,
     /// Write a consistent copy of the live SQLite database to a new file (use pg_dump for
     /// PostgreSQL).
     Backup {
         /// Destination file; it must not exist yet.
-        #[arg(env = "NANOBOM_BACKUP_DESTINATION")]
+        #[arg(env = "NANOBOM_BACKUP_DESTINATION", value_parser = path)]
         destination: PathBuf,
     },
     /// Create a local instance administrator, typically the first one.
     CreateAdministrator(CreateAdministratorOptions),
     /// Manage API tokens (upload and read).
-    #[command(subcommand)]
-    Token(TokenCommand),
+    Token {
+        #[command(subcommand)]
+        command: TokenCommand,
+    },
     /// Create projects and show their upload token.
-    #[command(subcommand)]
-    Project(ProjectCommand),
+    Project {
+        #[command(subcommand)]
+        command: ProjectCommand,
+    },
     /// Exit successfully when the running server reports itself healthy; for container health
     /// checks. Does not open the database.
     Healthcheck(HealthcheckOptions),
 }
 
-#[derive(Debug, Args)]
+#[derive(Debug, GetArgs)]
 pub struct HealthcheckOptions {
     /// The server's listen address; its health endpoint is reached over loopback when it
     /// listens on every interface.
@@ -84,7 +94,7 @@ pub struct HealthcheckOptions {
     pub listen_address: SocketAddr,
 
     /// Health endpoint to check instead of the one derived from the listen address.
-    #[arg(long, env = "NANOBOM_HEALTHCHECK_URL")]
+    #[arg(long, env = "NANOBOM_HEALTHCHECK_URL", value_parser = url)]
     pub url: Option<reqwest::Url>,
 
     /// Seconds to wait for an answer.
@@ -92,10 +102,10 @@ pub struct HealthcheckOptions {
     pub timeout_seconds: u64,
 }
 
-#[derive(Debug, Clone, Args)]
+#[derive(Debug, Clone, GetArgs)]
 pub struct AccountOptions {
     /// Give each new user a personal organization they own.
-    #[arg(long, env = "NANOBOM_PERSONAL_ORGANIZATIONS", default_value_t = true, action = ArgAction::Set)]
+    #[arg(long, env = "NANOBOM_PERSONAL_ORGANIZATIONS", default_value_t = true, action = Set)]
     pub personal_organizations: bool,
 
     /// Minimum length of local account passwords.
@@ -103,7 +113,7 @@ pub struct AccountOptions {
     pub password_minimum_length: usize,
 }
 
-#[derive(Debug, Args)]
+#[derive(Debug, GetArgs)]
 pub struct CreateAdministratorOptions {
     /// Username of the new administrator, also used to sign in.
     #[arg(long, env = "NANOBOM_ADMINISTRATOR_USERNAME")]
@@ -114,7 +124,7 @@ pub struct CreateAdministratorOptions {
     pub email: Option<String>,
 
     /// The password; read from standard input when not set.
-    #[arg(long, env = "NANOBOM_ADMINISTRATOR_PASSWORD", hide_env_values = true)]
+    #[arg(long, env = "NANOBOM_ADMINISTRATOR_PASSWORD")]
     pub password: Option<String>,
 
     #[command(flatten)]
@@ -183,7 +193,7 @@ pub enum ProjectCommand {
 }
 
 /// The scope of a new token, [`nanobom_domain::tokens::Scope`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum TokenScope {
     Upload,
     Read,
@@ -198,7 +208,7 @@ impl From<TokenScope> for nanobom_domain::tokens::Scope {
     }
 }
 
-#[derive(Debug, Clone, Args)]
+#[derive(Debug, Clone, GetArgs)]
 pub struct ServeOptions {
     /// Address and port to listen on.
     #[arg(long, env = "NANOBOM_LISTEN_ADDRESS", default_value = "0.0.0.0:8080")]
@@ -209,12 +219,13 @@ pub struct ServeOptions {
     #[arg(
         long,
         env = "NANOBOM_PUBLIC_URL",
-        default_value = "http://localhost:8080"
+        default_value = "http://localhost:8080",
+        value_parser = url
     )]
     pub public_url: reqwest::Url,
 
     /// Directory holding the web interface's assets (the `site` directory of the build).
-    #[arg(long, env = "NANOBOM_SITE_ROOT", default_value = "site")]
+    #[arg(long, env = "NANOBOM_SITE_ROOT", default_value = "site", value_parser = path)]
     pub site_root: PathBuf,
 
     /// Largest accepted SBOM, in mebibytes. Parsing needs a few times this much memory.
@@ -227,7 +238,7 @@ pub struct ServeOptions {
     pub schedule: String,
 
     /// Evaluate a project right after each SBOM upload.
-    #[arg(long, env = "NANOBOM_RUN_AFTER_UPLOAD", default_value_t = true, action = ArgAction::Set)]
+    #[arg(long, env = "NANOBOM_RUN_AFTER_UPLOAD", default_value_t = true, action = Set)]
     pub run_after_upload: bool,
 
     /// Longest time an upload with `wait` or `fail_on` waits for its project's evaluation, in
@@ -238,21 +249,21 @@ pub struct ServeOptions {
     /// Most uploads waiting for their evaluation at once (`wait` or `fail_on`); more are
     /// refused with 503 and `Retry-After` until one finishes. Uploads that do not wait are not
     /// counted.
-    #[arg(long, env = "NANOBOM_MAX_WAITING_UPLOADS", default_value_t = 32, value_parser = clap::value_parser!(u32).range(1..))]
+    #[arg(long, env = "NANOBOM_MAX_WAITING_UPLOADS", default_value_t = 32, value_parser = 1..)]
     pub max_waiting_uploads: u32,
 
     /// Address of the OSV API.
-    #[arg(long, env = "NANOBOM_OSV_URL", default_value = "https://api.osv.dev/")]
+    #[arg(long, env = "NANOBOM_OSV_URL", default_value = "https://api.osv.dev/", value_parser = url)]
     pub osv_url: reqwest::Url,
 
     /// Download exploitation data (CISA KEV, ENISA EUVD, FIRST EPSS) after each run.
-    #[arg(long, env = "NANOBOM_EXPLOITATION_DATA", default_value_t = true, action = ArgAction::Set)]
+    #[arg(long, env = "NANOBOM_EXPLOITATION_DATA", default_value_t = true, action = Set)]
     pub exploitation_data: bool,
 
     /// Download the list of exploited vulnerabilities of ENISA's European Vulnerability
     /// Database (EUVD) with the other exploitation data. Has no effect when exploitation data
     /// is off.
-    #[arg(long, env = "NANOBOM_EUVD_DATA", default_value_t = true, action = ArgAction::Set)]
+    #[arg(long, env = "NANOBOM_EUVD_DATA", default_value_t = true, action = Set)]
     pub euvd_data: bool,
 
     /// Days without an SBOM after which a project is flagged stale and its organization's
@@ -268,7 +279,7 @@ pub struct ServeOptions {
         env = "NANOBOM_SUPPORT_NOTICE_DAYS",
         value_delimiter = ',',
         default_value = "30",
-        value_parser = clap::value_parser!(u32).range(0..=3650)
+        value_parser = 0..=3650
     )]
     pub support_notice_days: Vec<u32>,
 
@@ -279,7 +290,7 @@ pub struct ServeOptions {
         long,
         env = "NANOBOM_DOCUMENT_RETENTION_DAYS",
         default_value_t = 0,
-        value_parser = clap::value_parser!(u32).range(0..=36500)
+        value_parser = 0..=36500
     )]
     pub document_retention_days: u32,
 
@@ -297,19 +308,20 @@ pub struct ServeOptions {
     pub csaf_publisher_namespace: Option<reqwest::Url>,
 
     /// Let CSAF aggregators list the CSAF provider (`list_on_CSAF_aggregators`).
-    #[arg(long, env = "NANOBOM_CSAF_LIST_ON_AGGREGATORS", default_value_t = false, action = ArgAction::Set)]
+    #[arg(long, env = "NANOBOM_CSAF_LIST_ON_AGGREGATORS", default_value_t = false, action = Set)]
     pub csaf_list_on_aggregators: bool,
 
     /// Let CSAF aggregators mirror the documents of the CSAF provider
     /// (`mirror_on_CSAF_aggregators`).
-    #[arg(long, env = "NANOBOM_CSAF_MIRROR_ON_AGGREGATORS", default_value_t = false, action = ArgAction::Set)]
+    #[arg(long, env = "NANOBOM_CSAF_MIRROR_ON_AGGREGATORS", default_value_t = false, action = Set)]
     pub csaf_mirror_on_aggregators: bool,
 
     /// Address of CISA's Known Exploited Vulnerabilities catalog (JSON).
     #[arg(
         long,
         env = "NANOBOM_KEV_URL",
-        default_value = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
+        default_value = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json",
+        value_parser = url
     )]
     pub kev_url: reqwest::Url,
 
@@ -318,7 +330,8 @@ pub struct ServeOptions {
     #[arg(
         long,
         env = "NANOBOM_EUVD_URL",
-        default_value = "https://euvdservices.enisa.europa.eu/api/kev/dump"
+        default_value = "https://euvdservices.enisa.europa.eu/api/kev/dump",
+        value_parser = url
     )]
     pub euvd_url: reqwest::Url,
 
@@ -326,19 +339,20 @@ pub struct ServeOptions {
     #[arg(
         long,
         env = "NANOBOM_EPSS_URL",
-        default_value = "https://api.first.org/data/v1/epss"
+        default_value = "https://api.first.org/data/v1/epss",
+        value_parser = url
     )]
     pub epss_url: reqwest::Url,
 
     /// Webhook receiving a JSON payload when a run fails (OSV unreachable, for example).
-    #[arg(long, env = "NANOBOM_FAILURE_WEBHOOK_URL")]
+    #[arg(long, env = "NANOBOM_FAILURE_WEBHOOK_URL", value_parser = url)]
     pub failure_webhook_url: Option<reqwest::Url>,
 
     #[command(flatten)]
     pub smtp: SmtpOptions,
 
     /// Allow sign-in with local accounts (username or email address and password).
-    #[arg(long, env = "NANOBOM_LOCAL_ACCOUNTS", default_value_t = true, action = ArgAction::Set)]
+    #[arg(long, env = "NANOBOM_LOCAL_ACCOUNTS", default_value_t = true, action = Set)]
     pub local_accounts: bool,
 
     /// Sign users out after this many days without activity.
@@ -347,7 +361,7 @@ pub struct ServeOptions {
 
     /// Read client addresses from X-Forwarded-For and similar headers, for sign-in rate
     /// limiting. Enable only behind a reverse proxy that sets them.
-    #[arg(long, env = "NANOBOM_TRUST_FORWARDED_HEADERS", default_value_t = false, action = ArgAction::Set)]
+    #[arg(long, env = "NANOBOM_TRUST_FORWARDED_HEADERS", default_value_t = false, action = Set)]
     pub trust_forwarded_headers: bool,
 
     #[command(flatten)]
@@ -358,11 +372,11 @@ pub struct ServeOptions {
 }
 
 /// Email notifications, enabled by setting the SMTP server.
-#[derive(Debug, Clone, Args)]
+#[derive(Debug, Clone, GetArgs)]
 pub struct SmtpOptions {
     /// SMTP server for email notifications, for example `smtps://user:password@smtp.example.org`
     /// or `smtp://relay.example.org:25?tls=required`. Without it, email is off.
-    #[arg(long, env = "NANOBOM_SMTP_URL", hide_env_values = true)]
+    #[arg(long, env = "NANOBOM_SMTP_URL")]
     pub smtp_url: Option<Secret>,
 
     /// Sender of the emails, such as `nanobom@example.org` or
@@ -390,7 +404,7 @@ impl std::str::FromStr for Secret {
 }
 
 /// OpenID Connect sign-in, enabled by setting the issuer and the client identifier.
-#[derive(Debug, Clone, Args)]
+#[derive(Debug, Clone, GetArgs)]
 pub struct OpenIdOptions {
     /// Issuer URL of the provider (its discovery document is read from it).
     #[arg(long, env = "NANOBOM_OIDC_ISSUER")]
@@ -401,7 +415,7 @@ pub struct OpenIdOptions {
     pub oidc_client_id: Option<String>,
 
     /// Client secret, for confidential clients; public clients rely on PKCE alone.
-    #[arg(long, env = "NANOBOM_OIDC_CLIENT_SECRET", hide_env_values = true)]
+    #[arg(long, env = "NANOBOM_OIDC_CLIENT_SECRET")]
     pub oidc_client_secret: Option<String>,
 
     /// Scopes to request, separated by spaces.
@@ -413,7 +427,7 @@ pub struct OpenIdOptions {
     pub oidc_scopes: String,
 
     /// Create users at their first sign-in.
-    #[arg(long, env = "NANOBOM_OIDC_CREATE_USERS", default_value_t = true, action = ArgAction::Set)]
+    #[arg(long, env = "NANOBOM_OIDC_CREATE_USERS", default_value_t = true, action = Set)]
     pub oidc_create_users: bool,
 
     /// Claim granting instance administration (for example `groups` or
@@ -443,21 +457,34 @@ pub struct OpenIdOptions {
     pub oidc_button_label: String,
 }
 
+/// Refuses an empty path, which an unset variable of a script can give: SQLite takes an empty
+/// backup destination as a temporary file and reports success.
+fn path(value: &str) -> Result<PathBuf, &'static str> {
+    if value.is_empty() {
+        Err("the path is empty")
+    } else {
+        Ok(PathBuf::from(value))
+    }
+}
+
+/// Parses a URL and tells the operator the usual mistake, a missing scheme.
+fn url(value: &str) -> Result<reqwest::Url, &'static str> {
+    reqwest::Url::parse(value).map_err(|_| "not an absolute URL, such as https://example.org")
+}
+
 /// Refuses a blank CSAF publisher name at startup: the schema wants a name.
-fn csaf_publisher_name(value: &str) -> Result<String, String> {
+fn csaf_publisher_name(value: &str) -> Result<String, &'static str> {
     if value.trim().is_empty() {
-        Err("the publisher name is blank".to_owned())
+        Err("the publisher name is blank")
     } else {
         Ok(value.to_owned())
     }
 }
 
 /// Refuses a CSAF publisher namespace that is not an http or https URL at startup.
-fn csaf_publisher_namespace(value: &str) -> Result<reqwest::Url, String> {
-    let url = reqwest::Url::parse(value).map_err(|error| error.to_string())?;
-    if matches!(url.scheme(), "http" | "https") && url.has_host() {
-        Ok(url)
-    } else {
-        Err("the namespace is not an http or https URL".to_owned())
-    }
+fn csaf_publisher_namespace(value: &str) -> Result<reqwest::Url, &'static str> {
+    reqwest::Url::parse(value)
+        .ok()
+        .filter(|url| matches!(url.scheme(), "http" | "https") && url.has_host())
+        .ok_or("the namespace is not an http or https URL")
 }

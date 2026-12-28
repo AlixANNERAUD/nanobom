@@ -11,7 +11,7 @@ use std::{net::SocketAddr, sync::Arc, time::Duration};
 
 use axum::extract::ConnectInfo;
 
-use clap::Parser;
+use getargs_derive::GetArgs;
 use nanobom::{
     command_line::ServeOptions,
     runner::{self, NotificationSettings, Runner},
@@ -29,7 +29,7 @@ use nanobom_domain::{
 use sea_orm::DatabaseConnection;
 use tower::ServiceExt;
 
-#[derive(Parser)]
+#[derive(GetArgs)]
 struct Options {
     #[command(flatten)]
     serve: ServeOptions,
@@ -37,7 +37,9 @@ struct Options {
 
 /// Default serve options, adjusted by `adjust`.
 pub fn options(arguments: &[&str]) -> ServeOptions {
-    Options::parse_from(std::iter::once("nanobom").chain(arguments.iter().copied())).serve
+    Options::from_args(arguments.iter().copied())
+        .expect("valid serve options")
+        .serve
 }
 
 pub struct TestServer {
